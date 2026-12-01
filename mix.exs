@@ -1,7 +1,7 @@
 defmodule GSMLG.Umbrella.MixProject do
   use Mix.Project
 
-  @version "5.13.12"
+  @version "5.13.14"
 
   def project do
     [
