@@ -85,7 +85,7 @@ Operation intents, idempotency receipts, scan checkpoints, migration mappings, c
 
 A bundle is an explicit configured boundary within a bucket. Bundle IDs map to an exact bucket and prefix; a tool caller cannot choose an arbitrary backend or escape that prefix.
 
-Prefer non-overlapping bundle prefixes. A knowledge bucket/prefix must not overlap another application's writable storage namespace.
+Bundle prefixes within a bucket must be disjoint. With `namespace_policy = "dedicated-bucket"`, each configured bucket uses the ESS filesystem policy. Dedicate those buckets to knowledge data. Each bundle keeps its exact configured prefix, including when multiple disjoint bundles share a bucket.
 
 | Bundle-relative path | Meaning |
 |---|---|
@@ -97,7 +97,7 @@ Prefer non-overlapping bundle prefixes. A knowledge bucket/prefix must not overl
 | projects/architecture/background.md | A Markdown file, potentially a concept in its own right |
 | shared/logo.svg | Shared ordinary file |
 
-The basename rule is literal: remove the final .md suffix to choose the conventional supporting directory. The frontmatter title is only a display title; changing it does not rename files.
+Remove only the terminal `.md` from a visible valid Markdown path to choose the conventional supporting directory in the same parent. This gives `index/` for `index.md`, `docs/log/` for `docs/log.md`, and `docs/design.v2/` for `docs/design.v2.md`. Classification of index and log files stays reserved. Use the raw key for the stem and the frontmatter title for display. Extensionless assets have no inferred directory.
 
 A document references its supporting file with a relative URI such as ./architecture/diagram.svg. All files remain addressable through their ordinary S3 keys.
 
@@ -115,11 +115,19 @@ A document references its supporting file with a relative URI such as ./architec
 
 Tool paths are canonical bundle-relative object paths. Preserve case, Unicode, and literal key bytes representable by the interface. Do not silently trim, lowercase, collapse repeated separators, or rename objects.
 
-Reject ambiguous tool paths, absolute host paths, NULs, and dot-segment traversal. Existing unusual S3 keys can remain stored; record an unsupported-path diagnostic when they cannot be safely mapped into the knowledge view or exported. Never normalize two distinct stored keys into one file.
+Reject ambiguous tool paths, absolute host paths, NULs, and dot-segment traversal. The filesystem policy rejects incompatible portable names and case-folded or Unicode-normalized aliases at publication while retaining the original spelling of valid keys. Directory markers ending in `/` are rejected, including markers that contain bytes. Existing invalid keys and collisions require operator resolution before activation.
 
 Markdown links are URI references. Decode and resolve them through a dedicated resolver, with tests for percent encoding, fragments, root-relative links, and allowed parent traversal inside the bundle. Do not reuse the old attachment path normalizer, which rejects all parent traversal. Never resolve a link against the application's working directory or host filesystem.
 
 A copy/delete move is not a multi-object transaction. Moving a document changes its path-based OKF identity. The system diagnoses affected references and supports an explicit repair workflow; it must not claim a raw S3 move atomically rewrote every inbound link.
+
+### ESS filesystem namespaces
+
+ESS validates visible heads at the shared metadata commit boundary. A file can occupy `a` or a subtree can contain `a/b`. Compatible keys include `a.md` and `a/image.png` and, in a separate subtree, `a` and `ab/c`. Configured bundle-prefix components are reserved directories, even in an empty bucket.
+
+The ESS checks use the same bucket revision as the object-head transaction. Races invalidate the losing check through the revision compare and require recomputing it. PUT, destination COPY, multipart completion and version deletion that would expose a historical head follow this path. Invisible versions do not occupy the namespace.
+
+Policy metadata persists by bucket name in Concord and survives restarts and bucket generation changes. An explicit configuration opt-in places each named bucket under policy before the listener starts. Activation on populated storage fences new visible heads until validation succeeds. Operators can inspect and remediate existing conflicts while publication is fenced. Buckets outside the configured policy retain ordinary S3 flat-key behavior.
 
 ## 5. OKF v0.3 producer and consumer behavior
 
@@ -150,9 +158,9 @@ The first release consumes and displays attestation-related metadata but does no
 
 ### Links, indexes, and logs
 
-Resolve both document-relative and bundle-root-relative references. A reference that escapes the bundle is external; never read the host filesystem or another bundle to satisfy it. Broken links are valid input and produce diagnostics.
+Resolve both document-relative and bundle-root-relative references. A reference that escapes the bundle is external. Resolution uses the observed inventory for the current bundle, backend and bucket generation. With `docs/a.md` present, `docs`, `docs/` and `/docs` identify the same directory when used from a root file. Missing targets remain unresolved until absence is supported by a complete pass. An observed target can enter or leave resolution without a source edit.
 
-Build concept graph edges from standard Markdown links/reference links and the specification's path fields that resolve to concepts. Track image/asset references separately as file links. A free-form source scope description is not automatically a file path. Wikilinks may be preserved as text but are not advertised as standard OKF relationships.
+Build concept graph edges from standard Markdown links/reference links and the specification's path fields that resolve to concepts. Track image/asset references separately as file links. A source scope description remains a descriptor. For `sources[].resource` and root `license`, explicit URI/path syntax creates a reference and a bare value resolves as a reference only if present in observed inventory. This allows an extensionless `LICENSE` and preserves standalone SPDX identifiers and expressions as metadata. A dot alone has no path significance. Link lookups remain case-sensitive.
 
 Root index.md may contain bundle frontmatter; a nested index.md does not. log.md has its specified optional history format. Do not regenerate these files during ordinary indexing. If the product generates an index, preserve existing root metadata and avoid overwriting user-authored content silently.
 
@@ -439,6 +447,8 @@ Use producer-prefixed extension keys for application identities and exact legacy
 Do not reduce key/value labels to a set of tag names. Tags can be projected separately where useful without discarding the original representation.
 
 Existing frontmatter takes precedence as authored content. Add missing migration fields carefully; preserve existing type, title, and nested extensions. If original fields conflict with proposed migration fields, record the conflict and retain both source values in the migration archive until an explicit mapping resolves it.
+
+Migration inventories Markdown destinations and the known OKF reference fields `resource`, `sources[].resource`, `computation`, `executor.resource`, `attester.resource` and `superseded_by`. Mapped references in authored YAML are changed at their scalar positions and verified by reparsing. A conversion that cannot preserve the surrounding authored bytes blocks with its field and target. The inventory includes references to retained attachments of deleted owners. Before copying, validate generated and authored paths together with occupied keys using the portable archive namespace.
 
 For legacy content without frontmatter, create an OKF envelope with type Note, the legacy display title, and required migration extensions, followed by the original body. Do not infer a semantic type from labels.
 
