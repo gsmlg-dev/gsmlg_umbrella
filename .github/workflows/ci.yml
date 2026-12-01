@@ -65,11 +65,13 @@ jobs:
           path: |
             deps
             _build
-          key: ${{ runner.os }}-mix-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-${{ hashFiles('**/mix.lock') }}
+          key: ${{ runner.os }}-mix-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-${{ hashFiles('mix.lock', 'ess-source.lock') }}
           restore-keys: ${{ runner.os }}-mix-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-
 
       - name: Install dependencies
-        run: mix deps.get
+        run: |
+          bash scripts/bootstrap_ess.sh
+          mix deps.get
 
       - name: Compile with warnings as errors
         run: mix compile --warnings-as-errors
@@ -100,11 +102,13 @@ jobs:
           path: |
             deps
             _build
-          key: ${{ runner.os }}-mix-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-${{ hashFiles('**/mix.lock') }}
+          key: ${{ runner.os }}-mix-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-${{ hashFiles('mix.lock', 'ess-source.lock') }}
           restore-keys: ${{ runner.os }}-mix-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-
 
       - name: Install dependencies
-        run: mix deps.get
+        run: |
+          bash scripts/bootstrap_ess.sh
+          mix deps.get
 
       - name: Check code formatting
         run: mix format --check-formatted
@@ -135,11 +139,13 @@ jobs:
           path: |
             deps
             _build
-          key: ${{ runner.os }}-mix-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-${{ hashFiles('**/mix.lock') }}
+          key: ${{ runner.os }}-mix-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-${{ hashFiles('mix.lock', 'ess-source.lock') }}
           restore-keys: ${{ runner.os }}-mix-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-
 
       - name: Install dependencies
-        run: mix deps.get
+        run: |
+          bash scripts/bootstrap_ess.sh
+          mix deps.get
 
       - name: Run Credo strict
         run: mix credo --strict
@@ -170,17 +176,19 @@ jobs:
           path: |
             deps
             _build
-          key: ${{ runner.os }}-mix-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-${{ hashFiles('**/mix.lock') }}
+          key: ${{ runner.os }}-mix-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-${{ hashFiles('mix.lock', 'ess-source.lock') }}
           restore-keys: ${{ runner.os }}-mix-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-
 
       - name: Install dependencies
-        run: mix deps.get
+        run: |
+          bash scripts/bootstrap_ess.sh
+          mix deps.get
 
       - name: Restore Dialyzer PLT cache
         uses: actions/cache@v6
         with:
           path: priv/plts
-          key: ${{ runner.os }}-dialyzer-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-${{ hashFiles('**/mix.lock') }}
+          key: ${{ runner.os }}-dialyzer-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-${{ hashFiles('mix.lock', 'ess-source.lock') }}
           restore-keys: ${{ runner.os }}-dialyzer-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-
 
       - name: Run Dialyzer

@@ -65,7 +65,13 @@ in
     figlet -w 120 $GREET | lolcat
   '';
 
+  scripts.bootstrap-ess.exec = ''
+    bash "${config.git.root}/scripts/bootstrap_ess.sh"
+  '';
+
   scripts.db-setup.exec = ''
+    set -e
+    bootstrap-ess
     echo "Setting up database..."
     mix ecto.create
     mix ecto.migrate
@@ -74,6 +80,7 @@ in
 
   scripts.dev-server.exec = ''
     set -euo pipefail
+    bootstrap-ess
     proxy_rules_state=.devenv/state/proxy-rules
     mkdir -p -- "$proxy_rules_state/sources/proxy" \
       "$proxy_rules_state/sources/direct"

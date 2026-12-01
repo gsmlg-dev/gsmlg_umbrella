@@ -40,7 +40,7 @@ defmodule GSMLG.MixProject do
       {:tesla, "~> 1.22"},
       {:http_fetch, "~> 1.0.0-rc.20"},
       {:libcluster, "~> 3.5"},
-      {:concord, "~> 3.1"},
+      {:concord, "~> 3.2.0"},
       {:gsmlg_config, in_umbrella: true},
       {:gsmlg_commander_protocol, in_umbrella: true},
       {:gsmlg_logger, in_umbrella: true},

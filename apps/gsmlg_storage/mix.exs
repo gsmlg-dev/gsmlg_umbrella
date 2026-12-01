@@ -28,11 +28,16 @@ defmodule GSMLG.Storage.MixProject do
   defp elixirc_paths(_), do: ["lib"]
 
   defp deps do
+    ess = Path.expand("../../.ess-source/apps", __DIR__)
+
     [
       {:gsmlg, in_umbrella: true},
+      {:ex_storage_service,
+       path: Path.join(ess, "ex_storage_service"), override: true, runtime: false},
+      {:ex_storage_service_s3, path: Path.join(ess, "ex_storage_service_s3"), runtime: false},
       {:ex_storage_service_sdk, "~> 0.8"},
       {:vix, "~> 0.42"},
-      {:gaoxy_http, "~> 0.12", only: :test},
+      {:gaoxy_http, "~> 0.16.1"},
       # Independent oracles for wire-level S3 signature and XML assertions.
       {:aws_signature, "~> 0.4", only: :test},
       {:sweet_xml, "~> 0.7", only: :test},

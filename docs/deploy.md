@@ -83,6 +83,7 @@ https://github.com/gsmlg-dev/gsmlg_umbrella/releases/download/v<VERSION>/<ARTIFA
 ### Local Mix Releases
 
 ```bash
+bash scripts/bootstrap_ess.sh
 MIX_ENV=prod mix deps.get
 MIX_ENV=prod mix compile
 MIX_ENV=prod mix prerelease

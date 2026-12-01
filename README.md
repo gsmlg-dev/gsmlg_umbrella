@@ -20,6 +20,7 @@ CI and Docker builders use Elixir 1.18.4 on OTP 28.
 
 ```shell
 devenv shell        # starts PostgreSQL, sets DATABASE_URL
+bash scripts/bootstrap_ess.sh
 mix setup           # install deps, create DB, run migrations
 mix phx.server      # http://localhost:4110 and http://localhost:4111
 ```

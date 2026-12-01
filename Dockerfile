@@ -26,7 +26,7 @@ ARG HEX_MIRROR=https://nexus.gsmlg.net/repository/hex-pm
 
 ARG TARGETARCH
 
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates python3 build-essential perl cmake && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates git python3 build-essential perl cmake && rm -rf /var/lib/apt/lists/*
 
 COPY . /build
 
@@ -36,6 +36,7 @@ RUN <<EOF
 set -evx
 cd /build
 
+bash scripts/bootstrap_ess.sh
 mix deps.get
 mix npm.ci
 bash scripts/update_version.sh $RELEASE_VERSION

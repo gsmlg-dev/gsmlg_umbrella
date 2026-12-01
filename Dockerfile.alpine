@@ -27,7 +27,7 @@ ARG XLA_BUILD=true
 
 ARG TARGETARCH
 
-RUN apk add --no-cache curl bash vips-dev build-base libstdc++ perl cmake
+RUN apk add --no-cache curl bash git vips-dev build-base libstdc++ perl cmake
 
 COPY . /build
 
@@ -37,6 +37,7 @@ RUN <<EOF
 set -evx
 cd /build
 
+bash scripts/bootstrap_ess.sh
 mix deps.get
 mix npm.ci
 

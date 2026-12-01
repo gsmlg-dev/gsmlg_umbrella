@@ -159,9 +159,10 @@ jobs:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           bash scripts/update_version.sh --check "$RELEASE_VERSION"
+          bash scripts/bootstrap_ess.sh
           mix deps.get
-          mix compile
           mix npm.ci
+          mix compile
 
       - name: Build release
         env:
@@ -228,6 +229,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           bash scripts/update_version.sh --check "$RELEASE_VERSION"
+          bash scripts/bootstrap_ess.sh
           mix deps.get
 
       - name: Build Commander release
@@ -274,6 +276,7 @@ jobs:
             mix local.hex --force
             mix local.rebar --force
             bash scripts/update_version.sh --check "$RELEASE_VERSION"
+            bash scripts/bootstrap_ess.sh
             mix deps.get
             mix deps.compile --include-children phoenix phoenix_live_view telemetry
             (
