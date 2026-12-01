@@ -96,7 +96,7 @@ jobs:
           path: |
             deps
             _build
-          key: ${{ runner.os }}-mix-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-${{ hashFiles('**/mix.lock') }}
+          key: ${{ runner.os }}-mix-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-${{ hashFiles('mix.lock', 'ess-source.lock') }}
           restore-keys: |
             ${{ runner.os }}-mix-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-
 
@@ -104,6 +104,7 @@ jobs:
         run: |
           mix local.hex --force
           mix local.rebar --force
+          bash scripts/bootstrap_ess.sh
           mix deps.get
 
       - name: Install JavaScript dependencies
@@ -125,3 +126,17 @@ jobs:
         env:
           MIX_ENV: test
         run: mix test
+
+      - name: Verify embedded ESS over S3
+        env:
+          MIX_ENV: test
+        run: mix run --no-start scripts/test/gao_knowledge_ess.exs
+
+      - name: Verify Gao Knowledge storage and PostgreSQL convergence
+        env:
+          MIX_ENV: test
+          POSTGRES_DB: gao_knowledge_ci
+        run: |
+          SKIP_SANDBOX_POOL=true mix ecto.create
+          SKIP_SANDBOX_POOL=true mix ecto.migrate
+          mix run --no-start scripts/test/gao_knowledge_flow.exs

@@ -3,22 +3,65 @@ defmodule GSMLG.Web.AgentNoteController do
 
   alias GSMLG.GaoNote.Compat
   alias GSMLG.GaoNote.Compat.Presenter
+  alias GSMLG.GaoNote.LegacyAccess
+  alias GSMLG.GaoKnowledge.Migration
+  alias GSMLG.GaoKnowledge.Migration.Compatibility
   alias GSMLG.Web.AgentNoteContent
 
-  def index(conn, params), do: read_list(conn, params, &Compat.list_notes/1, &Presenter.summary/1)
+  plug LegacyAccess
+       when action in [
+              :update,
+              :delete,
+              :purge,
+              :restore,
+              :bulk_labels,
+              :batch_labels,
+              :batch_delete,
+              :define_label,
+              :update_label,
+              :delete_label
+            ]
+
+  def index(conn, params) do
+    case Migration.active_bundle() do
+      nil -> read_list(conn, params, &Compat.list_notes/1, &Presenter.summary/1)
+      bundle -> read_list(conn, params, &Compatibility.list_notes(bundle, &1, 10), &timestamps/1)
+    end
+  end
 
   def trash(conn, _params),
     do: read_list(conn, %{}, &Compat.list_deleted_notes/1, &Presenter.trash/1)
 
   def count(conn, params) do
-    with :ok <- query_numbers(params), {:ok, total} <- Compat.count_notes(params) do
+    with :ok <- query_numbers(params), {:ok, total} <- count_notes(params) do
       json(conn, %{total: total})
     else
       {:error, reason} -> read_error(conn, reason)
     end
   end
 
+  defp count_notes(params) do
+    case Migration.active_bundle() do
+      nil -> Compat.count_notes(params)
+      bundle -> Compatibility.count_notes(bundle, params)
+    end
+  end
+
   def show(conn, %{"id" => id}) do
+    case Migration.active_bundle() do
+      nil ->
+        show_legacy(conn, id)
+
+      bundle ->
+        case Compatibility.note(bundle, id) do
+          {:ok, note} -> json(conn, timestamps(note))
+          {:error, :not_found} -> plain(conn, 404, "note not found")
+          {:error, _reason} -> plain(conn, 503, "knowledge file unavailable")
+        end
+    end
+  end
+
+  defp show_legacy(conn, id) do
     case Compat.get_note_metadata(id) do
       nil -> plain(conn, 404, "note not found")
       note -> json(conn, Presenter.note(note))
@@ -120,13 +163,57 @@ defmodule GSMLG.Web.AgentNoteController do
     end
   end
 
-  def raw(conn, params), do: AgentNoteContent.raw(conn, params)
+  def raw(conn, %{"id" => id} = params) do
+    case Migration.active_bundle() do
+      nil -> AgentNoteContent.raw(conn, params)
+      bundle -> raw_knowledge(conn, bundle, id, params["type"])
+    end
+  end
+
+  defp raw_knowledge(conn, bundle, id, nil) do
+    case Compatibility.note(bundle, id) do
+      {:ok, note} ->
+        conn
+        |> put_resp_content_type("text/markdown")
+        |> put_resp_header("x-content-type-options", "nosniff")
+        |> send_resp(200, note.content)
+
+      {:error, :not_found} ->
+        plain(conn, 404, "note not found")
+
+      {:error, _reason} ->
+        plain(conn, 503, "knowledge file unavailable")
+    end
+  end
+
+  defp raw_knowledge(conn, _bundle, _id, _type),
+    do: plain(conn, 409, "Only raw Markdown is available for migrated legacy notes.")
+
   def render(conn, params), do: AgentNoteContent.render(conn, params)
   def dashboard(conn, params), do: AgentNoteContent.dashboard(conn, params)
   def capabilities(conn, params), do: AgentNoteContent.capabilities(conn, params)
-  def pdf(conn, params), do: AgentNoteContent.pdf(conn, params)
+
+  def pdf(conn, params) do
+    case Migration.active_bundle() do
+      nil -> AgentNoteContent.pdf(conn, params)
+      _bundle -> plain(conn, 409, "Legacy PDF export is unavailable for migrated notes.")
+    end
+  end
 
   def search(conn, params) do
+    case Migration.active_bundle() do
+      nil ->
+        search_legacy(conn, params)
+
+      bundle ->
+        case Compatibility.semantic_search(bundle, params) do
+          {:ok, results} -> json(conn, Enum.map(results, &timestamps/1))
+          {:error, reason} -> read_error(conn, reason)
+        end
+    end
+  end
+
+  defp search_legacy(conn, params) do
     case GSMLG.GaoNote.Compat.Search.search_notes(params) do
       {:ok, results} ->
         json(
@@ -138,6 +225,21 @@ defmodule GSMLG.Web.AgentNoteController do
 
       {:error, reason} ->
         read_error(conn, reason)
+    end
+  end
+
+  defp timestamps(note) do
+    note
+    |> Map.update!(:created_at, &unix_timestamp/1)
+    |> Map.update!(:updated_at, &unix_timestamp/1)
+  end
+
+  defp unix_timestamp(nil), do: nil
+
+  defp unix_timestamp(timestamp) do
+    case DateTime.from_iso8601(timestamp) do
+      {:ok, date, _offset} -> DateTime.to_unix(date)
+      _other -> nil
     end
   end
 
@@ -269,6 +371,9 @@ defmodule GSMLG.Web.AgentNoteController do
     do: plain(conn, 400, message)
 
   defp read_error(conn, :not_found), do: plain(conn, 404, "note not found")
+
+  defp read_error(conn, reason) when reason in [:legacy_migration_in_progress, :legacy_read_only],
+    do: LegacyAccess.write_error(conn, reason)
 
   defp read_error(conn, :search_unavailable),
     do: plain(conn, 500, "note search service unavailable")

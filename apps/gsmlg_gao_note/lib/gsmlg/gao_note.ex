@@ -14,6 +14,7 @@ defmodule GSMLG.GaoNote do
     Label,
     LabelSetting,
     LabelValue,
+    LegacyAccess,
     Log,
     MCPSetting,
     Note,
@@ -193,6 +194,12 @@ defmodule GSMLG.GaoNote do
   end
 
   def save_category_settings(selectors) when is_list(selectors) do
+    with :ok <- LegacyAccess.write_allowed(), do: perform_save_category_settings(selectors)
+  end
+
+  def save_category_settings(_selectors), do: {:error, :category_settings_must_be_a_list}
+
+  defp perform_save_category_settings(selectors) do
     with {:ok, normalized_selectors} <- normalize_category_selectors(selectors) do
       Repo.transaction(fn ->
         lock_category_settings()
@@ -216,8 +223,6 @@ defmodule GSMLG.GaoNote do
       end)
     end
   end
-
-  def save_category_settings(_selectors), do: {:error, :category_settings_must_be_a_list}
 
   def list_category_groups do
     configured_label_setting_ids =
@@ -283,6 +288,11 @@ defmodule GSMLG.GaoNote do
     do: Attachments.get_with_content(note_id, attachment_id)
 
   def put_attachment(note_id, attachment_id, attrs, actor) do
+    with :ok <- LegacyAccess.write_allowed(),
+         do: perform_put_attachment(note_id, attachment_id, attrs, actor)
+  end
+
+  defp perform_put_attachment(note_id, attachment_id, attrs, actor) do
     Attachments.put(note_id, attachment_id, attrs, actor_id(actor))
     |> tap_success(fn attachment ->
       log_action(
@@ -303,6 +313,11 @@ defmodule GSMLG.GaoNote do
   end
 
   def delete_attachment(note_id, attachment_id, actor) do
+    with :ok <- LegacyAccess.write_allowed(),
+         do: perform_delete_attachment(note_id, attachment_id, actor)
+  end
+
+  defp perform_delete_attachment(note_id, attachment_id, actor) do
     Attachments.delete(note_id, attachment_id)
     |> tap_success(fn attachment ->
       log_action(
@@ -392,6 +407,10 @@ defmodule GSMLG.GaoNote do
   end
 
   def create_label_setting(attrs, actor \\ nil) do
+    with :ok <- LegacyAccess.write_allowed(), do: perform_create_label_setting(attrs, actor)
+  end
+
+  defp perform_create_label_setting(attrs, actor) do
     %LabelSetting{}
     |> LabelSetting.changeset(normalize_attrs(attrs, @label_setting_attr_keys))
     |> Repo.insert()
@@ -403,6 +422,11 @@ defmodule GSMLG.GaoNote do
   end
 
   def update_label_setting(%LabelSetting{} = label_setting, attrs, actor \\ nil) do
+    with :ok <- LegacyAccess.write_allowed(),
+         do: perform_update_label_setting(label_setting, attrs, actor)
+  end
+
+  defp perform_update_label_setting(label_setting, attrs, actor) do
     attrs = normalize_attrs(attrs, @label_setting_attr_keys)
 
     catalog_transaction(fn ->
@@ -450,6 +474,11 @@ defmodule GSMLG.GaoNote do
   end
 
   def delete_label_setting(%LabelSetting{} = label_setting, actor \\ nil) do
+    with :ok <- LegacyAccess.write_allowed(),
+         do: perform_delete_label_setting(label_setting, actor)
+  end
+
+  defp perform_delete_label_setting(label_setting, actor) do
     catalog_transaction(fn ->
       locked = lock_label_setting(label_setting.id, "FOR UPDATE")
 
@@ -547,6 +576,7 @@ defmodule GSMLG.GaoNote do
     note_id = Ecto.UUID.generate()
 
     with {:ok, labels} <- normalize_labels(label_values, label_source),
+         :ok <- LegacyAccess.write_allowed(),
          {:ok, attachment_plan} <-
            Attachments.prepare(note_id, attachment_values, actor_id(actor)) do
       labels = if labels == @labels_not_provided, do: [], else: labels
@@ -587,6 +617,7 @@ defmodule GSMLG.GaoNote do
       {label_source, label_values, attrs} = pop_labels_input(attrs)
 
       with {:ok, labels} <- normalize_labels(label_values, label_source),
+           :ok <- LegacyAccess.write_allowed(),
            {:ok, attachment_plan} <-
              Attachments.prepare(note.id, attachment_values, actor_id(actor)) do
         transaction_result =
@@ -656,7 +687,8 @@ defmodule GSMLG.GaoNote do
       attrs = normalize_attrs(attrs, @note_field_attr_keys)
       {label_source, label_values, attrs} = pop_labels_input(attrs)
 
-      with {:ok, labels} <- normalize_labels(label_values, label_source) do
+      with {:ok, labels} <- normalize_labels(label_values, label_source),
+           :ok <- LegacyAccess.write_allowed() do
         note.id
         |> update_note_fields_in_repo(attrs, labels)
         |> case do
@@ -678,6 +710,10 @@ defmodule GSMLG.GaoNote do
   end
 
   def delete_note(%Note{} = note, actor) do
+    with :ok <- LegacyAccess.write_allowed(), do: perform_delete_note(note, actor)
+  end
+
+  defp perform_delete_note(note, actor) do
     Repo.transaction(fn ->
       with {:ok, locked} <- lock_active_note(note.id),
            {:ok, deleted} <-
@@ -702,6 +738,10 @@ defmodule GSMLG.GaoNote do
   end
 
   def restore_note(%Note{} = note, actor) do
+    with :ok <- LegacyAccess.write_allowed(), do: perform_restore_note(note, actor)
+  end
+
+  defp perform_restore_note(note, actor) do
     transact_deleted_note(note.id, fn locked_note ->
       with {:ok, restored} <-
              locked_note
@@ -719,6 +759,10 @@ defmodule GSMLG.GaoNote do
   end
 
   def permanently_delete_note(%Note{} = note, actor) do
+    with :ok <- LegacyAccess.write_allowed(), do: perform_permanently_delete_note(note, actor)
+  end
+
+  defp perform_permanently_delete_note(note, actor) do
     transact_deleted_note(note.id, fn locked_note ->
       storage_file_ids =
         Enum.map(locked_note.attachments, & &1.storage_file_id)
@@ -750,14 +794,19 @@ defmodule GSMLG.GaoNote do
     note |> Ecto.Changeset.change(revision: note.revision + 1, updated_at: now) |> Repo.update()
   end
 
-  def batch_mutate_note_labels(note_ids, operation, actor),
-    do: BatchActions.mutate_note_labels(note_ids, operation, actor)
+  def batch_mutate_note_labels(note_ids, operation, actor) do
+    with :ok <- LegacyAccess.write_allowed(),
+         do: BatchActions.mutate_note_labels(note_ids, operation, actor)
+  end
 
-  def batch_delete_notes(note_ids, actor),
-    do: BatchActions.delete_notes(note_ids, actor)
+  def batch_delete_notes(note_ids, actor) do
+    with :ok <- LegacyAccess.write_allowed(), do: BatchActions.delete_notes(note_ids, actor)
+  end
 
-  def batch_permanently_delete_notes(note_ids, actor),
-    do: BatchActions.permanently_delete_notes(note_ids, actor)
+  def batch_permanently_delete_notes(note_ids, actor) do
+    with :ok <- LegacyAccess.write_allowed(),
+         do: BatchActions.permanently_delete_notes(note_ids, actor)
+  end
 
   defp list_category_settings do
     CategorySetting

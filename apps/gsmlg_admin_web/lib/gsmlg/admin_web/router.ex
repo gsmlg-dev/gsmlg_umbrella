@@ -128,6 +128,9 @@ defmodule GSMLG.AdminWeb.Router do
     live("/blogs/:id/edit", BlogLive.Index, :edit)
     live("/blogs/:id/translations", BlogLive.TranslationLive.Index, :index)
 
+    live("/gao_knowledge", GaoKnowledgeLive.Index, :index)
+    get("/gao_knowledge/download", GaoKnowledgeDownloadController, :show)
+
     live("/gao_notes", GaoNoteLive.DashboardLive, :index)
     live("/gao_notes/notes", GaoNoteLive.Index, :index)
     live("/gao_notes/notes/new", GaoNoteLive.Index, :new)
@@ -270,6 +273,7 @@ defmodule GSMLG.AdminWeb.Router do
     pipe_through(:mcp_admin_api)
 
     forward("/gao_note", GSMLG.GaoNote.MCP.AdminPlug)
+    forward("/gao_knowledge", GSMLG.GaoKnowledge.MCP.Plug)
   end
 
   scope "/api", GSMLG.AdminWeb do

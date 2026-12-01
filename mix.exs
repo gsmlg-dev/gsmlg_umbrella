@@ -13,6 +13,7 @@ defmodule GSMLG.Umbrella.MixProject do
       test_coverage: [tool: ExCoveralls],
       coveralls: [minimum_coverage: 0],
       listeners: [Phoenix.CodeReloader],
+      dialyzer: [plt_add_apps: [:ex_storage_service, :ex_storage_service_s3, :mix]],
       releases: [
         gsmlg_commander: [
           include_executables_for: [:unix, :windows],
@@ -36,6 +37,9 @@ defmodule GSMLG.Umbrella.MixProject do
           applications: [
             gsmlg_commander_protocol: :permanent,
             gsmlg: :permanent,
+            ex_storage_service: :load,
+            ex_storage_service_s3: :load,
+            gsmlg_gao_knowledge: :permanent,
             gsmlg_browser: :permanent,
             gsmlg_scout_server: :permanent,
             proxy_rules: :permanent,

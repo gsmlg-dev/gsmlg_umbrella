@@ -16,9 +16,16 @@ defmodule GSMLG.GaoNote.Compat.Index do
   end
 
   def deliver(note) do
+    case deliver_version(note, Ecto.UUID.generate()) do
+      {:ok, _status} -> :ok
+      other -> other
+    end
+  end
+
+  @doc false
+  def deliver_version(note, request_id) do
     if configured?() do
       updated_at = DateTime.to_iso8601(note.updated_at)
-      request_id = Ecto.UUID.generate()
 
       body = %{
         request_id: request_id,
@@ -56,7 +63,7 @@ defmodule GSMLG.GaoNote.Compat.Index do
                "status" => status
              }}
             when id == note.id and status in ["accepted", "completed"] ->
-              :ok
+              {:ok, status}
 
             _ ->
               {:error, :invalid_index_acknowledgement}

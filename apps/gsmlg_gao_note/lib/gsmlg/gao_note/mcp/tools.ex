@@ -347,12 +347,18 @@ defmodule GSMLG.GaoNote.MCP.Tools do
 
     response =
       try do
-        with {:ok, args} <- validate_aggregate_arguments(name, args) do
+        with {:ok, args} <- validate_aggregate_arguments(name, args),
+             :ok <- GSMLG.GaoNote.LegacyAccess.tool_allowed(name in @readonly_tools) do
           name
           |> dispatch(args, frame, mode(frame))
           |> ensure_response()
         else
-          {:error, reason} -> error(reason)
+          {:error, code}
+          when code in [:legacy_migration_in_progress, :legacy_read_only, :legacy_tool_retired] ->
+            error(GSMLG.GaoNote.LegacyAccess.message(code))
+
+          {:error, reason} ->
+            error(reason)
         end
       rescue
         exception ->

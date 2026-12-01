@@ -1,5 +1,9 @@
 defmodule GSMLG.Config.Setup do
   def setup(config) do
+    if config[:gao_knowledge] != nil do
+      Application.put_env(:gsmlg_gao_knowledge, :settings, config[:gao_knowledge])
+    end
+
     if config[:note_sync] != nil do
       Application.put_env(
         :gsmlg_gao_note,

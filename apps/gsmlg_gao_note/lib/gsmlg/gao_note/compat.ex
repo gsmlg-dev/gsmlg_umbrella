@@ -4,6 +4,7 @@ defmodule GSMLG.GaoNote.Compat do
   alias GSMLG.GaoNote
   alias GSMLG.GaoNote.{Attachment, Attachments, Audit, LabelSetting, Note, Sync}
   alias GSMLG.GaoNote.Compat.{Catalog, ContentPatch, LabelSelector}
+  alias GSMLG.GaoNote.LegacyAccess
   alias GSMLG.Repo
 
   def get_note(id), do: GaoNote.get_note(id)
@@ -67,6 +68,7 @@ defmodule GSMLG.GaoNote.Compat do
     with :ok <- required(attrs, [:title, :content]),
          {:ok, labels} <- Catalog.normalize(Map.get(attrs, :labels, [])),
          :ok <- Catalog.validate_values(labels),
+         :ok <- LegacyAccess.write_allowed(),
          {:ok, inputs, identities} <- attachment_inputs(id, Map.get(attrs, :attachments, [])),
          {:ok, plan} <- Attachments.prepare(id, inputs, Audit.actor_id(actor)) do
       Attachments.transact(plan, fn ->
@@ -105,6 +107,7 @@ defmodule GSMLG.GaoNote.Compat do
 
     with :ok <- positive_revision(revision),
          :ok <- patch_shape(attrs),
+         :ok <- LegacyAccess.write_allowed(),
          %Note{} = note <- get_note(id),
          :ok <- ensure_revision(note, revision),
          {:ok, attrs} <- resolve_content(attrs, note.content),
@@ -188,7 +191,8 @@ defmodule GSMLG.GaoNote.Compat do
   def define_label_key(key, attrs, actor \\ nil) do
     attrs = if is_binary(attrs), do: %{description: attrs}, else: catalog_attrs(attrs)
 
-    with :ok <- Catalog.validate_key(key) do
+    with :ok <- Catalog.validate_key(key),
+         :ok <- LegacyAccess.write_allowed() do
       changeset =
         LabelSetting.changeset(%LabelSetting{}, Map.put(attrs, :name, key))
         |> Ecto.Changeset.put_change(:name, key)
@@ -229,6 +233,7 @@ defmodule GSMLG.GaoNote.Compat do
 
   def put_note_attachment(note_id, api_id, revision, attrs, actor) when is_map(attrs) do
     with :ok <- positive_revision(revision),
+         :ok <- LegacyAccess.write_allowed(),
          %Note{} = note <- get_note(note_id),
          :ok <- ensure_revision(note, revision),
          {:ok, api_id} <- canonical_api_id(api_id) do

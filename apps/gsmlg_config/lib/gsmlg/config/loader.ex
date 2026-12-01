@@ -101,7 +101,7 @@ defmodule GSMLG.Config.Loader do
   @doc """
   Returns whether a configuration-loading failure must abort startup.
 
-  Browser control and Commander authentication are fail-closed when enabled.
+  Browser control, Commander authentication and Gao Knowledge are fail-closed when enabled.
   An explicitly selected configuration file that cannot be read or decoded is
   also fail-closed because its intended component state cannot be established.
   """
@@ -283,6 +283,7 @@ defmodule GSMLG.Config.Loader do
         GSMLG_BROWSER_AGENT__ENABLED
         GSMLG_COMMANDER__START
         GSMLG_COMMANDER__SERVER
+        GSMLG_GAO_KNOWLEDGE__ENABLED
       ),
       &(System.get_env(&1) == "true")
     )
@@ -292,7 +293,8 @@ defmodule GSMLG.Config.Loader do
     enabled?(get_in_flexible(config, :browser, :enabled)) or
       enabled?(get_in_flexible(config, :browser_agent, :enabled)) or
       enabled?(get_in_flexible(config, :commander, :start)) or
-      enabled?(get_in_flexible(config, :commander, :server))
+      enabled?(get_in_flexible(config, :commander, :server)) or
+      enabled?(get_in_flexible(config, :gao_knowledge, :enabled))
   end
 
   defp configured_component_enabled?(_config), do: false

@@ -1,0 +1,251 @@
+defmodule GSMLG.GaoKnowledge.Projections do
+  @moduledoc "Rebuildable file, text search and link projections from the current ESS heads."
+
+  import Ecto.Query
+
+  alias GSMLG.GaoKnowledge.{Bundle, ExternalIndex, Links, Okf}
+  alias GSMLG.GaoKnowledge.Path, as: KnowledgePath
+  alias GSMLG.GaoKnowledge.State.{File, Link}
+  alias GSMLG.Repo
+  alias GSMLG.Storage.EmbeddedESS
+
+  @projection_limit 4_194_304
+
+  def file(bundle, path) do
+    case Bundle.backend_identity(bundle) do
+      nil ->
+        nil
+
+      id ->
+        Repo.get_by(from(file in File, where: not file.deleted),
+          bundle: bundle,
+          path: path,
+          backend_id: id
+        )
+    end
+  end
+
+  def links(%File{} = file) do
+    Repo.all(
+      from(link in Link,
+        where: link.file_id == ^file.id and link.revision == ^file.revision,
+        order_by: [asc: link.position],
+        select: link.reference
+      )
+    )
+    |> Enum.map(&resolve_link(file.bundle, &1))
+  end
+
+  def search(bundle, term, limit \\ 50)
+
+  def search(bundle, term, limit)
+      when is_binary(term) and byte_size(term) in 1..1_024 and is_integer(limit) and
+             limit in 1..100 do
+    with true <- String.valid?(term) and not String.contains?(term, <<0>>),
+         backend_id when is_binary(backend_id) <- Bundle.backend_identity(bundle) do
+      pattern = "%" <> escape(term) <> "%"
+
+      {:ok,
+       Repo.all(
+         from(f in File,
+           where: f.bundle == ^bundle and f.backend_id == ^backend_id and not f.deleted,
+           where: f.kind in ["concept", "markdown"],
+           where: ilike(f.path, ^pattern) or ilike(f.title, ^pattern) or ilike(f.body, ^pattern),
+           select: %{path: f.path, title: f.title, kind: f.kind, revision: f.revision},
+           order_by: [asc: f.path],
+           limit: ^limit
+         )
+       )}
+    else
+      nil -> {:error, :forbidden}
+      false -> {:error, :invalid_query}
+    end
+  end
+
+  def search(_bundle, _term, _limit), do: {:error, :invalid_query}
+
+  def observe(bundle, key, generation, scan_id, mode) do
+    with {:ok, path} <- Bundle.relative_path(bundle, key) do
+      if match?({:ok, _}, KnowledgePath.validate(path)) and KnowledgePath.excluded?(path) do
+        :ok
+      else
+        observe_visible(bundle, path, key, generation, scan_id, mode)
+      end
+    end
+  end
+
+  def absence_candidates(bundle, scan_id, limit) do
+    Repo.all(
+      from(file in File,
+        where: file.bundle == ^bundle and not file.deleted,
+        where: is_nil(file.seen_in) or file.seen_in != ^scan_id,
+        order_by: [asc: file.id],
+        limit: ^limit,
+        select: file.object_key
+      )
+    )
+  end
+
+  def clear(bundle) do
+    Repo.delete_all(from(file in File, where: file.bundle == ^bundle))
+  end
+
+  defp observe_visible(bundle, path, key, generation, scan_id, mode) do
+    case EmbeddedESS.head(bundle.backend, key) do
+      {:ok, %{bucket_generation: ^generation} = head} ->
+        record_head(bundle, path, key, head, scan_id)
+
+      {:ok, _} ->
+        {:error, :generation_changed}
+
+      {:error, :not_found} when mode == :listing ->
+        :ok
+
+      {:error, :not_found} ->
+        case EmbeddedESS.generation(bundle.backend) do
+          {:ok, ^generation} -> tombstone(bundle.id, key, scan_id)
+          {:ok, _} -> {:error, :generation_changed}
+          error -> error
+        end
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  defp record_head(bundle, path, key, head, scan_id) do
+    revision = Bundle.revision(head) |> Bundle.identity()
+
+    case Repo.get_by(File, bundle: bundle.id, object_key: key) do
+      %{revision: ^revision, deleted: false} = file ->
+        file |> Ecto.Changeset.change(seen_in: scan_id || file.seen_in) |> Repo.update!()
+        ExternalIndex.enqueue(file, head)
+        :ok
+
+      file ->
+        with {:ok, attrs, links} <- project(bundle, path, head) do
+          publish(file, bundle.id, key, revision, scan_id, head, attrs, links)
+        end
+    end
+  end
+
+  defp project(bundle, path, head) do
+    with {:ok, ^path} <- KnowledgePath.validate(path) do
+      project_valid(bundle, path, KnowledgePath.format(path), head)
+    else
+      _ -> {:ok, %{kind: "unsupported", diagnostics: [%{code: :unsupported_path}]}, []}
+    end
+  end
+
+  defp project_valid(_bundle, path, :asset, _head), do: {:ok, %{kind: "asset", path: path}, []}
+
+  defp project_valid(_bundle, path, kind, %{size: size}) when size > @projection_limit do
+    {:ok, %{kind: Atom.to_string(kind), path: path, diagnostics: [%{code: :projection_limit}]},
+     []}
+  end
+
+  defp project_valid(bundle, path, _kind, head) do
+    revision = Bundle.revision(head)
+
+    with {:ok, file} <- EmbeddedESS.read(bundle.backend, head.key, revision, @projection_limit) do
+      parsed = Okf.parse(path, file.bytes)
+      links = Links.project(parsed)
+
+      {:ok,
+       %{
+         kind: Atom.to_string(parsed.kind),
+         path: path,
+         title: safe_text(parsed.metadata[:title]),
+         metadata: parsed.frontmatter_projection,
+         body: parsed.body_projection,
+         diagnostics: parsed.diagnostics
+       }, links}
+    end
+  end
+
+  defp publish(file, bundle, key, revision, scan_id, head, attrs, links) do
+    values = %{
+      bundle: bundle,
+      backend_id: head.backend_id,
+      bucket_generation: head.bucket_generation,
+      object_key: key,
+      revision: revision,
+      seen_in: scan_id,
+      deleted: false,
+      size: head.size,
+      digest: head.digest,
+      mime: safe_text(head.content_type),
+      diagnostics: [],
+      path: nil,
+      title: nil,
+      body: nil,
+      metadata: nil
+    }
+
+    file =
+      (file || %File{})
+      |> Ecto.Changeset.change(Map.merge(values, attrs))
+      |> Repo.insert_or_update!()
+
+    Repo.delete_all(from(link in Link, where: link.file_id == ^file.id))
+
+    links =
+      links
+      |> Enum.with_index()
+      |> Enum.map(fn {link, position} ->
+        %{
+          file_id: file.id,
+          revision: revision,
+          position: position,
+          target_path: link.target_path,
+          reference: link
+        }
+      end)
+
+    Repo.insert_all(Link, links)
+    ExternalIndex.enqueue(file, head)
+    :ok
+  end
+
+  defp tombstone(bundle, key, scan_id) do
+    case Repo.get_by(File, bundle: bundle, object_key: key) do
+      %File{deleted: false} = file ->
+        file
+        |> Ecto.Changeset.change(
+          deleted: true,
+          seen_in: scan_id,
+          title: nil,
+          metadata: nil,
+          body: nil,
+          diagnostics: []
+        )
+        |> Repo.update!()
+
+        Repo.delete_all(from(link in Link, where: link.file_id == ^file.id))
+        ExternalIndex.clear(file.id)
+
+      _ ->
+        :ok
+    end
+
+    :ok
+  end
+
+  defp resolve_link(bundle, %{"target_path" => path, "directory?" => false} = reference)
+       when is_binary(path) do
+    case file(bundle, path) do
+      %File{kind: kind} -> Map.put(reference, "target_kind", kind)
+      nil -> Map.put(reference, "diagnostic", "broken_link")
+    end
+  end
+
+  defp resolve_link(_bundle, reference), do: reference
+
+  defp safe_text(value) when is_binary(value) do
+    if String.valid?(value) and not String.contains?(value, <<0>>), do: value
+  end
+
+  defp safe_text(_), do: nil
+
+  defp escape(text), do: String.replace(text, ["\\", "%", "_"], &("\\" <> &1))
+end

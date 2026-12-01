@@ -2,9 +2,14 @@ defmodule GSMLG.Web.GaoNoteController do
   use GSMLG.Web, :controller
 
   alias GSMLG.GaoNote
+  alias GSMLG.GaoNote.LegacyAccess
+  alias GSMLG.GaoKnowledge.Migration
+  alias GSMLG.GaoKnowledge.Migration.Compatibility
   alias GSMLG.Web.Guardian
 
   action_fallback(GSMLG.Web.FallbackController)
+
+  plug LegacyAccess when action == :update
 
   @write_keys ~w(title content labels attachments)
   @attachment_write_keys ~w(id path mime description content content_base64)
@@ -19,6 +24,22 @@ defmodule GSMLG.Web.GaoNoteController do
   @malformed_base64_message "must be standard padded Base64"
 
   def index(conn, params) do
+    case Migration.active_bundle() do
+      nil ->
+        legacy_index(conn, params)
+
+      bundle ->
+        case Compatibility.list_notes(bundle, params, 50) do
+          {:ok, notes} ->
+            json(conn, %{data: notes})
+
+          {:error, {:invalid_input, message}} ->
+            json_error(conn, :bad_request, %{detail: message})
+        end
+    end
+  end
+
+  defp legacy_index(conn, params) do
     notes =
       params
       |> list_opts()
@@ -28,6 +49,25 @@ defmodule GSMLG.Web.GaoNoteController do
   end
 
   def show(conn, %{"id" => id}) do
+    case Migration.active_bundle() do
+      nil ->
+        show_legacy(conn, id)
+
+      bundle ->
+        case Compatibility.note(bundle, id) do
+          {:ok, note} ->
+            json(conn, %{data: note})
+
+          {:error, :not_found} ->
+            {:error, :not_found}
+
+          {:error, _} ->
+            json_error(conn, :service_unavailable, %{detail: "Knowledge file unavailable"})
+        end
+    end
+  end
+
+  defp show_legacy(conn, id) do
     with %{} = note <- GaoNote.get_public_note(id) do
       render(conn, :show, note: note)
     else
@@ -269,6 +309,10 @@ defmodule GSMLG.Web.GaoNoteController do
     do: internal_server_error(conn)
 
   defp render_write_error(_conn, :not_found), do: {:error, :not_found}
+
+  defp render_write_error(conn, reason)
+       when reason in [:legacy_migration_in_progress, :legacy_read_only],
+       do: LegacyAccess.write_error(conn, reason)
 
   defp render_write_error(conn, reason)
        when reason in [

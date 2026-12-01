@@ -1,0 +1,472 @@
+<Layouts.app flash={@flash} page_title={@page_title} active_menu="gao_knowledge_files">
+  <div class="mx-auto flex max-w-screen-2xl flex-col gap-5">
+    <header class="flex flex-wrap items-center justify-between gap-3">
+      <h1 class="text-3xl font-semibold tracking-tight">{@page_title}</h1>
+      <.dm_btn :if={@bundle} variant="ghost" phx-click="refresh">{gettext("Refresh")}</.dm_btn>
+    </header>
+
+    <section
+      id="knowledge-migration"
+      aria-labelledby="knowledge-migration-title"
+      class="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-lg bg-surface-container px-4 py-3 text-sm text-on-surface"
+    >
+      <h2 id="knowledge-migration-title" class="font-semibold">
+        {migration_label(@migration.legacy_mode)}
+      </h2>
+      <span>{@migration.target_bundle || @migration.active_bundle}</span>
+      <span :if={@migration.phase}>{@migration.phase}</span>
+      <span :for={{state, count} <- Enum.sort(@migration.counts)}>
+        {count} {state}
+      </span>
+      <span class="text-on-surface-variant">{migration_sync(@migration.legacy_mode)}</span>
+    </section>
+
+    <p :if={@bundles == []} id="knowledge-bundles-empty" class="py-6 text-on-surface-variant">
+      {gettext("No knowledge bundles configured")}
+    </p>
+
+    <div
+      :if={@bundles != []}
+      class="grid min-w-0 gap-5 lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]"
+    >
+      <aside class="flex min-w-0 flex-col gap-4" aria-label={gettext("Knowledge directories")}>
+        <.dm_card padding="sm">
+          <nav aria-label={gettext("Knowledge bundles")}>
+            <h2 class="mb-2 font-semibold">{gettext("Bundles")}</h2>
+            <ul class="flex flex-wrap gap-2">
+              <li :for={bundle <- @bundles} class="min-w-0">
+                <.link
+                  patch={directory_url(bundle.id, "")}
+                  aria-current={if @bundle == bundle.id, do: "true"}
+                  class={[
+                    "block break-all rounded-md px-3 py-1.5 text-sm hover:underline",
+                    if(@bundle == bundle.id,
+                      do: "bg-primary-container text-on-primary-container font-semibold",
+                      else: "text-on-surface-variant"
+                    )
+                  ]}
+                >
+                  {bundle.id}
+                </.link>
+              </li>
+            </ul>
+          </nav>
+        </.dm_card>
+
+        <.dm_card :if={@bundle} padding="sm">
+          <nav aria-label={gettext("Current directory")}>
+            <ol class="mb-3 flex flex-wrap items-center gap-2 text-sm">
+              <li>
+                <.link patch={directory_url(@bundle, "")} class="text-primary hover:underline">
+                  {gettext("Root")}
+                </.link>
+              </li>
+              <li :for={{name, path} <- breadcrumbs(@directory)} class="min-w-0 break-all">
+                <span aria-hidden="true" class="me-1 text-on-surface-variant">/</span>
+                <.link patch={directory_url(@bundle, path)} class="text-primary hover:underline">
+                  {name}
+                </.link>
+              </li>
+            </ol>
+          </nav>
+
+          <div :if={match?({:error, _}, @listing)} class="text-sm text-error" role="status">
+            {error_message(elem(@listing, 1))}
+          </div>
+          <section :if={match?({:ok, _}, @listing)} id="knowledge-directory">
+            <% {:ok, page} = @listing %>
+            <ul class="divide-y divide-outline-variant">
+              <li :for={directory <- page.directories}>
+                <.link
+                  patch={directory_url(@bundle, directory)}
+                  class="flex items-center gap-2 break-all rounded px-2 py-2 hover:bg-surface-container-high hover:text-on-surface"
+                >
+                  <.dm_mdi name="folder-outline" class="size-4 shrink-0 text-primary" />
+                  {Path.basename(directory)}/
+                </.link>
+              </li>
+              <li :for={path <- page.files}>
+                <.link
+                  patch={file_url(@bundle, path)}
+                  aria-current={if @path == path, do: "page"}
+                  class={[
+                    "flex items-center gap-2 break-all rounded px-2 py-2 hover:bg-surface-container-high hover:text-on-surface",
+                    @path == path &&
+                      "bg-primary-container font-semibold text-on-primary-container"
+                  ]}
+                >
+                  <.dm_mdi name="file-outline" class="size-4 shrink-0" />
+                  {Path.basename(path)}
+                </.link>
+              </li>
+            </ul>
+            <p
+              :if={page.files == [] and page.directories == []}
+              class="py-3 text-sm text-on-surface-variant"
+            >
+              {gettext("No visible files on this page.")}
+            </p>
+          </section>
+          <div class="mt-2 flex flex-wrap gap-3 text-sm">
+            <.link
+              :if={@cursor}
+              patch={directory_url(@bundle, @directory)}
+              class="text-primary hover:underline"
+            >
+              {gettext("First page")}
+            </.link>
+            <.link
+              :if={match?({:ok, %{next_cursor: cursor}} when is_binary(cursor), @listing)}
+              patch={directory_url(@bundle, @directory, elem(@listing, 1).next_cursor)}
+              class="text-primary hover:underline"
+            >
+              {gettext("Next page")}
+            </.link>
+          </div>
+        </.dm_card>
+
+        <.dm_card :if={@bundle && @writable? && match?({:ok, _}, @listing)} padding="sm">
+          <form
+            id="knowledge-upload"
+            phx-change="validate_upload"
+            phx-submit="upload"
+            class="flex min-w-0 flex-col gap-3"
+          >
+            <h2 class="font-semibold">{gettext("Upload a file")}</h2>
+            <input type="hidden" name="bundle" value={@bundle} />
+            <input type="hidden" name="directory" value={@directory} />
+            <label class="flex min-w-0 flex-col gap-1 text-sm">
+              {gettext("File")}
+              <.live_file_input upload={@uploads.file} class="file-input w-full" />
+            </label>
+            <.dm_input
+              id="knowledge-upload-path"
+              name="destination"
+              label={gettext("Path in this directory")}
+              placeholder={gettext("Keep original file name")}
+            />
+            <p
+              :for={error <- upload_errors(@uploads.file)}
+              class="text-sm text-error"
+              role="status"
+            >
+              {upload_error(error)}
+            </p>
+            <div :for={entry <- @uploads.file.entries} class="min-w-0 text-sm">
+              <div class="flex items-center justify-between gap-2">
+                <span class="break-all">{entry.client_name} · {entry.progress}%</span>
+                <.dm_btn
+                  size="sm"
+                  variant="ghost"
+                  phx-click="cancel_upload"
+                  phx-value-ref={entry.ref}
+                >
+                  {gettext("Cancel")}
+                </.dm_btn>
+              </div>
+              <p
+                :for={error <- upload_errors(@uploads.file, entry)}
+                class="text-error"
+                role="status"
+              >
+                {upload_error(error)}
+              </p>
+            </div>
+            <.dm_btn type="submit" variant={if @path, do: "outline", else: "primary"}>
+              {gettext("Upload")}
+            </.dm_btn>
+          </form>
+        </.dm_card>
+      </aside>
+
+      <div class="flex min-w-0 flex-col gap-4">
+        <p
+          :if={@unknown_bundle?}
+          class="rounded-lg bg-surface-container p-4 text-on-surface"
+          role="status"
+        >
+          {gettext("Choose a configured bundle.")}
+        </p>
+        <.dm_card :if={@bundle} padding="sm">
+          <h2 class="mb-2 font-semibold">{gettext("Text search")}</h2>
+          <form id="knowledge-search" phx-submit="search" class="flex items-end gap-2">
+            <.dm_input
+              id="knowledge-search-query"
+              name="search"
+              type="search"
+              label={gettext("Find text in this bundle")}
+              value={@search}
+              field_class="min-w-0 flex-1"
+              maxlength="1024"
+            />
+            <.dm_btn type="submit" variant="outline">{gettext("Search")}</.dm_btn>
+          </form>
+          <p
+            :if={match?({:error, _}, @search_results)}
+            class="mt-2 text-sm text-error"
+            role="status"
+          >
+            {gettext("Enter a valid search term.")}
+          </p>
+          <p
+            :if={@search_results == {:ok, []}}
+            class="mt-2 text-sm text-on-surface-variant"
+            role="status"
+          >
+            {gettext("No matches in the current search index.")}
+          </p>
+          <ul :if={match?({:ok, _}, @search_results)} class="mt-2 divide-y divide-outline-variant">
+            <li :for={result <- elem(@search_results, 1)} class="break-all py-2 text-sm">
+              <.link patch={file_url(@bundle, result.path)} class="text-primary hover:underline">
+                {result.title || result.path}
+              </.link>
+              <span :if={result.title} class="ms-2 text-on-surface-variant">{result.path}</span>
+            </li>
+          </ul>
+        </.dm_card>
+
+        <section
+          :if={@index}
+          id="knowledge-index"
+          class="flex flex-wrap gap-x-5 gap-y-1 rounded-lg bg-surface-container px-4 py-3 text-sm text-on-surface"
+          aria-label={gettext("Index freshness")}
+        >
+          <span>
+            {gettext("Scan phase")} <strong>{@index.phase}</strong>
+          </span>
+          <span>
+            {gettext("Last complete scan")}
+            <strong>{last_scan(@index.last_completed_at)}</strong>
+          </span>
+          <span>{gettext("Pending edit operations")} <strong>{@index.backlog}</strong></span>
+          <span :if={@index.error} class="text-error">{@index.error}</span>
+        </section>
+
+        <p :if={@bundle && @file_error} role="status" class="text-error">
+          {error_message(@file_error)}
+        </p>
+        <.dm_card :if={@bundle && @path && !@file_error} id="knowledge-file" padding="md">
+          <section class="flex min-w-0 flex-col gap-4">
+            <header class="flex flex-wrap items-start justify-between gap-2">
+              <div class="min-w-0">
+                <h2 class="break-all text-lg font-semibold">{@path}</h2>
+                <p class="text-sm text-on-surface-variant">{@freshness}</p>
+              </div>
+              <.link href={download_url(@bundle, @path)} class="btn btn-outline btn-sm">
+                {gettext("Download")}
+              </.link>
+            </header>
+
+            <div
+              :if={match?({:error, _}, @preview)}
+              class="text-sm text-on-surface-variant"
+              role="status"
+            >
+              {error_message(elem(@preview, 1))}
+            </div>
+            <div :if={match?({:ok, _}, @preview)}>
+              <% {:ok, preview} = @preview %>
+              <h3 class="mb-2 font-semibold">{gettext("Source")}</h3>
+              <div class="max-h-80 overflow-auto rounded-md bg-surface-container-high px-3 py-2 text-on-surface">
+                <pre id="knowledge-source" class="whitespace-pre-wrap break-all text-sm">{preview.text}</pre>
+              </div>
+              <p :if={preview.truncated} class="mt-2 text-sm text-on-surface-variant">
+                {gettext("Partial preview. Download the file to see its full contents.")}
+              </p>
+              <ul
+                :if={preview.diagnostics != []}
+                id="knowledge-parse-diagnostics"
+                class="mt-2 list-disc ps-5 text-sm text-error"
+              >
+                <li :for={diagnostic <- preview.diagnostics}>
+                  {diagnostic.code} <span :if={diagnostic[:message]}>· {diagnostic.message}</span>
+                </li>
+              </ul>
+            </div>
+
+            <form
+              :if={@writable? && @pending_edit == nil && match?({:ok, _}, @preview)}
+              id="knowledge-replace"
+              phx-submit="replace"
+              class="grid gap-3 border-t border-outline-variant pt-4 sm:grid-cols-2"
+            >
+              <% {:ok, preview} = @preview %>
+              <input type="hidden" name="revision" value={preview.revision} />
+              <h3 class="font-semibold sm:col-span-2">{gettext("Replace text")}</h3>
+              <p class="text-sm text-on-surface-variant sm:col-span-2">
+                {gettext(
+                  "Enter original text that occurs exactly once. For files with CRLF line endings, replace text within a line to preserve its line ending."
+                )}
+              </p>
+              <.dm_input
+                id="knowledge-old-text"
+                name="old_text"
+                type="textarea"
+                label={gettext("Original text")}
+                value={@replacement["old_text"]}
+                rows="4"
+              />
+              <.dm_input
+                id="knowledge-new-text"
+                name="new_text"
+                type="textarea"
+                label={gettext("Replacement text")}
+                value={@replacement["new_text"]}
+                rows="4"
+              />
+              <div class="sm:col-span-2">
+                <.dm_btn type="submit" variant="primary">{gettext("Save edit")}</.dm_btn>
+              </div>
+            </form>
+            <div :if={@pending_edit}>
+              <.dm_btn variant="outline" phx-click="retry_edit">
+                {gettext("Check pending edit")}
+              </.dm_btn>
+            </div>
+
+            <div
+              :if={@projection}
+              class="flex flex-col gap-2 border-t border-outline-variant pt-4"
+            >
+              <h3 class="font-semibold">{gettext("Projected metadata")}</h3>
+              <p :if={@projection.title} class="break-all text-sm">{@projection.title}</p>
+              <p class="text-sm text-on-surface-variant">
+                {@projection.kind} · {@projection.size} {gettext("bytes")}
+              </p>
+              <div :if={@external_index} class="text-sm text-on-surface-variant">
+                {gettext("Semantic index for projected revision")}
+                <strong>{@external_index.status}</strong>
+                <span :if={@external_index[:error]} class="text-error">{@external_index.error}</span>
+                <dl :if={@external_index[:desired_revision]} class="mt-1 break-all">
+                  <dt>{gettext("Desired revision")}</dt>
+                  <dd class="font-mono">{@external_index.desired_revision}</dd>
+                  <dt>{gettext("Indexed revision")}</dt>
+                  <dd class="font-mono">
+                    {@external_index[:indexed_revision] || gettext("Pending")}
+                  </dd>
+                </dl>
+              </div>
+              <details :if={is_map(@projection.metadata) && map_size(@projection.metadata) > 0}>
+                <summary class="cursor-pointer text-sm text-primary">
+                  {gettext("Frontmatter fields")}
+                </summary>
+                <pre class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md bg-surface-container-high p-2 text-sm text-on-surface">{Jason.encode!(@projection.metadata, pretty: true)}</pre>
+              </details>
+              <div :if={@projection.diagnostics != []} class="text-sm text-error">
+                <p>{gettext("Projection diagnostics")}</p>
+                <ul class="list-disc ps-5">
+                  <li :for={diagnostic <- @projection.diagnostics}>{diagnostic["code"]}</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="grid gap-4 border-t border-outline-variant pt-4 sm:grid-cols-2">
+              <section :if={@support} id="knowledge-supporting-files">
+                <% {directory, contents} = @support %>
+                <h3 class="font-semibold">{gettext("Supporting directory")}</h3>
+                <.link
+                  patch={directory_url(@bundle, directory)}
+                  class="break-all text-sm text-primary hover:underline"
+                >
+                  {directory}/
+                </.link>
+                <ul :if={match?({:ok, _}, contents)} class="mt-2 space-y-1 text-sm">
+                  <% {:ok, page} = contents %>
+                  <li :for={folder <- page.directories} class="break-all">
+                    <.link
+                      patch={directory_url(@bundle, folder)}
+                      class="text-primary hover:underline"
+                    >
+                      {Path.basename(folder)}/
+                    </.link>
+                  </li>
+                  <li :for={file <- page.files} class="break-all">
+                    <.link patch={file_url(@bundle, file)} class="text-primary hover:underline">
+                      {Path.basename(file)}
+                    </.link>
+                  </li>
+                  <li
+                    :if={page.files == [] && page.directories == []}
+                    class="text-on-surface-variant"
+                  >
+                    {gettext("No files in the supporting directory.")}
+                  </li>
+                  <li :if={page.next_cursor}>
+                    <.link
+                      patch={directory_url(@bundle, directory, page.next_cursor)}
+                      class="text-primary hover:underline"
+                    >
+                      {gettext("Next page")}
+                    </.link>
+                  </li>
+                </ul>
+                <p :if={match?({:error, _}, contents)} class="mt-2 text-sm text-error">
+                  {error_message(elem(contents, 1))}
+                </p>
+              </section>
+              <section id="knowledge-references">
+                <h3 class="font-semibold">{gettext("References from the projection")}</h3>
+                <p :if={@links == []} class="mt-2 text-sm text-on-surface-variant">
+                  {if @projection,
+                    do: gettext("No projected references."),
+                    else: gettext("Waiting for the file projection.")}
+                </p>
+                <ul :if={@links != []} class="mt-2 space-y-1 text-sm">
+                  <li :for={reference <- @links} class="break-all">
+                    <% url = reference_url(@bundle, reference) %>
+                    <.link :if={url} patch={url} class="text-primary hover:underline">
+                      {reference["raw_target"]}
+                    </.link>
+                    <span :if={!url}>{reference["raw_target"]}</span>
+                    <span :if={reference["diagnostic"]} class="text-error">
+                      {reference["diagnostic"]}
+                    </span>
+                  </li>
+                </ul>
+              </section>
+            </div>
+
+            <div
+              :if={
+                @writable? &&
+                  (@projection || match?({:ok, _}, @preview) ||
+                     match?(
+                       {:error, reason} when reason in [:unsupported_media, :limit_exceeded],
+                       @preview
+                     ))
+              }
+              class="flex flex-wrap items-end gap-3 border-t border-outline-variant pt-4"
+            >
+              <form
+                id="knowledge-copy"
+                phx-submit="copy"
+                class="flex min-w-0 flex-wrap items-end gap-2"
+              >
+                <input type="hidden" name="bundle" value={@bundle} />
+                <input type="hidden" name="path" value={@path} />
+                <.dm_input
+                  id="knowledge-copy-path"
+                  name="destination"
+                  label={gettext("Destination path in bundle")}
+                  required
+                />
+                <.dm_btn type="submit" variant="outline">{gettext("Copy")}</.dm_btn>
+              </form>
+              <.dm_btn
+                variant="error"
+                phx-click="delete"
+                phx-value-bundle={@bundle}
+                phx-value-path={@path}
+                data-confirm={
+                  gettext("Delete this file? Files in its supporting directory stay in place.")
+                }
+              >
+                {gettext("Delete file")}
+              </.dm_btn>
+            </div>
+          </section>
+        </.dm_card>
+      </div>
+    </div>
+  </div>
+</Layouts.app>

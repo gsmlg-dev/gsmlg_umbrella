@@ -64,6 +64,7 @@ defmodule GSMLG.AdminWeb.MixProject do
       {:gsmlg_web_push, in_umbrella: true},
       {:gsmlg_storage, in_umbrella: true},
       {:gsmlg_gao_note, in_umbrella: true},
+      {:gsmlg_gao_knowledge, in_umbrella: true},
       {:gsmlg_scout_server, in_umbrella: true},
       {:proxy_rules, in_umbrella: true},
       {:swoosh, "~> 1.29"},

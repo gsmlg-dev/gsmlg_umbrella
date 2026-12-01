@@ -272,7 +272,12 @@ defmodule GSMLG.GaoNote.MCP.AgentNoteTools do
   def execute(name, params, frame) do
     with {:ok, args} <- validate(name, params),
          {:ok, actor} <- actor(name, frame) do
-      case dispatch(name, args, actor) do
+      outcome =
+        with :ok <- validate_mutation(name, args),
+             :ok <- GSMLG.GaoNote.LegacyAccess.tool_allowed(name in @reads),
+             do: dispatch(name, args, actor)
+
+      case outcome do
         {:ok, data} -> {:reply, Response.structured(Response.tool(), data), frame}
         {:error, reason} -> operation_error(name, reason, args, frame)
       end
@@ -280,6 +285,12 @@ defmodule GSMLG.GaoNote.MCP.AgentNoteTools do
       {:error, reason} -> {:error, rpc_error(:invalid_params, error_message(reason)), frame}
     end
   end
+
+  defp validate_mutation(name, %{"expected_revision" => revision})
+       when name in ~w(patch_note replace_note),
+       do: Compat.positive_revision(revision)
+
+  defp validate_mutation(_name, _args), do: :ok
 
   def description("save_note"),
     do: "Save a note with a title, Markdown content, and optional labels."
@@ -499,6 +510,10 @@ defmodule GSMLG.GaoNote.MCP.AgentNoteTools do
 
   defp error_details({:attachments, %{code: :duplicate_path, path: path}}, _args),
     do: {"validation_error", "duplicate attachment path: #{path}", %{}}
+
+  defp error_details(code, _args)
+       when code in [:legacy_migration_in_progress, :legacy_read_only, :legacy_tool_retired],
+       do: {Atom.to_string(code), GSMLG.GaoNote.LegacyAccess.message(code), %{}}
 
   defp error_details(_reason, _args), do: {"internal_error", "note operation failed", %{}}
 

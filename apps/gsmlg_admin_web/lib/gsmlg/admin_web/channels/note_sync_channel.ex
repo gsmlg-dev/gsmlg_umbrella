@@ -1,7 +1,7 @@
 defmodule GSMLG.AdminWeb.NoteSyncChannel do
   @moduledoc "Duplex sync transport; outbound requests advance one frame at a time."
   use Phoenix.Channel
-  alias GSMLG.GaoNote.Sync
+  alias GSMLG.GaoNote.{LegacyAccess, Sync}
   alias GSMLG.AdminWeb.NoteSync.{InventoryManager, TaskSync}
   alias GSMLG.GaoNote.Sync.{ApplyTelemetry, Engine, Outbound, Protocol, StateQuery, Transfer}
   @deadline 10_000
@@ -106,7 +106,11 @@ defmodule GSMLG.AdminWeb.NoteSyncChannel do
 
       {:ok, Map.put(response, "capabilities", ["state_query_v1", "task_sync_v1"]), socket}
     else
-      _ -> {:error, %{code: "invalid_join"}}
+      {:error, code} when code in [:legacy_migration_in_progress, :legacy_sync_incompatible] ->
+        {:error, %{code: Atom.to_string(code)}}
+
+      _ ->
+        {:error, %{code: "invalid_join"}}
     end
   end
 
@@ -421,6 +425,10 @@ defmodule GSMLG.AdminWeb.NoteSyncChannel do
   def handle_in(_event, _payload, socket), do: stop(socket)
 
   @impl true
+  def handle_info({:gao_note_sync_disabled, reason}, socket) do
+    {:stop, {:shutdown, reason}, socket}
+  end
+
   def handle_info(%Phoenix.Socket.Broadcast{event: "disconnect"} = broadcast, socket) do
     send(socket.transport_pid, broadcast)
     {:stop, {:shutdown, :disconnected}, socket}
@@ -601,7 +609,11 @@ defmodule GSMLG.AdminWeb.NoteSyncChannel do
 
     task =
       start_task(socket, fn ->
-        if task_mode?(socket), do: Engine.pending_page(peer, cursor), else: Sync.pending_ids(peer)
+        with :ok <- LegacyAccess.sync_allowed() do
+          if task_mode?(socket),
+            do: Engine.pending_page(peer, cursor),
+            else: Sync.pending_ids(peer)
+        end
       end)
 
     {:noreply, assign(socket, :pending_task, task)}
@@ -712,6 +724,10 @@ defmodule GSMLG.AdminWeb.NoteSyncChannel do
     socket = assign(socket, :pending_task, nil)
 
     case result do
+      {:error, reason}
+      when reason in [:legacy_migration_in_progress, :legacy_sync_incompatible] ->
+        {:stop, {:shutdown, reason}, socket}
+
       {:ok, :busy} ->
         Process.send_after(self(), :poll_pending, 1_000)
         {:noreply, socket}
@@ -2097,10 +2113,16 @@ defmodule GSMLG.AdminWeb.NoteSyncChannel do
   defp join_peer(payload) do
     with %{"node_id" => node_id} <- payload,
          true <- Protocol.uuid?(node_id),
+         :ok <- LegacyAccess.subscribe_sync_access(),
+         :ok <- LegacyAccess.sync_allowed(),
          :ok <- Phoenix.PubSub.subscribe(GSMLG.PubSub, "note_sync:#{node_id}") do
       Sync.join(payload)
     else
-      _ -> {:error, :invalid_join}
+      {:error, code} when code in [:legacy_migration_in_progress, :legacy_sync_incompatible] ->
+        {:error, code}
+
+      _ ->
+        {:error, :invalid_join}
     end
   end
 

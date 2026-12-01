@@ -39,10 +39,16 @@ defmodule GSMLG.AdminWeb.AdminMenuTest do
       assert AdminMenu.active_id(nil, "/mnesia") == nil
     end
 
-    test "includes GaoNote under the content section" do
+    test "opens Gao Knowledge and retains access to legacy notes under content" do
       content = Enum.find(AdminMenu.sections(), &(&1.id == "content"))
 
-      assert %{id: "gao_notes", title: "GaoNote"} =
+      assert %{id: "gao_knowledge", title: "Gao Knowledge", items: [browser]} =
+               Enum.find(content.groups, &(&1.id == "gao_knowledge"))
+
+      assert %{id: "gao_knowledge_files", label: "Files", path: "/gao_knowledge"} = browser
+      assert AdminMenu.active_id(nil, "/gao_knowledge") == "gao_knowledge_files"
+
+      assert %{id: "gao_notes", title: "Legacy notes"} =
                gao_notes =
                Enum.find(content.groups, &(&1.id == "gao_notes"))
 

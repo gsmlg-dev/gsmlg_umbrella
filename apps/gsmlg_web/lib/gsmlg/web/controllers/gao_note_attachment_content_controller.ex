@@ -1,6 +1,8 @@
 defmodule GSMLG.Web.GaoNoteAttachmentContentController do
   use GSMLG.Web, :controller
 
+  alias GSMLG.GaoKnowledge.Migration
+  alias GSMLG.GaoKnowledge.Migration.Compatibility
   alias GSMLG.GaoNote
   alias GSMLG.GaoNote.ByteRange
   alias GSMLG.Storage
@@ -21,12 +23,30 @@ defmodule GSMLG.Web.GaoNoteAttachmentContentController do
             when character in ?0..?9 or character in ?a..?f or character in ?A..?F
 
   def show(conn, %{"note_id" => note_id, "path" => segments}) do
-    with {:ok, path} <- decoded_wildcard_path(conn, segments),
-         {:ok, attachment} <- GaoNote.get_attachment_by_path(note_id, path),
+    with {:ok, path} <- decoded_wildcard_path(conn, segments) do
+      case Migration.active_bundle() do
+        nil -> serve_legacy(conn, note_id, path)
+        bundle -> serve_mapped(conn, bundle, note_id, path)
+      end
+    else
+      _not_found -> not_found(conn)
+    end
+  end
+
+  defp serve_legacy(conn, note_id, path) do
+    with {:ok, attachment} <- GaoNote.get_attachment_by_path(note_id, path),
          %StorageFile{} = file <- attachment.storage_file do
       serve(conn, note_id, attachment.path, attachment.mime, file)
     else
       _not_found -> not_found(conn)
+    end
+  end
+
+  defp serve_mapped(conn, bundle, note_id, path) do
+    case Compatibility.attachment(bundle, note_id, path) do
+      {:ok, file} -> Compatibility.send_attachment(conn, file)
+      {:error, :not_found} -> not_found(conn)
+      {:error, _reason} -> service_unavailable(conn)
     end
   end
 

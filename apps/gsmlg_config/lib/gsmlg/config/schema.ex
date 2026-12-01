@@ -5,6 +5,23 @@ defmodule GSMLG.Config.Schema do
   Uses NimbleOptions to validate configuration structure and types.
   """
 
+  @gao_knowledge_bundle_schema [
+    id: [type: :string, required: true],
+    bucket: [type: :string, required: true],
+    prefix: [type: :string, default: ""]
+  ]
+
+  @gao_knowledge_schema [
+    enabled: [type: :boolean, default: false],
+    data_root: [type: :string, default: ""],
+    listener_ip: [type: :string, default: "127.0.0.1"],
+    listener_port: [type: :pos_integer, default: 9030],
+    scan_interval_ms: [type: :pos_integer, default: 30_000],
+    scan_page_size: [type: :pos_integer, default: 100],
+    semantic_index: [type: :boolean, default: false],
+    bundles: [type: {:list, :map}, default: []]
+  ]
+
   @gao_note_schema [
     storage_path: [type: :string, default: "gaonote"],
     index_url: [type: :string, default: ""],
@@ -878,6 +895,7 @@ defmodule GSMLG.Config.Schema do
   """
   def schema do
     %{
+      gao_knowledge: @gao_knowledge_schema,
       gao_note: @gao_note_schema,
       note_sync: @note_sync_schema,
       gsmlg: @gsmlg_schema,
@@ -995,6 +1013,7 @@ defmodule GSMLG.Config.Schema do
   # Private functions
 
   defp get_section_schema(:note_sync), do: @note_sync_schema
+  defp get_section_schema(:gao_knowledge), do: @gao_knowledge_schema
   defp get_section_schema(:gao_note), do: @gao_note_schema
   defp get_section_schema(:gsmlg), do: @gsmlg_schema
   defp get_section_schema(:logger), do: @logger_schema
@@ -1088,6 +1107,14 @@ defmodule GSMLG.Config.Schema do
     end
   end
 
+  defp validate_section_contract(:gao_knowledge, settings) do
+    with :ok <- validate_knowledge_listener(settings),
+         {:ok, bundles} <- validate_knowledge_bundles(settings.bundles),
+         :ok <- validate_knowledge_roots(settings, bundles) do
+      {:ok, %{settings | bundles: bundles}}
+    end
+  end
+
   defp validate_section_contract(:note_sync, settings) do
     if settings.max_blob_bytes > 536_870_912,
       do: {:error, "note_sync max_blob_bytes exceeds 512 MiB"},
@@ -1095,6 +1122,63 @@ defmodule GSMLG.Config.Schema do
   end
 
   defp validate_section_contract(_section, settings), do: {:ok, settings}
+
+  defp validate_knowledge_listener(settings) do
+    case :inet.parse_address(String.to_charlist(settings.listener_ip)) do
+      {:ok, _} when settings.listener_port <= 65_535 and settings.scan_page_size <= 1_000 -> :ok
+      _ -> {:error, "invalid Gao Knowledge listener address, port or scan page size"}
+    end
+  end
+
+  defp validate_knowledge_bundles(bundles) do
+    Enum.reduce_while(bundles, {:ok, []}, fn config, {:ok, acc} ->
+      with {:ok, options} <- to_options(config),
+           {:ok, validated} <- NimbleOptions.validate(options, @gao_knowledge_bundle_schema),
+           bundle = Map.new(validated),
+           true <- Regex.match?(~r/\A[a-zA-Z0-9_-]{1,64}\z/, bundle.id),
+           true <- Regex.match?(~r/\A[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\z/, bundle.bucket),
+           true <- valid_knowledge_prefix?(bundle.prefix),
+           false <- Enum.any?(acc, &knowledge_bundle_overlap?(bundle, &1)) do
+        {:cont, {:ok, [bundle | acc]}}
+      else
+        _ -> {:halt, {:error, "invalid, repeated or overlapping Gao Knowledge bundle settings"}}
+      end
+    end)
+    |> case do
+      {:ok, validated} -> {:ok, Enum.reverse(validated)}
+      error -> error
+    end
+  end
+
+  defp valid_knowledge_prefix?(""), do: true
+
+  defp valid_knowledge_prefix?(prefix) do
+    segments = prefix |> String.trim_trailing("/") |> String.split("/")
+
+    String.valid?(prefix) and byte_size(prefix) < 1_024 and String.ends_with?(prefix, "/") and
+      not String.contains?(prefix, [<<0>>, "\\", "//"]) and
+      Enum.all?(segments, &(&1 != "" and not String.starts_with?(&1, ".")))
+  end
+
+  defp knowledge_bundle_overlap?(one, two) do
+    one.id == two.id or
+      (one.bucket == two.bucket and
+         (String.starts_with?(one.prefix, two.prefix) or
+            String.starts_with?(two.prefix, one.prefix)))
+  end
+
+  defp validate_knowledge_roots(%{enabled: false}, _bundles), do: :ok
+
+  defp validate_knowledge_roots(%{data_root: root}, [_ | _]) do
+    if Path.type(root) == :absolute and root != "/" and not String.contains?(root, <<0>>) do
+      :ok
+    else
+      {:error, "Gao Knowledge requires an absolute persistent data_root"}
+    end
+  end
+
+  defp validate_knowledge_roots(_settings, []),
+    do: {:error, "Gao Knowledge requires at least one configured bundle"}
 
   defp validate_commander_tls(_settings, %{enabled: false}), do: :ok
 

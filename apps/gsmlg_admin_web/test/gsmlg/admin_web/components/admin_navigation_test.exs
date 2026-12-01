@@ -102,11 +102,13 @@ defmodule GSMLG.AdminWeb.Components.AdminNavigationTest do
       assert [_storage] = Floki.find(document, ~s(a[href="/storage"][aria-current="page"]))
     end
 
-    test "renders GaoNote in the content navigation group" do
+    test "renders Gao Knowledge alongside the retained legacy routes" do
       html = render_component(&AdminNavigation.left_menu/1, active_menu: "gao_note_list")
 
       assert html =~ "Content"
-      assert html =~ "GaoNote"
+      assert html =~ "Gao Knowledge"
+      assert html =~ "Legacy notes"
+      assert html =~ ~s(href="/gao_knowledge")
       assert html =~ "Dashboard"
       assert html =~ "Note List"
       refute html =~ "New Note"

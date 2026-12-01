@@ -216,6 +216,20 @@ blocked_cidrs = [
   "5f00::/16"
 ]
 
+# Gao Knowledge uses a separate embedded ESS root and explicit S3 bundle prefixes.
+[gao_knowledge]
+enabled = false
+listener_ip = "127.0.0.1"
+listener_port = 9030
+scan_interval_ms = 30000
+scan_page_size = 100
+semantic_index = false
+# data_root = "/var/lib/gao-knowledge"
+# [[gao_knowledge.bundles]]
+# id = "team"
+# bucket = "gao-knowledge"
+# prefix = ""
+
 # GaoNote storage and Agent Note compatibility services (empty URLs disable external features).
 [gao_note]
 storage_path = "gaonote"

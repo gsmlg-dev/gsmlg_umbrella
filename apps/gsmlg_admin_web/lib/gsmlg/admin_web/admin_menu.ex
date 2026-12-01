@@ -64,8 +64,20 @@ defmodule GSMLG.AdminWeb.AdminMenu do
           ]
         },
         %{
+          id: "gao_knowledge",
+          title: "Gao Knowledge",
+          items: [
+            %{
+              id: "gao_knowledge_files",
+              icon: "folder-outline",
+              label: "Files",
+              path: "/gao_knowledge"
+            }
+          ]
+        },
+        %{
           id: "gao_notes",
-          title: "GaoNote",
+          title: "Legacy notes",
           items: [
             %{
               id: "gao_note_dashboard",

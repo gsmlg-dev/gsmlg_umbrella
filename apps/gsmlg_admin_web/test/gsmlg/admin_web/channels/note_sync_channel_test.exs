@@ -1,7 +1,7 @@
 defmodule GSMLG.AdminWeb.NoteSyncChannelTest do
   use GSMLG.AdminWeb.ChannelCase, async: false
   alias GSMLG.AdminWeb.{NoteSyncSocket, NoteSyncChannel}
-  alias GSMLG.GaoNote.{Compat, Note, Sync}
+  alias GSMLG.GaoNote.{Compat, LegacyAccess, Note, Sync}
   alias GSMLG.GaoNote.Sync.{Protocol, Store}
 
   alias GSMLG.Storage.TestCatalogClient
@@ -96,6 +96,26 @@ defmodule GSMLG.AdminWeb.NoteSyncChannelTest do
       assert {:error, %{code: "invalid_join"}} =
                subscribe_and_join(context.connected, NoteSyncChannel, "note_sync:v1", invalid)
     end
+  end
+
+  test "freeze disconnects existing sessions and rejects new joins", context do
+    channel = context.socket.channel_pid
+    monitor = Process.monitor(channel)
+
+    GSMLG.Repo.query!("UPDATE gao_knowledge_legacy_state SET mode = 'frozen' WHERE id = 1")
+    LegacyAccess.notify_sync_disabled()
+
+    assert_receive {:DOWN, ^monitor, :process, ^channel,
+                    {:shutdown, :legacy_migration_in_progress}},
+                   1_000
+
+    assert {:error, %{code: "legacy_migration_in_progress"}} =
+             subscribe_and_join(
+               context.connected,
+               NoteSyncChannel,
+               "note_sync:v1",
+               context.payload
+             )
   end
 
   test "committed inbound transfer preserves UUID and returns full ACK", %{

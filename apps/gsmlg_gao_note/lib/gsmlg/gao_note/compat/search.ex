@@ -43,6 +43,9 @@ defmodule GSMLG.GaoNote.Compat.Search do
 
   def search_notes(_), do: {:error, {:invalid_input, "search request must be an object"}}
 
+  @doc false
+  def hits(query, limit, label), do: fetch(query, limit, label)
+
   defp fetch(_query, 0, _label), do: {:ok, []}
 
   defp fetch(query, limit, label) do

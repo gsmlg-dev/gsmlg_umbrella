@@ -72,9 +72,49 @@ if Code.ensure_loaded?(GSMLG.Config.Loader) and has_config? and not skip_config_
           GSMLG.Config.Setup.setup(gsmlg_config)
         end
 
+        case gsmlg_config[:gao_knowledge] do
+          %{enabled: true, data_root: root} = knowledge ->
+            metadata = Path.join(root, "metadata")
+            master_key = System.get_env("ESS_MASTER_KEY") || ""
+
+            case Base.decode64(master_key) do
+              {:ok, <<_::256>>} -> :ok
+              _ -> raise "ESS_MASTER_KEY must contain a base64-encoded 32-byte key"
+            end
+
+            config :gsmlg_gao_knowledge, :settings, knowledge
+
+            config :concord,
+              cluster_enabled: true,
+              clustering: false,
+              data_dir: metadata,
+              vsr: [
+                group_id: :ex_storage_service_metadata,
+                replica_id: node(),
+                members: [%{id: node(), endpoint: node()}],
+                storage: :file,
+                bootstrap: false
+              ]
+
+            config :ex_storage_service,
+              data_root: root,
+              blob_root: Path.join(root, "cas"),
+              tmp_root: Path.join(root, "cas/tmp"),
+              ra_root: Path.join(root, "ra"),
+              metadata_root: metadata,
+              instance_config: [auto_start: false, web_enabled: false],
+              master_key: master_key,
+              s3_auth_enabled: true
+
+            config :ex_storage_service_s3, enabled: false
+
+          _ ->
+            :ok
+        end
+
       {:error, reason} ->
         if fail_closed? do
-          raise "invalid configuration for an enabled Browser or Commander component"
+          raise "invalid configuration for an enabled Browser, Commander or Gao Knowledge component"
         else
           IO.warn("Failed to load GSMLG configuration: #{inspect(reason)}")
           IO.warn("Using default configuration")
