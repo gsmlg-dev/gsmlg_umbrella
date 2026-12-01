@@ -326,8 +326,9 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
   defp download_url(bundle, path),
     do: ~p"/gao_knowledge/download?#{%{bundle: bundle, path: path}}"
 
-  defp reference_url(bundle, %{"target_path" => path, "directory?" => true}) when is_binary(path),
-    do: directory_url(bundle, path)
+  defp reference_url(bundle, %{"target_path" => path, "kind" => "directory"})
+       when is_binary(path),
+       do: directory_url(bundle, path)
 
   defp reference_url(bundle, %{"target_path" => path, "target_kind" => kind})
        when is_binary(path) and is_binary(kind),
@@ -370,6 +371,12 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
 
   defp error_message(:migration_frozen),
     do: gettext("Migration has paused changes to this bundle.")
+
+  defp error_message({:filesystem_namespace_conflicts, _details}),
+    do: gettext("The path conflicts with an existing file or directory, or is not portable.")
+
+  defp error_message(:filesystem_namespace_not_active),
+    do: gettext("Storage changes are paused while the bucket namespace is being validated.")
 
   defp error_message(reason)
        when reason in [:already_exists, :precondition_failed, :destination_exists],

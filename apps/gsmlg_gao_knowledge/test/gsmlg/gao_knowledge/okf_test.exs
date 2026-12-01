@@ -7,7 +7,22 @@ defmodule GSMLG.GaoKnowledge.OkfTest do
     assert Path.validate("Notes/é 1.md") == {:ok, "Notes/é 1.md"}
     assert Path.validate(" %2e%2e#.md ") == {:ok, " %2e%2e#.md "}
     assert Path.supporting_directory("Notes/é 1.md") == "Notes/é 1/"
-    assert Path.supporting_directory("Notes/index.md") == nil
+
+    for {path, directory, kind} <- [
+          {"index.md", "index/", :index},
+          {"log.md", "log/", :log},
+          {"docs/index.md", "docs/index/", :index},
+          {"docs/log.md", "docs/log/", :log},
+          {"docs/design.v2.md", "docs/design.v2/", :markdown},
+          {"docs/%2e%2e.md", "docs/%2e%2e/", :markdown}
+        ] do
+      assert Path.supporting_directory(path) == directory
+      assert Path.format(path) == kind
+    end
+
+    for path <- ["LICENSE", "docs/data", ".hidden.md", "docs/.hidden/a.md", "a/../b.md"] do
+      assert Path.supporting_directory(path) == nil
+    end
 
     for invalid <- [
           "",

@@ -3,9 +3,12 @@ defmodule GSMLG.GaoKnowledge.Migration.References do
 
   @note_routes ["/api/gao_notes/", "/api/notes/"]
   @attachment_routes ["/api/gao_notes/", "/api/notes/", "/gao_notes/", "/gao_notes/notes/"]
-  @destination ~S{(?:<([^>\r\n]*)>|((?:\\.|[^\s()<>])+))}
+  @destination ~S{(?:<([^>\r\n]*)>|((?:\\.|[^\s()<>\\]|(?<balanced>\((?:\\.|[^()\\\s<>]|(?&balanced))*\)))+))}
   @inline Regex.compile!(~S{\]\([\s]*} <> @destination)
-  @definition Regex.compile!(~S"(?m)^ {0,3}\[[^\]\r\n]+\]:[ \t]*" <> @destination)
+  @definition Regex.compile!(
+                ~S"(?m)^[ \t]*(?:>[ \t]*|(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)*\[(?:\\.|[^\]\\\r\n])+\]:[ \t]*(?:\r?\n[ \t]*(?:>[ \t]*)*)?" <>
+                  @destination
+              )
   @html_tags ~r/<!--.*?-->(*SKIP)(*F)|<(?:script|style|pre)\b[^>]*>.*?<\/(?:script|style|pre)>(*SKIP)(*F)|<(?:a|img|source|video|audio|object|iframe|embed|track)\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/is
   @html_attribute ~r/\s+([^\s=\/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/u
   @url_attributes ~w(href src poster data)
@@ -34,15 +37,24 @@ defmodule GSMLG.GaoKnowledge.Migration.References do
 
         acc
         |> Map.put({note_id, original}, path)
-        |> put_absolute_routes(note_id, original, path)
+        |> put_absolute_routes(metadata, path)
 
       _asset, acc ->
         acc
     end)
   end
 
-  defp put_absolute_routes(routes, note_id, original, target) do
-    Enum.reduce(attachment_routes(note_id, original), routes, &Map.put(&2, &1, target))
+  defp put_absolute_routes(routes, metadata, target) do
+    Enum.reduce(attachment_routes(metadata), routes, &Map.put(&2, &1, target))
+  end
+
+  def attachment_routes(metadata) do
+    paths = attachment_routes(metadata["note_id"], metadata["original_path"])
+
+    case metadata["storage_file_id"] do
+      id when is_binary(id) and id != "" -> paths ++ ["/files/" <> id]
+      _ -> paths
+    end
   end
 
   def attachment_routes(note_id, original) when is_binary(original) do
@@ -117,8 +129,18 @@ defmodule GSMLG.GaoKnowledge.Migration.References do
             span(position, offsets, body)
           end
 
+        text = for %MDEx.Text{sourcepos: position} <- nodes, do: span(position, offsets, body)
         html_urls = Enum.flat_map(html, &html_urls(body, &1))
-        {:ok, %{links: links, code: code, html: html, html_urls: html_urls, offsets: offsets}}
+
+        {:ok,
+         %{
+           links: links,
+           code: code,
+           html: html,
+           text: text,
+           html_urls: html_urls,
+           offsets: offsets
+         }}
 
       {:error, _reason} = error ->
         error
@@ -143,6 +165,7 @@ defmodule GSMLG.GaoKnowledge.Migration.References do
         source = binary_part(body, start, finish - start)
 
         Regex.scan(@inline, source, return: :index)
+        |> Enum.filter(&inline_match?(source, &1, link))
         |> Enum.map(&capture(&1, source, start))
         |> Enum.filter(fn url -> decode_inline(url.url) == link.url end)
         |> Enum.take(-1)
@@ -153,11 +176,12 @@ defmodule GSMLG.GaoKnowledge.Migration.References do
       |> Regex.scan(body, return: :index)
       |> Enum.map(&capture(&1, body, 0))
       |> Enum.reject(fn url ->
-        Enum.any?(surface.code ++ surface.html, fn {start, finish} ->
+        Enum.any?(surface.code ++ surface.html ++ surface.text, fn {start, finish} ->
           url.offset >= start and url.offset < finish
         end)
       end)
       |> Enum.map(&%{&1 | url: decode_inline(&1.url)})
+      |> Enum.filter(fn url -> Enum.any?(surface.links, &(&1.url == url.url)) end)
 
     inline = Enum.map(inline, &%{&1 | url: decode_inline(&1.url)})
 
@@ -170,7 +194,21 @@ defmodule GSMLG.GaoKnowledge.Migration.References do
     |> Enum.sort()
   end
 
-  defp capture([_full, {-1, 0}, bare], source, base), do: url_span(bare, source, base)
+  # A label or title can itself contain `](`. Parsing the candidate tail
+  # identifies the destination belonging to this exact link and its title.
+  defp inline_match?(source, [{offset, _size} | _captures], link) do
+    tail = binary_part(source, offset, byte_size(source) - offset)
+
+    case MDEx.parse_document("[migration" <> tail) do
+      {:ok, %{nodes: [%MDEx.Paragraph{nodes: [%MDEx.Link{url: url, title: title}]}]}} ->
+        url == link.url and title == link.title
+
+      _ ->
+        false
+    end
+  end
+
+  defp capture([_full, {-1, 0}, bare | _rest], source, base), do: url_span(bare, source, base)
   defp capture([_full, enclosed | _rest], source, base), do: url_span(enclosed, source, base)
 
   defp url_span({offset, size}, source, base),
@@ -207,7 +245,7 @@ defmodule GSMLG.GaoKnowledge.Migration.References do
     end)
   end
 
-  defp resolve(url, note_id, document_path, routes) do
+  def resolve(url, note_id, document_path, routes) do
     [path | suffix] = String.split(url, ~r/[?#]/, parts: 2)
 
     suffix =

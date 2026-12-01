@@ -51,6 +51,19 @@ defmodule GSMLG.GaoKnowledge.Archive do
     end
   end
 
+  @doc "Checks file names against the same portable namespace used for export."
+  def validate_paths(paths) do
+    with {:ok, _namespace} <- index_existing(Enum.map(paths, &{&1, :regular})), do: :ok
+  end
+
+  @doc "Reports planned file conflicts against a known inventory without reading file bytes."
+  def preflight_paths(paths, existing_paths) do
+    with {:ok, %{conflicts: conflicts}} <-
+           plan_import(Enum.map(paths, &{&1, ""}), existing_paths) do
+      {:ok, conflicts}
+    end
+  end
+
   @doc "Reads exact visible bytes from a quiesced directory tree."
   def read_directory(root) do
     with {:ok, root, nodes} <- existing_tree(root),

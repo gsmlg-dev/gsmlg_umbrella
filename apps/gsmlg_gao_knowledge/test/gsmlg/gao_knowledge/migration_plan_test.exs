@@ -175,6 +175,233 @@ defmodule GSMLG.GaoKnowledge.MigrationPlanTest do
     assert converted =~ "[unknown](missing.md) [external](https://example.test/image%20one.png)"
   end
 
+  test "rewrites only mapped known frontmatter scalars in block and flow YAML" do
+    headers = [
+      "# keep\r\ntype: Note\r\nresource: './image%20one.png?raw=1#part' # comment\r\nsources: {resource: ./image%20one.png, scope: all queries in project X}\r\ncomputation: \"./image%20one.png\"\r\nexecutor: {resource: ./image%20one.png}\r\nattester:\r\n  resource: ./image%20one.png\r\nsuperseded_by: /api/notes/#{@other_note}#section\r\nx-extra: {resource: ./image%20one.png}\r\n",
+      "{type: Note, resource: './image%20one.png?raw=1#part', sources: [{resource: ./image%20one.png}], computation: \"./image%20one.png\", executor: {resource: ./image%20one.png}, attester: {resource: ./image%20one.png}, superseded_by: /api/notes/#{@other_note}#section, x-extra: {resource: ./image%20one.png}}\r\n"
+    ]
+
+    for header <- headers do
+      raw = "---\r\n" <> header <> "---\r\nBody without EOF newline"
+
+      assert {:ok, plan} =
+               Plan.build(
+                 snapshot([note(@note, raw), note(@other_note, "Other")], [attachment(@note)]),
+                 %{}
+               )
+
+      assert [] = plan.diagnostics
+
+      assert %{original: ^raw, bytes: bytes, metadata: %{"reference_rewrites" => rewrites}} =
+               item(plan, "note", @note)
+
+      assert length(rewrites) == 6
+      assert bytes =~ "resource: './#{@note}/image%20one.png?raw=1#part'"
+      assert bytes =~ "x-extra: {resource: ./image%20one.png}"
+      assert String.ends_with?(bytes, "---\r\nBody without EOF newline")
+
+      assert %{
+               frontmatter: %{
+                 "computation" => "./" <> @note <> "/image%20one.png",
+                 "superseded_by" => "./" <> @other_note <> ".md#section"
+               }
+             } = Okf.parse("notes/#{@note}.md", bytes)
+    end
+  end
+
+  test "frontmatter inventory copies a deleted owner's required file and diagnoses missing bytes" do
+    deleted = %{note(@note, "Deleted bytes") | "deleted_at" => "2026-12-01T00:00:00Z"}
+    destination = "/api/gao_notes/#{@note}/attachments/image%20one.png"
+
+    fields = [
+      "resource: #{destination}",
+      "sources: {resource: #{destination}}",
+      "computation: #{destination}",
+      "executor: {resource: #{destination}}",
+      "attester: {resource: #{destination}}",
+      "superseded_by: #{destination}"
+    ]
+
+    for field <- fields do
+      live = note(@other_note, "---\ntype: Note\n#{field}\n---\nBody")
+      assert {:ok, plan} = Plan.build(snapshot([deleted, live], [attachment(@note)]), %{})
+      assert [] = plan.diagnostics
+      assert %{state: "retained", path: nil} = item(plan, "note", @note)
+
+      assert %{state: "pending", path: "notes/" <> @note <> "/image one.png"} =
+               item(plan, "attachment", @attachment)
+
+      missing = Map.put(attachment(@note), "error", "missing_bytes")
+      assert {:ok, failed} = Plan.build(snapshot([deleted, live], [missing]), %{})
+
+      assert Enum.any?(
+               failed.diagnostics,
+               &match?(%{code: "missing_bytes", severity: :error}, &1)
+             )
+    end
+  end
+
+  test "blocks a mapped YAML scalar when preserving its syntax cannot be verified" do
+    raw = "---\ntype: Note\nresource: >-\n  ./image%20one.png\nx-extra: keep\n---\nBody"
+    assert {:ok, plan} = Plan.build(snapshot([note(@note, raw)], [attachment(@note)]), %{})
+
+    assert [
+             %{
+               code: "unverifiable_frontmatter_reference",
+               field: ["resource"],
+               target: "./image%20one.png",
+               severity: :error
+             }
+           ] = plan.diagnostics
+
+    assert %{state: "invalid", original: ^raw, bytes: nil} = item(plan, "note", @note)
+  end
+
+  test "rewrites complete Markdown destination spans and container reference definitions" do
+    body =
+      "[balanced](./diagram(v1).png \"title\")\n" <>
+        "[escaped](./diagram\\(v1\\).png#part) [angle](<./diagram(v1).png?raw=1>)\n\n" <>
+        "> [quote][q]\n>\n> [q]: ./diagram(v1).png \"quoted\"\n\n" <>
+        "- [list][l]\n\n  [l]: ./diagram(v1).png\n\n" <>
+        "`[literal](./diagram(v1).png)`\n\n```md\n[x](./diagram(v1).png)\n```\n\n" <>
+        "<!-- [hidden](./diagram(v1).png) -->\n"
+
+    asset = %{attachment(@note) | "original_path" => "./diagram(v1).png"}
+    assert {:ok, plan} = Plan.build(snapshot([note(@note, body)], [asset]), %{})
+    assert [] = plan.diagnostics
+    assert %{bytes: bytes} = item(plan, "note", @note)
+    assert bytes =~ "[balanced](./#{@note}/diagram%28v1%29.png \"title\")"
+    assert bytes =~ "[escaped](./#{@note}/diagram%28v1%29.png#part)"
+    assert bytes =~ "> [q]: ./#{@note}/diagram%28v1%29.png \"quoted\""
+    assert bytes =~ "  [l]: ./#{@note}/diagram%28v1%29.png"
+    assert bytes =~ "`[literal](./diagram(v1).png)`"
+    assert bytes =~ "[x](./diagram(v1).png)\n```"
+    assert bytes =~ "<!-- [hidden](./diagram(v1).png) -->"
+  end
+
+  test "keeps literal percent names distinct from decoded names" do
+    body = "[literal](./image%2520one.png) [space](./image%20one.png)"
+
+    assets = [
+      attachment(@note),
+      %{attachment(@note, "percent") | "original_path" => "./image%20one.png"}
+    ]
+
+    assert {:ok, plan} = Plan.build(snapshot([note(@note, body)], assets), %{})
+    assert [] = plan.diagnostics
+    assert %{bytes: bytes} = item(plan, "note", @note)
+    assert bytes =~ "[literal](./#{@note}/image%2520one.png) [space](./#{@note}/image%20one.png)"
+  end
+
+  test "storage identities and aliased known fields retain their distinct source mappings" do
+    deleted = %{note(@note, "Deleted") | "deleted_at" => "2026-12-01T00:00:00Z"}
+
+    raw =
+      "---\ntype: Note\nsources: {resource: /files/#{@storage}}\nx-extra: ./image%20one.png\n---\nBody"
+
+    assert {:ok, plan} =
+             Plan.build(snapshot([deleted, note(@other_note, raw)], [attachment(@note)]), %{})
+
+    assert [] = plan.diagnostics
+
+    assert %{state: "pending", path: "notes/" <> @note <> "/image one.png"} =
+             item(plan, "attachment", @attachment)
+
+    assert %{bytes: bytes} = item(plan, "note", @other_note)
+    assert bytes =~ "sources: {resource: ./#{@note}/image%20one.png}"
+    assert bytes =~ "x-extra: ./image%20one.png"
+
+    aliased =
+      "---\ntype: Note\nx-original: &target ./image%20one.png\nresource: *target\n---\nBody"
+
+    assert {:ok, blocked} = Plan.build(snapshot([note(@note, aliased)], [attachment(@note)]), %{})
+
+    assert [%{code: "unverifiable_frontmatter_reference", field: ["resource"], severity: :error}] =
+             blocked.diagnostics
+
+    assert %{original: ^aliased, state: "invalid", bytes: nil} = item(blocked, "note", @note)
+  end
+
+  test "frontmatter source positions preserve unicode and escaped quoted scalar syntax" do
+    raw =
+      "---\ntype: Note\ntitle: ü\nsources: [{title: ü, resource: \"./image%20one.png\", x-extension: {resource: './image%20one.png'}}]\nresource: \"./image%20one.png\\u0023part\"\n---\nBody"
+
+    assert {:ok, plan} = Plan.build(snapshot([note(@note, raw)], [attachment(@note)]), %{})
+    assert [] = plan.diagnostics
+    assert %{bytes: bytes} = item(plan, "note", @note)
+
+    assert bytes =~
+             "title: ü, resource: \"./#{@note}/image%20one.png\", x-extension: {resource: './image%20one.png'}"
+
+    assert bytes =~ "resource: \"./#{@note}/image%20one.png#part\""
+  end
+
+  test "leaves definition-looking paragraph text unchanged beside a live reference" do
+    body = "[used][r]\n\n[r]: ./image%20one.png\n\nordinary text\n[example]: ./image%20one.png\n"
+    assert {:ok, plan} = Plan.build(snapshot([note(@note, body)], [attachment(@note)]), %{})
+    assert [] = plan.diagnostics
+    assert %{bytes: bytes} = item(plan, "note", @note)
+    assert bytes =~ "[r]: ./#{@note}/image%20one.png"
+    assert bytes =~ "ordinary text\n[example]: ./image%20one.png"
+  end
+
+  test "rewrites wrapped reference definitions and escaped closing brackets in labels" do
+    bodies = [
+      "[asset][r]\n\n[r]:\n  ./image%20one.png?raw=1#part \"keep\"\n",
+      "> [asset][r]\n>\n> [r]:\n>   ./image%20one.png?raw=1#part \"keep\"\n",
+      "- [asset][r]\n\n  [r]:\n    ./image%20one.png?raw=1#part \"keep\"\n",
+      "[asset][r\\]]\n\n[r\\]]: ./image%20one.png?raw=1#part \"keep\"\n",
+      "> [r]:\n>   ./image%20one.png?raw=1#part \"keep\"\n>\n> [asset][r]\n",
+      "- [r]:\n    ./image%20one.png?raw=1#part \"keep\"\n\n  [asset][r]\n"
+    ]
+
+    for body <- bodies do
+      assert {:ok, %{nodes: [_ | _]}} = MDEx.parse_document(body)
+      assert {:ok, plan} = Plan.build(snapshot([note(@note, body)], [attachment(@note)]), %{})
+      assert [] = plan.diagnostics
+      assert %{bytes: bytes} = item(plan, "note", @note)
+
+      assert String.ends_with?(
+               bytes,
+               String.replace(body, "./image%20one.png", "./#{@note}/image%20one.png")
+             )
+    end
+  end
+
+  test "keeps the OKF YAML depth boundary during source-position reference rewrites" do
+    nested = Enum.reduce(1..31, "leaf", fn _level, value -> %{"n" => value} end)
+
+    raw =
+      "---\n{type: Note, resource: ./image%20one.png, x-deep: #{JSON.encode!(nested)}}\n---\nBody"
+
+    assert %{frontmatter_status: :valid} = Okf.parse("input.md", raw)
+    assert {:ok, plan} = Plan.build(snapshot([note(@note, raw)], [attachment(@note)]), %{})
+    assert [] = plan.diagnostics
+    assert %{bytes: bytes} = item(plan, "note", @note)
+    assert bytes =~ "x-deep: #{JSON.encode!(nested)}"
+    assert bytes =~ "resource: ./#{@note}/image%20one.png"
+
+    too_deep = String.replace(raw, JSON.encode!(nested), JSON.encode!(%{"n" => nested}))
+    assert %{frontmatter_status: :invalid} = Okf.parse("input.md", too_deep)
+
+    assert {:ok, blocked} =
+             Plan.build(snapshot([note(@note, too_deep)], [attachment(@note)]), %{})
+
+    assert [%{code: "malformed_frontmatter", severity: :error}] = blocked.diagnostics
+  end
+
+  test "selects the inline destination when its title also contains mapped link-looking text" do
+    body = "[asset](./image%20one.png \"title ](./image%20one.png literal\")"
+    assert {:ok, plan} = Plan.build(snapshot([note(@note, body)], [attachment(@note)]), %{})
+    assert [] = plan.diagnostics
+    assert %{bytes: bytes} = item(plan, "note", @note)
+
+    assert String.ends_with?(
+             bytes,
+             "[asset](./#{@note}/image%20one.png \"title ](./image%20one.png literal\")"
+           )
+  end
+
   defp note(id, body) do
     %{
       "id" => id,

@@ -117,10 +117,10 @@ defmodule GSMLG.GaoKnowledge.Links do
   """
   def project(%Okf{} = file, inventory \\ nil) do
     {references, diagnostics} = markdown(file)
-    index = inventory_index(inventory)
+    inventory = inventory_index(inventory)
 
     (references ++ path_fields(file))
-    |> Enum.map(&project_reference(file, &1, index))
+    |> Enum.map(&project_reference(file, &1, inventory))
     |> Kernel.++(diagnostics)
   end
 
@@ -160,7 +160,7 @@ defmodule GSMLG.GaoKnowledge.Links do
 
   defp path_fields(%Okf{path: "index.md", metadata: %{license: license}})
        when is_binary(license) do
-    if path_like?(license), do: [{["license"], license}], else: []
+    if reference_value?(license), do: [{["license"], license}], else: []
   end
 
   defp path_fields(_), do: []
@@ -175,7 +175,7 @@ defmodule GSMLG.GaoKnowledge.Links do
     |> Enum.with_index()
     |> Enum.flat_map(fn
       {%{"resource" => resource}, index} when is_binary(resource) ->
-        if path_like?(resource), do: [{["sources", index, "resource"], resource}], else: []
+        if reference_value?(resource), do: [{["sources", index, "resource"], resource}], else: []
 
       _ ->
         []
@@ -184,12 +184,50 @@ defmodule GSMLG.GaoKnowledge.Links do
 
   defp source_resources(source), do: source_resources([source])
 
-  # Resource can also describe a population. Whitespace distinguishes those
-  # descriptions from URI references, which encode spaces.
-  defp path_like?(value) do
-    value != "" and
-      (Regex.match?(@scheme, value) or String.contains?(value, ["/", ".", "%", "#", "?"])) and
-      not Regex.match?(~r/\s/u, value)
+  # Sources may describe a population and license may contain an SPDX value.
+  # Explicit URI references are paths. Bare values are paths only when the
+  # observed inventory contains the target, including extensionless files.
+  defp reference_value?(value), do: value != "" and not Regex.match?(~r/\s/u, value)
+
+  defp inventory_only?(origin, value) do
+    ambiguous_field?(origin) and
+      not (Regex.match?(@scheme, value) or String.contains?(value, ["/", "%", "#", "?"]))
+  end
+
+  defp ambiguous_field?(["license"]), do: true
+  defp ambiguous_field?(["sources", _, "resource"]), do: true
+  defp ambiguous_field?(_), do: false
+
+  @doc false
+  def classify(file, reference, inventory, complete? \\ true) do
+    target = %{
+      path: reference.target_path,
+      directory?: reference.directory?
+    }
+
+    {kind, diagnostic} = target_kind(file, reference.origin, target, inventory)
+    inventory_only? = Map.get(reference, :inventory_only?, false)
+
+    {kind, diagnostic} =
+      cond do
+        kind == :broken and inventory_only? -> {:descriptor, nil}
+        kind == :broken and not complete? -> {:unresolved, nil}
+        true -> {kind, diagnostic}
+      end
+
+    target_kind =
+      case inventory do
+        {files, _directories} when kind in [:concept, :file, :self] -> Map.get(files, target.path)
+        _ -> nil
+      end
+
+    reference
+    |> Map.merge(%{
+      kind: kind,
+      diagnostic: diagnostic,
+      directory?: kind == :directory or reference.directory?,
+      target_kind: target_kind
+    })
   end
 
   defp project_reference(file, {origin, raw_target}, inventory) do
@@ -199,24 +237,27 @@ defmodule GSMLG.GaoKnowledge.Links do
       target_path: nil,
       fragment: nil,
       query: nil,
-      directory?: false
+      directory?: false,
+      inventory_only?: inventory_only?(origin, raw_target)
     }
 
     case resolve(file.path, raw_target) do
       {:ok, target} ->
-        {kind, diagnostic} = target_kind(file, origin, target, inventory)
+        reference =
+          Map.merge(ref, %{
+            target_path: target.path,
+            fragment: target.fragment,
+            query: target.query,
+            directory?: target.directory?
+          })
 
-        Map.merge(ref, %{
-          kind: kind,
-          diagnostic: diagnostic,
-          target_path: target.path,
-          fragment: target.fragment,
-          query: target.query,
-          directory?: target.directory?
-        })
+        classify(file, reference, inventory)
 
       {:external, reason} ->
         Map.merge(ref, %{kind: :external, diagnostic: if(reason == :outside_bundle, do: reason)})
+
+      {:error, :excluded_target} ->
+        Map.merge(ref, %{kind: :excluded, diagnostic: :excluded_target})
 
       {:error, reason} ->
         Map.merge(ref, %{kind: :invalid, diagnostic: reason})
@@ -239,9 +280,10 @@ defmodule GSMLG.GaoKnowledge.Links do
     end
   end
 
-  defp inventory_index(nil), do: nil
+  @doc false
+  def inventory_index(nil), do: nil
 
-  defp inventory_index(files) do
+  def inventory_index(files) do
     files =
       Map.reject(files, fn {path, kind} ->
         kind in [:excluded, :unsupported, nil] or Path.validate(path) != {:ok, path} or

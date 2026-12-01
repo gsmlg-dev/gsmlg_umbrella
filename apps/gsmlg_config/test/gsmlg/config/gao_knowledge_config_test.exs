@@ -3,15 +3,22 @@ defmodule GSMLG.Config.GaoKnowledgeConfigTest do
 
   alias GSMLG.Config.Schema
 
-  test "requires persistent storage and an explicit bundle when enabled" do
+  test "requires persistent storage, dedicated bucket opt-in and an explicit bundle" do
     assert {:error, _} = Schema.validate_section(:gao_knowledge, %{enabled: true})
 
+    settings = %{
+      enabled: true,
+      data_root: "/var/lib/gao-knowledge",
+      bundles: [%{id: "team", bucket: "gao-team", prefix: "docs/"}]
+    }
+
+    assert {:error, _} = Schema.validate_section(:gao_knowledge, settings)
+
     assert {:ok, config} =
-             Schema.validate_section(:gao_knowledge, %{
-               enabled: true,
-               data_root: "/var/lib/gao-knowledge",
-               bundles: [%{id: "team", bucket: "gao-team", prefix: "docs/"}]
-             })
+             Schema.validate_section(
+               :gao_knowledge,
+               Map.put(settings, :namespace_policy, "dedicated-bucket")
+             )
 
     assert config.bundles == [%{id: "team", bucket: "gao-team", prefix: "docs/"}]
     assert config.listener_ip == "127.0.0.1"

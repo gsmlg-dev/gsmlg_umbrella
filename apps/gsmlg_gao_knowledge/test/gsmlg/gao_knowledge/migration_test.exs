@@ -33,7 +33,18 @@ defmodule GSMLG.GaoKnowledge.MigrationTest do
        }}
     end
 
-    def head(context, path), do: read(context, path)
+    def preflight(context, paths) do
+      GSMLG.GaoKnowledge.Archive.preflight_paths(paths, inventory(context))
+    end
+
+    def validate_namespace(context),
+      do: GSMLG.GaoKnowledge.Archive.validate_paths(inventory(context))
+
+    defp inventory(%{fixture: fixture, bundle: bundle}) do
+      Agent.get(fixture, fn state ->
+        for {{^bundle, path}, _object} <- state.objects, do: path
+      end)
+    end
 
     def read(%{fixture: fixture, bundle: bundle}, path) do
       case Agent.get(fixture, &Map.get(&1.objects, {bundle, path})) do

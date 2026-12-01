@@ -5,7 +5,7 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
   import Phoenix.LiveViewTest
 
   alias GSMLG.AdminWeb.Guardian, as: AdminGuardian
-  alias GSMLG.GaoKnowledge.{Bundle, Files, Reconciler}
+  alias GSMLG.GaoKnowledge.{Bundle, Files, Projections, Reconciler}
 
   @secret_key_base String.duplicate("a", 64)
 
@@ -46,6 +46,7 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
 
     id = "admin-test-#{Ecto.UUID.generate()}"
     :ok = ExStorageService.Metadata.create_bucket(id)
+    assert :ok = ExStorageService.Metadata.FilesystemNamespace.enable(id, directories: ["files"])
     configure_bundles(Map.put(settings, :bundles, [%{id: id, bucket: id, prefix: "files/"}]))
 
     path = "projects/one % 中.md"
@@ -119,6 +120,149 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     assert_patch(view, ~p"/gao_knowledge?#{%{bundle: id, directory: "projects"}}")
     assert {:error, :not_found} = Files.download(id, path)
     assert {:ok, %{bytes: <<0, 1, 2>>}} = Files.download(id, directory <> "/diagram.png")
+  end
+
+  @tag :external
+  test "resolves observed directories and metadata through stored projections and navigation", %{
+    conn: conn
+  } do
+    id = configure_real_bundle()
+
+    source = """
+    ---
+    type: Note
+    sources:
+      - resource: LICENSE
+      - resource: all queries in project X
+      - resource: CC-BY-4.0
+      - resource: ./missing
+    ---
+    [Docs](docs) [Slash](docs/) [Root](/docs) [Reserved](index.md) [Case](Docs)
+    """
+
+    upload(id, "note.md", source)
+    upload(id, "docs/a.md", "---\ntype: Note\n---\n")
+    upload(id, "LICENSE", "license bytes")
+    upload(id, "index.md", "---\nlicense: LICENSE\n---\n")
+    scan(id)
+    file = Projections.file(id, "note.md")
+    revision = file.revision
+
+    # Upgrade a pre-repair row whose old parser omitted the bare metadata path.
+    GSMLG.Repo.query!("DELETE FROM gao_knowledge_links WHERE file_id = $1", [file.id])
+    file |> Ecto.Changeset.change(projection_version: 0) |> GSMLG.Repo.update!()
+    scan(id)
+    assert %{revision: ^revision, projection_version: 1} = Projections.file(id, "note.md")
+
+    assert [
+             %{"kind" => "directory", "directory?" => true, "target_path" => "docs"},
+             %{"kind" => "directory", "directory?" => true, "target_path" => "docs"},
+             %{"kind" => "directory", "directory?" => true, "target_path" => "docs"},
+             %{"kind" => "file", "target_kind" => "index"},
+             %{"kind" => "broken", "target_path" => "Docs"},
+             %{"kind" => "file", "target_kind" => "asset", "target_path" => "LICENSE"},
+             %{"kind" => "descriptor", "diagnostic" => nil},
+             %{"kind" => "broken", "diagnostic" => "broken_link"}
+           ] = Projections.links(file)
+
+    assert [%{"kind" => "file", "target_path" => "LICENSE"}] =
+             Projections.links(Projections.file(id, "index.md"))
+
+    assert Projections.file(id, "license") == nil
+    assert Projections.links(%{file | bucket_generation: "retired-generation"}) == []
+    scan = GSMLG.Repo.get!(GSMLG.GaoKnowledge.State.Scan, id)
+    scan |> Ecto.Changeset.change(identity: "other-generation") |> GSMLG.Repo.update!()
+
+    assert Enum.all?(Projections.links(file), fn reference ->
+             reference["target_kind"] == nil and reference["diagnostic"] == nil
+           end)
+
+    GSMLG.Repo.get!(GSMLG.GaoKnowledge.State.Scan, id)
+    |> Ecto.Changeset.change(identity: scan.identity)
+    |> GSMLG.Repo.update!()
+
+    conn = authenticate(conn)
+    {:ok, view, _html} = live(conn, ~p"/gao_knowledge?#{%{bundle: id, path: "note.md"}}")
+    directory_url = ~p"/gao_knowledge?#{%{bundle: id, directory: "docs"}}"
+
+    for label <- ["docs", "docs/", "/docs"] do
+      assert has_element?(view, "#knowledge-references a[href='#{directory_url}']", label)
+    end
+
+    view |> element("#knowledge-references a", "docs/") |> render_click()
+    assert_patch(view, directory_url)
+    assert has_element?(view, "a", "a.md")
+
+    assert :ok = Files.delete(id, "docs/a.md")
+    assert {:ok, :more} = Reconciler.step(id, force: true)
+    assert List.last(Projections.links(file))["kind"] == "unresolved"
+    scan(id)
+    assert Projections.file(id, "note.md").revision == revision
+    assert [%{"kind" => "broken"} | _] = Projections.links(file)
+
+    upload(id, "docs", "ordinary file")
+    upload(id, "missing", "created after source projection")
+    scan(id)
+    assert Projections.file(id, "note.md").revision == revision
+    references = Projections.links(file)
+    assert hd(references)["kind"] == "file"
+    assert List.last(references)["kind"] == "file"
+
+    assert :ok = Files.delete(id, "docs")
+    upload(id, "docs/b.md", "new directory descendant")
+    scan(id)
+    assert [%{"kind" => "directory"} | _] = Projections.links(file)
+  end
+
+  @tag :external
+  test "reserved Markdown shows its stem directory and deletion preserves shared files", %{
+    conn: conn
+  } do
+    id = configure_real_bundle()
+    upload(id, "index.md", "---\nlicense: Apache-2.0\n---\n![Image](index/image.png)")
+    upload(id, "index/image.png", <<0, 1, 2>>)
+    upload(id, "other.md", "---\ntype: Note\n---\n![Shared](index/image.png)")
+    scan(id)
+
+    conn = authenticate(conn)
+    {:ok, view, _html} = live(conn, ~p"/gao_knowledge?#{%{bundle: id, path: "index.md"}}")
+    assert has_element?(view, "#knowledge-supporting-files", "index/")
+    assert has_element?(view, "#knowledge-supporting-files", "image.png")
+    refute has_element?(view, "#knowledge-references", "broken_link")
+
+    view |> element(~s(button[phx-click="delete"])) |> render_click()
+    assert {:error, :not_found} = Files.download(id, "index.md")
+    assert {:ok, %{bytes: <<0, 1, 2>>}} = Files.download(id, "index/image.png")
+    scan(id)
+
+    assert [%{"kind" => "file", "target_path" => "index/image.png"}] =
+             Projections.links(Projections.file(id, "other.md"))
+  end
+
+  defp configure_real_bundle do
+    assert %{enabled: true} = settings = Bundle.settings()
+    :ok = :sys.suspend(Reconciler)
+    on_exit(fn -> :sys.resume(Reconciler) end)
+    id = "admin-test-#{Ecto.UUID.generate()}"
+    :ok = ExStorageService.Metadata.create_bucket(id)
+    assert :ok = ExStorageService.Metadata.FilesystemNamespace.enable(id, directories: ["files"])
+    configure_bundles(Map.put(settings, :bundles, [%{id: id, bucket: id, prefix: "files/"}]))
+    id
+  end
+
+  defp upload(id, path, bytes) do
+    assert {:ok, _} = Files.upload(id, path, bytes, MIME.from_path(path))
+  end
+
+  defp scan(id) do
+    assert {:ok, _} = Reconciler.step(id, force: true)
+
+    assert Enum.reduce_while(1..50, nil, fn _, _ ->
+             case Reconciler.step(id) do
+               {:ok, :idle} -> {:halt, :done}
+               {:ok, :more} -> {:cont, nil}
+             end
+           end) == :done
   end
 
   defp configure_bundles(settings) do

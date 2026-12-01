@@ -5,11 +5,12 @@ defmodule GSMLG.GaoKnowledge.Projections do
 
   alias GSMLG.GaoKnowledge.{Bundle, ExternalIndex, Links, Okf}
   alias GSMLG.GaoKnowledge.Path, as: KnowledgePath
-  alias GSMLG.GaoKnowledge.State.{File, Link}
+  alias GSMLG.GaoKnowledge.State.{File, Link, Scan}
   alias GSMLG.Repo
   alias GSMLG.Storage.EmbeddedESS
 
   @projection_limit 4_194_304
+  @projection_version 1
 
   def file(bundle, path) do
     case Bundle.backend_identity(bundle) do
@@ -17,23 +18,33 @@ defmodule GSMLG.GaoKnowledge.Projections do
         nil
 
       id ->
-        Repo.get_by(from(file in File, where: not file.deleted),
-          bundle: bundle,
-          path: path,
-          backend_id: id
+        Repo.one(
+          from(file in File,
+            where: not file.deleted and file.bundle == ^bundle and file.backend_id == ^id,
+            where: fragment("? COLLATE \"C\" = ? COLLATE \"C\"", file.path, ^path)
+          )
         )
     end
   end
 
   def links(%File{} = file) do
-    Repo.all(
-      from(link in Link,
-        where: link.file_id == ^file.id and link.revision == ^file.revision,
-        order_by: [asc: link.position],
-        select: link.reference
-      )
-    )
-    |> Enum.map(&resolve_link(file.bundle, &1))
+    case {file(file.bundle, file.path), Repo.get(Scan, file.bundle)} do
+      {%File{revision: revision, bucket_generation: generation}, scan}
+      when revision == file.revision and generation == file.bucket_generation ->
+        references =
+          Repo.all(
+            from(link in Link,
+              where: link.file_id == ^file.id and link.revision == ^file.revision,
+              order_by: [asc: link.position],
+              select: link.reference
+            )
+          )
+
+        resolve_links(file, references, scan)
+
+      _ ->
+        []
+    end
   end
 
   def search(bundle, term, limit \\ 50)
@@ -117,7 +128,7 @@ defmodule GSMLG.GaoKnowledge.Projections do
     revision = Bundle.revision(head) |> Bundle.identity()
 
     case Repo.get_by(File, bundle: bundle.id, object_key: key) do
-      %{revision: ^revision, deleted: false} = file ->
+      %{revision: ^revision, deleted: false, projection_version: @projection_version} = file ->
         file |> Ecto.Changeset.change(seen_in: scan_id || file.seen_in) |> Repo.update!()
         ExternalIndex.enqueue(file, head)
         :ok
@@ -170,6 +181,7 @@ defmodule GSMLG.GaoKnowledge.Projections do
       bucket_generation: head.bucket_generation,
       object_key: key,
       revision: revision,
+      projection_version: @projection_version,
       seen_in: scan_id,
       deleted: false,
       size: head.size,
@@ -231,15 +243,82 @@ defmodule GSMLG.GaoKnowledge.Projections do
     :ok
   end
 
-  defp resolve_link(bundle, %{"target_path" => path, "directory?" => false} = reference)
-       when is_binary(path) do
-    case file(bundle, path) do
-      %File{kind: kind} -> Map.put(reference, "target_kind", kind)
-      nil -> Map.put(reference, "diagnostic", "broken_link")
-    end
+  defp resolve_links(file, references, scan) do
+    identity = Bundle.identity({file.backend_id, file.bucket_generation})
+    current? = scan != nil and scan.identity == identity
+
+    complete? =
+      current? and scan.phase == "idle" and scan.completed_at != nil and scan.error == nil
+
+    witnesses = if current?, do: reference_inventory(file, references), else: %{}
+    inventory = Links.inventory_index(witnesses)
+    source = %Okf{path: file.path, kind: file_kind(file.kind), raw: ""}
+
+    Enum.map(references, fn reference ->
+      case reference do
+        %{"target_path" => path} when is_binary(path) ->
+          candidate = %{
+            origin: reference_origin(reference["origin"]),
+            target_path: path,
+            directory?: reference["directory?"] == true,
+            inventory_only?: reference["inventory_only?"] == true
+          }
+
+          classified = Links.classify(source, candidate, inventory, complete?)
+
+          Map.merge(reference, %{
+            "kind" => Atom.to_string(classified.kind),
+            "diagnostic" => optional_atom(classified.diagnostic),
+            "directory?" => classified.directory?,
+            "target_kind" => optional_atom(classified.target_kind)
+          })
+
+        _ ->
+          reference
+      end
+    end)
   end
 
-  defp resolve_link(_bundle, reference), do: reference
+  # One matching descendant per destination proves a directory exists. The
+  # bounded result avoids loading every object in a linked subtree or bundle.
+  defp reference_inventory(file, references) do
+    paths =
+      references |> Enum.map(& &1["target_path"]) |> Enum.filter(&is_binary/1) |> Enum.uniq()
+
+    result =
+      Repo.query!(
+        """
+        SELECT observed.path, observed.kind
+        FROM unnest($1::text[]) AS target(path)
+        CROSS JOIN LATERAL (
+          SELECT path, kind FROM gao_knowledge_files
+          WHERE bundle = $2 AND backend_id = $3 AND bucket_generation = $4
+            AND NOT deleted AND kind NOT IN ('excluded', 'unsupported')
+            AND (path COLLATE "C" = target.path COLLATE "C"
+              OR left(path, length(target.path) + 1) COLLATE "C" = (target.path || '/') COLLATE "C")
+          ORDER BY (path COLLATE "C" = target.path COLLATE "C") DESC, path COLLATE "C"
+          LIMIT 1
+        ) AS observed
+        """,
+        [paths, file.bundle, file.backend_id, file.bucket_generation]
+      )
+
+    Map.new(result.rows, fn [path, kind] -> {path, file_kind(kind)} end)
+  end
+
+  defp file_kind("concept"), do: :concept
+  defp file_kind("markdown"), do: :markdown
+  defp file_kind("index"), do: :index
+  defp file_kind("log"), do: :log
+  defp file_kind("asset"), do: :asset
+  defp file_kind(_), do: :unsupported
+
+  defp reference_origin("image"), do: :image
+  defp reference_origin("markdown"), do: :markdown
+  defp reference_origin(origin), do: origin
+
+  defp optional_atom(nil), do: nil
+  defp optional_atom(value), do: Atom.to_string(value)
 
   defp safe_text(value) when is_binary(value) do
     if String.valid?(value) and not String.contains?(value, <<0>>), do: value

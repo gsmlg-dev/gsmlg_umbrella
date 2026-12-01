@@ -98,6 +98,24 @@ defmodule GSMLG.GaoKnowledge.ArchiveTest do
              Archive.plan_import([{"notes/main.md", "body"}], ["Notes/existing.md"])
   end
 
+  test "preflight uses the archive namespace without needing file bytes" do
+    assert :ok = Archive.validate_paths(~w(a ab/c))
+    assert :ok = Archive.validate_paths(~w(a.md a/image.png index.md index/image.png))
+
+    for paths <- [~w(index.md index.md/foo.md), ~w(cover/image.png cover)] do
+      assert {:error, [%{code: :filesystem_collision}]} = Archive.validate_paths(paths)
+    end
+
+    assert {:error, [%{code: :incompatible_filesystem_path, path: "AUX.txt"}]} =
+             Archive.validate_paths(["AUX.txt"])
+
+    assert {:ok, [%{path: "cover", code: :filesystem_collision}]} =
+             Archive.preflight_paths(["cover"], ["cover/image.png"])
+
+    assert {:ok, [%{path: "cover/image.png", code: :filesystem_collision}]} =
+             Archive.preflight_paths(["cover/image.png"], ["cover"])
+  end
+
   @tag :tmp_dir
   test "imports and exports a directory without silently overwriting existing bytes", %{
     tmp_dir: root

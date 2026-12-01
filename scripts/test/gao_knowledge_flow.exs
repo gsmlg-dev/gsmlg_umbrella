@@ -5,6 +5,7 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
   use ExUnit.Case, async: false
 
   alias ExStorageService.IAM
+  alias ExStorageService.Metadata.FilesystemNamespace
   alias ExStorageServiceSdk, as: S3
   alias GSMLG.GaoKnowledge
   alias GSMLG.GaoKnowledge.{Bundle, ExternalIndex, Files, Projections, Reconciler}
@@ -87,8 +88,12 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     source = %{id: id, bucket: id, prefix: "docs/"}
     destination = %{id: id <> "-import", bucket: id <> "-import", prefix: ""}
 
-    for bucket <- [source.bucket, destination.bucket] do
-      assert {:ok, _} = S3.call(client, "CreateBucket", %{"Bucket" => bucket})
+    for bundle <- [source, destination] do
+      directories =
+        if bundle.prefix == "", do: [], else: [String.trim_trailing(bundle.prefix, "/")]
+
+      assert :ok = FilesystemNamespace.enable(bundle.bucket, directories: directories)
+      assert {:ok, _} = S3.call(client, "CreateBucket", %{"Bucket" => bundle.bucket})
     end
 
     Application.put_env(:gsmlg_gao_knowledge, :settings, %{
@@ -159,6 +164,29 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     refute Projections.file(ctx.source.id, "concept.md")
     assert {:ok, %{bytes: <<0, 1, 2>>}} = Files.download(ctx.source.id, "concept/image.bin")
     assert Projections.file(ctx.source.id, "concept/image.bin")
+  end
+
+  test "archive import, admin uploads and copies share the visible namespace", ctx do
+    put(ctx, "cover/image.png", "source attachment")
+    put(ctx, "other", "new source file")
+    assert {:ok, _} = Files.upload(ctx.destination.id, "cover", "existing file", "text/plain")
+    assert {:ok, archive} = Files.export_quiesced(ctx.source.id)
+
+    assert {:ok,
+            %{
+              conflicts: [%{code: :filesystem_collision, path: "cover/image.png"}],
+              rejected: [],
+              written: ["other"]
+            }} = Files.import_quiesced(ctx.destination.id, archive)
+
+    assert {:error, {:filesystem_namespace_conflicts, [_ | _]}} =
+             Files.upload(ctx.destination.id, "cover/image.png", "new attachment", "text/plain")
+
+    assert {:error, {:filesystem_namespace_conflicts, [_ | _]}} =
+             Files.copy(ctx.destination.id, "other", "cover/image.png")
+
+    assert {:ok, %{bytes: "existing file"}} = Files.download(ctx.destination.id, "cover")
+    assert {:error, :not_found} = Files.download(ctx.destination.id, "cover/image.png")
   end
 
   test "a changed bundle prefix discards old cursors and ignores old refresh keys", ctx do

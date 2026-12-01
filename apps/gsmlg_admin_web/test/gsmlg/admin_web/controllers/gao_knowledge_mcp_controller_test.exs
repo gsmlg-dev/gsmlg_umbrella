@@ -29,6 +29,9 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeMCPControllerTest do
     bucket = "mcp-test-#{Ecto.UUID.generate()}"
     assert :ok = ExStorageService.Metadata.create_bucket(bucket)
 
+    assert :ok =
+             ExStorageService.Metadata.FilesystemNamespace.enable(bucket, directories: ["docs"])
+
     Application.put_env(:gsmlg_gao_knowledge, :settings, %{
       settings
       | bundles: [%{id: bucket, bucket: bucket, prefix: "docs/"}]

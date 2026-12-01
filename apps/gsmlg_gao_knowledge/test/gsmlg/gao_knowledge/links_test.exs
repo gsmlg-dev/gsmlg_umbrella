@@ -81,4 +81,53 @@ defmodule GSMLG.GaoKnowledge.LinksTest do
              %{kind: :file, target_path: "shared/run.sql", origin: ["executor", "resource"]}
            ] = Links.project(parsed, inventory)
   end
+
+  test "classifies directory destinations with or without a trailing slash" do
+    parsed = Okf.parse("index.md", "[one](docs) [two](docs/) [three](/docs)")
+
+    assert [
+             %{kind: :directory, directory?: true, target_path: "docs"},
+             %{kind: :directory, directory?: true, target_path: "docs"},
+             %{kind: :directory, directory?: true, target_path: "docs"}
+           ] = Links.project(parsed, %{"docs/a.md" => :concept})
+  end
+
+  test "metadata bare values resolve from inventory and descriptors and licenses stay values" do
+    source = """
+    ---
+    type: Note
+    sources:
+      - resource: LICENSE
+      - resource: all queries in project X
+      - resource: CC-BY-4.0
+      - resource: ./missing
+    ---
+    """
+
+    assert [
+             %{origin: ["sources", 0, "resource"], kind: :file, target_path: "LICENSE"},
+             %{origin: ["sources", 2, "resource"], kind: :descriptor, diagnostic: nil},
+             %{origin: ["sources", 3, "resource"], kind: :broken, diagnostic: :broken_link}
+           ] = Links.project(Okf.parse("note.md", source), %{"LICENSE" => :asset})
+
+    for license <- ["CC-BY-4.0", "Apache-2.0", "Apache-2.0 OR MIT"] do
+      root = Okf.parse("index.md", "---\nlicense: " <> license <> "\n---\n")
+      refute Enum.any?(Links.project(root, %{}), &(&1.diagnostic == :broken_link))
+    end
+
+    root = Okf.parse("index.md", "---\nlicense: LICENSE\n---\n")
+    assert [%{kind: :file, target_path: "LICENSE"}] = Links.project(root, %{"LICENSE" => :asset})
+  end
+
+  test "keeps excluded, invalid, and case-sensitive missing targets distinct" do
+    parsed =
+      Okf.parse("note.md", "[hidden](.private/a.md) [invalid](bad%zz) [case](Docs) [prefix](a)")
+
+    assert [
+             %{kind: :excluded, diagnostic: :excluded_target},
+             %{kind: :invalid, diagnostic: :invalid_target},
+             %{kind: :broken, diagnostic: :broken_link},
+             %{kind: :broken, diagnostic: :broken_link}
+           ] = Links.project(parsed, %{"docs/a.md" => :concept, "ab/c" => :asset})
+  end
 end

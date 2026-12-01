@@ -13,6 +13,7 @@ defmodule GSMLG.Config.Schema do
 
   @gao_knowledge_schema [
     enabled: [type: :boolean, default: false],
+    namespace_policy: [type: {:in, ["", "dedicated-bucket"]}, default: ""],
     data_root: [type: :string, default: ""],
     listener_ip: [type: :string, default: "127.0.0.1"],
     listener_port: [type: :pos_integer, default: 9030],
@@ -1168,6 +1169,10 @@ defmodule GSMLG.Config.Schema do
   end
 
   defp validate_knowledge_roots(%{enabled: false}, _bundles), do: :ok
+
+  defp validate_knowledge_roots(%{namespace_policy: policy}, _bundles)
+       when policy != "dedicated-bucket",
+       do: {:error, "Gao Knowledge requires namespace_policy = \"dedicated-bucket\""}
 
   defp validate_knowledge_roots(%{data_root: root}, [_ | _]) do
     if Path.type(root) == :absolute and root != "/" and not String.contains?(root, <<0>>) do

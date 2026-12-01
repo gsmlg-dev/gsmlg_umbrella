@@ -1,7 +1,7 @@
 defmodule GSMLG.GaoKnowledge.Migration.Target do
   @moduledoc false
 
-  alias GSMLG.GaoKnowledge.Bundle
+  alias GSMLG.GaoKnowledge.{Archive, Bundle}
   alias GSMLG.GaoKnowledge.Migration.Plan
   alias GSMLG.Storage.EmbeddedESS
 
@@ -20,11 +20,16 @@ defmodule GSMLG.GaoKnowledge.Migration.Target do
     end
   end
 
-  def head(context, path) do
-    with {:ok, key} <- Bundle.key(context.bundle, path),
-         {:ok, snapshot} <- EmbeddedESS.head(context.bundle.backend, key) do
-      snapshot(context, snapshot)
+  def preflight(context, paths) do
+    with {:ok, keys} <- target_keys(context.bundle, paths),
+         {:ok, occupied} <- inventory(context, nil, []),
+         {:ok, conflicts} <- Archive.preflight_paths(Map.keys(keys), occupied) do
+      {:ok, Enum.map(conflicts, &%{&1 | path: Map.fetch!(keys, &1.path)})}
     end
+  end
+
+  def validate_namespace(context) do
+    with {:ok, keys} <- inventory(context, nil, []), do: Archive.validate_paths(keys)
   end
 
   def prepare(context, path, bytes, content_type, operation_id) do
@@ -52,6 +57,40 @@ defmodule GSMLG.GaoKnowledge.Migration.Target do
          {:ok, snapshot} <- EmbeddedESS.read(context.bundle.backend, key),
          {:ok, selection} <- snapshot(context, snapshot) do
       {:ok, %{selection | "digest" => Plan.digest(snapshot.bytes)}}
+    end
+  end
+
+  defp target_keys(bundle, paths) do
+    Enum.reduce_while(paths, {:ok, %{}}, fn path, {:ok, keys} ->
+      case Bundle.key(bundle, path) do
+        {:ok, key} ->
+          {:cont, {:ok, Map.put(keys, key, path)}}
+
+        {:error, reason} ->
+          {:halt, {:error, [%{code: :invalid_target_path, path: path, reason: reason}]}}
+      end
+    end)
+  end
+
+  # Include the entire dedicated bucket so an occupied bundle-prefix ancestor
+  # is checked along with the files and implicit directories inside the bundle.
+  defp inventory(
+         %{bundle: bundle, identity: %{"generation" => generation}} = context,
+         cursor,
+         acc
+       ) do
+    case EmbeddedESS.list_page(bundle.backend, "", cursor) do
+      {:ok, %{keys: keys, bucket_generation: ^generation, next_cursor: nil}} ->
+        {:ok, Enum.concat(Enum.reverse([keys | acc]))}
+
+      {:ok, %{keys: keys, bucket_generation: ^generation, next_cursor: next}} ->
+        inventory(context, next, [keys | acc])
+
+      {:ok, _} ->
+        {:error, :migration_target_changed}
+
+      {:error, _} = error ->
+        error
     end
   end
 

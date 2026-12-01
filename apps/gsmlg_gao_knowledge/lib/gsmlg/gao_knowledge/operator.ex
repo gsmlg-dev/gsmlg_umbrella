@@ -1,7 +1,8 @@
 defmodule GSMLG.GaoKnowledge.Operator do
   @moduledoc "Release-callable migration, verification, archive and rebuild commands."
 
-  alias GSMLG.GaoKnowledge.{Files, Migration, Reconciler}
+  alias ExStorageService.Metadata.FilesystemNamespace
+  alias GSMLG.GaoKnowledge.{Bundle, Files, Migration, Reconciler}
 
   def run(["status"]), do: {:ok, Migration.status()}
   def run(["status", bundle]), do: {:ok, Reconciler.status(bundle)}
@@ -9,6 +10,15 @@ defmodule GSMLG.GaoKnowledge.Operator do
   def run(["rebuild", bundle]), do: Reconciler.rebuild(bundle)
   def run(["plan", bundle]), do: Migration.plan(bundle)
   def run(["abort-before-copy", bundle]), do: Migration.abort_before_copy(bundle)
+
+  def run(["namespace-status", bundle]),
+    do: namespace(bundle, &FilesystemNamespace.status/1)
+
+  def run(["namespace-validate", bundle]),
+    do: namespace(bundle, &FilesystemNamespace.validate/1)
+
+  def run(["namespace-enable", bundle]),
+    do: namespace(bundle, &FilesystemNamespace.enable/1)
 
   def run(["plan", bundle, "--paths", file]) do
     with {:ok, paths} <- read_paths(file), do: Migration.plan(bundle, paths: paths)
@@ -52,6 +62,13 @@ defmodule GSMLG.GaoKnowledge.Operator do
   end
 
   def run(_), do: {:error, :invalid_command}
+
+  defp namespace(id, action) do
+    case Enum.find(Bundle.configured(), &(&1.id == id)) do
+      %{bucket: bucket} -> action.(bucket)
+      nil -> {:error, :forbidden}
+    end
+  end
 
   defp read_paths(file) do
     with {:ok, bytes} <- File.read(file),

@@ -11,6 +11,7 @@ defmodule GSMLG.GaoKnowledge.State do
       field(:object_key, :binary)
       field(:path, :string)
       field(:revision, :string)
+      field(:projection_version, :integer, default: 0)
       field(:seen_in, Ecto.UUID)
       field(:size, :integer)
       field(:digest, :string)

@@ -219,6 +219,7 @@ blocked_cidrs = [
 # Gao Knowledge uses a separate embedded ESS root and explicit S3 bundle prefixes.
 [gao_knowledge]
 enabled = false
+# namespace_policy = "dedicated-bucket"
 listener_ip = "127.0.0.1"
 listener_port = 9030
 scan_interval_ms = 30000

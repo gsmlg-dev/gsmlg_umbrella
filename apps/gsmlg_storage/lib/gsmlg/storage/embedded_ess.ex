@@ -260,12 +260,18 @@ defmodule GSMLG.Storage.EmbeddedESS do
 
   defp select_head(_backend, _key, _generation, nil, _revision, _read), do: {:error, :not_found}
 
-  defp visible_version(%{delete_marker: false, deleted: false, version_id: version})
-       when is_binary(version),
-       do: {:ok, version}
-
   defp visible_version(%{delete_marker: true}), do: {:error, :not_found}
   defp visible_version(%{deleted: true}), do: {:error, :not_found}
+
+  # ESS can omit the deleted flag when a retained version becomes the head.
+  defp visible_version(%{delete_marker: false, version_id: version} = head)
+       when is_binary(version) do
+    case Map.get(head, :deleted, false) do
+      false -> {:ok, version}
+      _ -> {:error, :invalid_object_metadata}
+    end
+  end
+
   defp visible_version(_), do: {:error, :invalid_object_metadata}
 
   defp select_version(backend, key, generation, revision, version) do

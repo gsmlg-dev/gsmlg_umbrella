@@ -1,7 +1,8 @@
 defmodule GSMLG.GaoKnowledge.Migration.Plan do
   @moduledoc false
 
-  alias GSMLG.GaoKnowledge.Migration.References
+  alias GSMLG.GaoKnowledge.Archive
+  alias GSMLG.GaoKnowledge.Migration.{Frontmatter, References}
   alias GSMLG.GaoKnowledge.Okf
 
   def build(source, path_map) when is_map(path_map) do
@@ -63,7 +64,9 @@ defmodule GSMLG.GaoKnowledge.Migration.Plan do
         case note_paths[note["id"]] do
           {:ok, path} ->
             document = Okf.parse(path, note["content"])
-            References.absolute_destinations(document.body)
+
+            References.absolute_destinations(document.body) ++
+              Frontmatter.absolute_destinations(document.frontmatter)
 
           _ ->
             []
@@ -93,7 +96,7 @@ defmodule GSMLG.GaoKnowledge.Migration.Plan do
     case Map.fetch!(note_paths, note_id) do
       :retained ->
         if Enum.any?(
-             References.attachment_routes(note_id, asset["original_path"]),
+             References.attachment_routes(asset),
              &Map.has_key?(referenced, &1)
            ),
            do: target_note_path(note_id, path_map),
@@ -139,10 +142,11 @@ defmodule GSMLG.GaoKnowledge.Migration.Plan do
     with true <- is_binary(item.original) and String.valid?(item.original),
          parsed <- Okf.parse(item.path, item.original),
          {:ok, fields} <- fields(parsed, item.metadata),
+         {:ok, parsed, metadata_rewrites} <- Frontmatter.rewrite(parsed, item.identity, routes),
          {:ok, body, rewrites, unknown} <-
            References.rewrite(parsed.body, item.identity, item.path, routes),
          {:ok, bytes} <- envelope(parsed, fields, body) do
-      metadata = Map.put(item.metadata, "reference_rewrites", rewrites)
+      metadata = Map.put(item.metadata, "reference_rewrites", metadata_rewrites ++ rewrites)
 
       diagnostics =
         Enum.map(unknown, fn target ->
@@ -262,24 +266,36 @@ defmodule GSMLG.GaoKnowledge.Migration.Plan do
   end
 
   defp collisions(items) do
-    items
-    |> Enum.reject(&is_nil(&1.path))
-    |> Enum.group_by(& &1.path)
-    |> Enum.sort()
-    |> Enum.flat_map(fn
-      {_path, [_item]} ->
-        []
+    paths = items |> Enum.reject(&is_nil(&1.path)) |> Enum.map(& &1.path)
 
-      {path, conflicts} ->
-        [
-          %{
-            code: "target_collision",
-            path: path,
-            severity: :error,
-            items: Enum.map(conflicts, &{&1.kind, &1.identity})
-          }
-        ]
-    end)
+    duplicate =
+      items
+      |> Enum.reject(&is_nil(&1.path))
+      |> Enum.group_by(& &1.path)
+      |> Enum.sort()
+      |> Enum.flat_map(fn
+        {_path, [_item]} ->
+          []
+
+        {path, conflicts} ->
+          [
+            %{
+              code: "target_collision",
+              path: path,
+              severity: :error,
+              items: Enum.map(conflicts, &{&1.kind, &1.identity})
+            }
+          ]
+      end)
+
+    case Archive.validate_paths(Enum.sort(Enum.uniq(paths))) do
+      :ok ->
+        duplicate
+
+      {:error, errors} ->
+        duplicate ++
+          Enum.map(errors, &Map.merge(&1, %{code: Atom.to_string(&1.code), severity: :error}))
+    end
   end
 
   defp item(kind, identity, metadata, original, content_type) do

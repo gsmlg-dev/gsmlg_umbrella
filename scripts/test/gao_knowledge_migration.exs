@@ -5,7 +5,7 @@ defmodule GSMLG.GaoKnowledge.RealMigrationTest do
 
   alias ExStorageService.IAM
   alias ExStorageServiceSdk, as: S3
-  alias GSMLG.GaoKnowledge.{Migration, Projections, Reconciler}
+  alias GSMLG.GaoKnowledge.{Files, Migration, Operator, Projections, Reconciler}
   alias GSMLG.GaoKnowledge.Migration.{Compatibility, Plan}
   alias GSMLG.GaoNote.{Attachment, Label, LabelSetting, Note}
   alias GSMLG.Repo
@@ -14,6 +14,8 @@ defmodule GSMLG.GaoKnowledge.RealMigrationTest do
 
   @source "migration-source-fixture"
   @target "migration-target-fixture"
+  @import "migration-import-fixture"
+  @import_bundle "import-fixture"
   @bundle "fixture"
   @asset <<0, 127, 255>>
 
@@ -33,16 +35,25 @@ defmodule GSMLG.GaoKnowledge.RealMigrationTest do
     start_database(root)
     client = start_s3(root)
 
-    first =
+    archived =
       Repo.insert!(%Note{
         title: "Duplicate title",
-        content: "---\r\n# authored\r\ntitle: Existing title\r\n---\r\n[asset](./asset.bin)"
+        content: "archive",
+        deleted_at: DateTime.utc_now()
+      })
+
+    shared = save_attachment(client, archived.id, "shared", "./policy(v1).txt")
+
+    first =
+      Repo.insert!(%Note{
+        title: archived.title,
+        content:
+          "---\r\n# authored\r\ntitle: Existing title\r\n" <>
+            "resource: './asset.bin'\r\nsources: {resource: '/files/#{shared.storage_file_id}#line'}\r\n" <>
+            "---\r\n[asset](./asset.bin) [diagram](./diagram(v1).svg)"
       })
 
     second = Repo.insert!(%Note{title: first.title, content: "other"})
-
-    archived =
-      Repo.insert!(%Note{title: first.title, content: "archive", deleted_at: DateTime.utc_now()})
 
     setting =
       Repo.insert!(%LabelSetting{
@@ -53,13 +64,48 @@ defmodule GSMLG.GaoKnowledge.RealMigrationTest do
       })
 
     Repo.insert!(%Label{note_id: first.id, label_setting_id: setting.id, value: "0010"})
-    save_attachment(client, first.id)
+    save_attachment(client, first.id, "file", "./asset.bin")
+    save_attachment(client, first.id, "diagram", "./diagram(v1).svg")
 
+    assert {:ok, %{state: :active}} = Operator.run(["namespace-status", @bundle])
+    assert {:error, %{http_status: 409}} = S3.put_object(client, @target, "test", "root")
+    assert {:ok, _} = S3.put_object(client, @target, "test/occupied", "unchanged")
+
+    assert {:ok, %{diagnostics: diagnostics}} =
+             Migration.plan(@bundle, paths: %{first.id => "occupied/note.md"})
+
+    assert Enum.any?(diagnostics, fn diagnostic ->
+             match?(
+               %{severity: :error, code: "filesystem_collision", path: "occupied/note.md"},
+               diagnostic
+             )
+           end)
+
+    assert {:ok, %{body: "unchanged"}} = S3.get_object(client, @target, "test/occupied")
+    assert {:ok, _} = S3.delete_object(client, @target, "test/occupied")
+
+    shared_key = legacy_key("shared")
+    assert {:ok, _} = S3.delete_object(client, @source, shared_key)
+    assert {:ok, %{diagnostics: missing}} = Migration.plan(@bundle)
+
+    assert Enum.any?(missing, fn diagnostic ->
+             match?(
+               %{
+                 severity: :error,
+                 code: "missing_bytes",
+                 kind: "attachment",
+                 identity: "shared-database-id"
+               },
+               diagnostic
+             )
+           end)
+
+    assert {:ok, _} = S3.put_object(client, @source, shared_key, @asset)
     assert {:ok, %{diagnostics: []}} = Migration.plan(@bundle)
     opts = [protected_storage: true]
     assert {:ok, run} = Migration.freeze(@bundle, opts)
-    assert {:ok, %{copied: 4}} = Migration.copy(run.id, opts)
-    assert {:ok, %{copied: 4}} = Migration.copy(run.id, opts)
+    assert {:ok, %{copied: 6}} = Migration.copy(run.id, opts)
+    assert {:ok, %{copied: 6}} = Migration.copy(run.id, opts)
     assert {:ok, %{state: "cutover"}} = Migration.cutover(run.id, opts)
     assert {:ok, %{state: "cutover"}} = Migration.cutover(run.id, opts)
 
@@ -73,6 +119,9 @@ defmodule GSMLG.GaoKnowledge.RealMigrationTest do
     assert migrated =~ "# authored\r\n"
     assert migrated =~ "\"0010\""
     assert migrated =~ "[asset](./#{first.id}/asset.bin)"
+    assert String.ends_with?(migrated, "[diagram](./#{first.id}/diagram%28v1%29.svg)")
+    assert migrated =~ "resource: './#{first.id}/asset.bin'\r\n"
+    assert migrated =~ "sources: {resource: './#{archived.id}/policy%28v1%29.txt#line'}\r\n"
 
     assert {:ok, %{content: ^migrated, title: "Existing title"}} =
              Compatibility.note(@bundle, first.id)
@@ -81,11 +130,44 @@ defmodule GSMLG.GaoKnowledge.RealMigrationTest do
     assert {:ok, _} = Migration.lookup(@bundle, :note, second.id)
     assert {:error, :not_found} = Migration.lookup(@bundle, :note, archived.id)
 
-    assert {:ok, :more} = Reconciler.step(@bundle, force: true)
-    assert {:ok, :idle} = Reconciler.step(@bundle)
-    assert %{title: "Existing title"} = Projections.file(@bundle, document_path)
+    shared_path = "notes/#{archived.id}/policy(v1).txt"
 
-    assert {:ok, 4} = Reconciler.rebuild(@bundle)
+    assert {:ok, %{path: ^shared_path}} =
+             Migration.lookup(@bundle, :storage_file, {archived.id, shared.storage_file_id})
+
+    assert {:ok, %{body: @asset}} = S3.get_object(client, @target, "test/" <> shared_path)
+
+    assert {:ok, zip} = Files.export_quiesced(@bundle)
+
+    assert {:ok, %{conflicts: [], rejected: [], written: paths}} =
+             Files.import_quiesced(@import_bundle, zip)
+
+    assert Enum.sort(paths) ==
+             Enum.sort([
+               "index.md",
+               document_path,
+               asset_path,
+               "notes/#{first.id}/diagram(v1).svg",
+               "notes/#{second.id}.md",
+               shared_path
+             ])
+
+    for path <- paths do
+      assert {:ok, %{body: source_bytes}} = S3.get_object(client, @target, "test/" <> path)
+      assert {:ok, %{body: ^source_bytes}} = S3.get_object(client, @import, path)
+    end
+
+    for bundle <- [@bundle, @import_bundle] do
+      assert {:ok, :more} = Reconciler.step(bundle, force: true)
+      assert {:ok, :idle} = Reconciler.step(bundle)
+      assert %{kind: "concept", title: "Existing title"} = Projections.file(bundle, document_path)
+      assert %{kind: "index"} = Projections.file(bundle, "index.md")
+    end
+
+    assert Projections.links(Projections.file(@bundle, document_path)) ==
+             Projections.links(Projections.file(@import_bundle, document_path))
+
+    assert {:ok, 6} = Reconciler.rebuild(@bundle)
     assert Projections.file(@bundle, document_path) == nil
 
     assert {:ok, %{path: ^asset_path}} =
@@ -99,6 +181,7 @@ defmodule GSMLG.GaoKnowledge.RealMigrationTest do
   defp start_database(root) do
     data = Path.join(root, "postgres")
     socket = "'" <> String.replace(root, "'", "'\"'\"'") <> "'"
+    port = 5432
     assert {_, 0} = System.cmd("initdb", ["-D", data, "-A", "trust", "-U", "migration_fixture"])
 
     assert {_, 0} =
@@ -108,7 +191,7 @@ defmodule GSMLG.GaoKnowledge.RealMigrationTest do
                "-l",
                Path.join(root, "postgres.log"),
                "-o",
-               "-k #{socket} -h ''",
+               "-k #{socket} -p #{port} -h ''",
                "start"
              ])
 
@@ -120,7 +203,7 @@ defmodule GSMLG.GaoKnowledge.RealMigrationTest do
       socket_dir: root,
       database: "postgres",
       username: "migration_fixture",
-      port: 5432,
+      port: port,
       log: false
     ]
 
@@ -139,7 +222,20 @@ defmodule GSMLG.GaoKnowledge.RealMigrationTest do
   defp start_s3(root) do
     configure_ess(root)
     assert {:ok, _} = Application.ensure_all_started(:mdex)
-    host = start_supervised!({Host, %{listener_ip: "127.0.0.1", listener_port: 0}})
+
+    settings = %{
+      enabled: true,
+      listener_ip: "127.0.0.1",
+      listener_port: 0,
+      namespace_policy: "dedicated-bucket",
+      data_root: root,
+      bundles: [
+        %{id: @bundle, bucket: @target, prefix: "test/"},
+        %{id: @import_bundle, bucket: @import, prefix: ""}
+      ]
+    }
+
+    host = start_supervised!({Host, settings})
 
     assert {{Gaoxy.HTTP, :http}, listener, _, _} =
              List.keyfind(Supervisor.which_children(host), {Gaoxy.HTTP, :http}, 0)
@@ -165,8 +261,9 @@ defmodule GSMLG.GaoKnowledge.RealMigrationTest do
                secret_access_key: access.secret_access_key
              )
 
-    assert {:ok, _} = S3.call(client, "CreateBucket", %{"Bucket" => @source})
-    assert {:ok, _} = S3.call(client, "CreateBucket", %{"Bucket" => @target})
+    for bucket <- [@source, @target, @import] do
+      assert {:ok, _} = S3.call(client, "CreateBucket", %{"Bucket" => bucket})
+    end
 
     Application.put_all_env(
       gsmlg_storage: [
@@ -175,13 +272,7 @@ defmodule GSMLG.GaoKnowledge.RealMigrationTest do
         s3_secret_access_key: access.secret_access_key,
         s3_bucket: @source
       ],
-      gsmlg_gao_knowledge: [
-        settings: %{
-          enabled: true,
-          data_root: root,
-          bundles: [%{id: @bundle, bucket: @target, prefix: "test/"}]
-        }
-      ]
+      gsmlg_gao_knowledge: [settings: settings]
     )
 
     client
@@ -223,15 +314,17 @@ defmodule GSMLG.GaoKnowledge.RealMigrationTest do
     end)
   end
 
-  defp save_attachment(client, note_id) do
-    key = "legacy/exact % key"
+  defp legacy_key(identity), do: "legacy/exact % key/" <> identity
+
+  defp save_attachment(client, note_id, identity, path) do
+    key = legacy_key(identity)
     assert {:ok, _} = S3.put_object(client, @source, key, @asset)
 
     assert {:ok, file} =
              Catalog.save(%StorageFile{
                tenant: "gaonote",
                type: "gao_note_attachment",
-               filename: "asset.bin",
+               filename: Path.basename(path),
                s3_key: key,
                content_type: "application/octet-stream",
                size: byte_size(@asset),
@@ -239,11 +332,11 @@ defmodule GSMLG.GaoKnowledge.RealMigrationTest do
              })
 
     Repo.insert!(%Attachment{
-      id: "file-database-id",
-      api_id: "file-api-id",
+      id: identity <> "-database-id",
+      api_id: identity <> "-api-id",
       note_id: note_id,
       storage_file_id: file.id,
-      path: "./asset.bin",
+      path: path,
       mime: "application/octet-stream"
     })
   end

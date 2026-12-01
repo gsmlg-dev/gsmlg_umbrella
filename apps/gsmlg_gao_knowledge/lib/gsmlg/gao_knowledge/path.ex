@@ -31,10 +31,11 @@ defmodule GSMLG.GaoKnowledge.Path do
     end
   end
 
-  @doc "Returns the literal supporting directory prefix for an ordinary Markdown path."
+  @doc "Returns the literal supporting directory prefix for a visible Markdown path, including reserved files."
   @spec supporting_directory(term()) :: String.t() | nil
   def supporting_directory(path) do
-    with {:ok, ^path} <- validate(path), :markdown <- format(path) do
+    with {:ok, ^path} <- validate(path),
+         kind when kind in [:markdown, :index, :log] <- format(path) do
       without_markdown_suffix(path) <> "/"
     else
       _ -> nil

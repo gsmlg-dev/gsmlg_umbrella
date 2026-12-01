@@ -99,6 +99,7 @@ defmodule GSMLG.GaoKnowledge.Migration do
   def verify(run_id, opts \\ []) do
     with {:ok, run, source, _snapshot, target, context, plan} <- resume(run_id, opts),
          :ok <- each_item(plan.items, &verify_item(&1, run, target, context)),
+         :ok <- target.validate_namespace(context),
          :ok <- source_unchanged(run, source, opts),
          {:ok, verified} <- Journal.set_run_state(run, "verified") do
       {:ok, verified}
@@ -173,17 +174,21 @@ defmodule GSMLG.GaoKnowledge.Migration do
   defp available_targets(%{run_id: _existing}, _plan, _target, _context), do: :ok
 
   defp target_diagnostics(plan, target, context) do
-    for item <- plan.items,
-        is_binary(item.path),
-        result = target.head(context, item.path),
-        result != {:error, :not_found} do
-      detail =
-        case result do
-          {:ok, _existing} -> %{code: "target_exists"}
-          {:error, reason} -> %{code: "target_unavailable", reason: reason}
-        end
+    items =
+      for item <- plan.items, is_binary(item.path), into: %{}, do: {item.path, item.identity}
 
-      Map.merge(%{path: item.path, identity: item.identity, severity: :error}, detail)
+    case target.preflight(context, Map.keys(items)) do
+      {tag, diagnostics} when tag in [:ok, :error] and is_list(diagnostics) ->
+        Enum.map(diagnostics, fn %{code: code, path: path} = detail ->
+          code = if code == :already_exists, do: "target_exists", else: Atom.to_string(code)
+
+          detail
+          |> Map.merge(%{severity: :error, code: code})
+          |> Map.put(:identity, Map.get(items, path))
+        end)
+
+      {:error, reason} ->
+        [%{severity: :error, code: "target_unavailable", reason: reason}]
     end
   end
 

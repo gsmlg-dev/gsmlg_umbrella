@@ -4,6 +4,7 @@ defmodule GSMLG.Storage.EmbeddedESSContractTest do
   use ExUnit.Case, async: false
 
   alias ExStorageService.{IAM, Storage.Versioning}
+  alias ExStorageService.Metadata.FilesystemNamespace
   alias ExStorageServiceSdk, as: S3
   alias GSMLG.Storage.EmbeddedESS, as: ESS
   alias GSMLG.Storage.EmbeddedESS.Host
@@ -26,35 +27,24 @@ defmodule GSMLG.Storage.EmbeddedESSContractTest do
 
     host = start_supervised!({Host, %{listener_ip: "127.0.0.1", listener_port: 0}})
 
-    assert {{Gaoxy.HTTP, :http}, listener, _, _} =
-             List.keyfind(Supervisor.which_children(host), {Gaoxy.HTTP, :http}, 0)
-
-    %{local: {:ok, {_, port}}} = Gaoxy.info(listener, :http)
-
-    assert {:ok, %{id: user}} = IAM.User.create_user("contract-client")
+    endpoint = listener_endpoint(host)
 
     assert {:ok, %{id: policy}} =
              IAM.Policy.create_policy("contract-storage", IAM.Policy.full_access_statements())
 
-    assert :ok = IAM.Policy.attach_policy(user, policy)
-    assert {:ok, key} = IAM.AccessKey.create_access_key(user)
-
-    assert {:ok, client} =
-             S3.new(
-               endpoint: "http://127.0.0.1:#{port}",
-               region: "us-east-1",
-               access_key_id: key.access_key_id,
-               secret_access_key: key.secret_access_key
-             )
-
-    %{client: client}
+    client = signed_client("contract-client", policy, endpoint)
+    peer = signed_client("contract-peer", policy, endpoint)
+    %{client: client, peer: peer, host: host}
   end
 
-  setup %{client: client} do
+  setup %{client: client, peer: peer, host: host} do
+    endpoint = listener_endpoint(host)
+    client = %{client | endpoint: endpoint}
+    peer = %{peer | endpoint: endpoint}
     bucket = "embedded-ess-#{System.unique_integer([:positive])}"
     assert {:ok, _} = S3.call(client, "CreateBucket", %{"Bucket" => bucket})
     assert {:ok, backend} = ESS.capture("contract-backend", bucket)
-    %{backend: backend, bucket: bucket, client: client}
+    %{backend: backend, bucket: bucket, client: client, peer: peer}
   end
 
   test "signed S3 calls use the same bucket, keys and bytes as internal reads", ctx do
@@ -261,6 +251,224 @@ defmodule GSMLG.Storage.EmbeddedESSContractTest do
              S3.get_object(reader, "unconfigured-bucket", "readable")
 
     assert {:ok, %{body: "stored"}} = S3.get_object(client, bucket, "readable")
+  end
+
+  test "PUT, COPY, multipart completion and host writes reject either side of a file conflict",
+       %{client: client, backend: backend, bucket: bucket} do
+    assert :ok = FilesystemNamespace.enable(bucket)
+    assert {:ok, _} = S3.put_object(client, bucket, "copy-source", "unchanged")
+    assert {:ok, source} = ESS.head(backend, "copy-source")
+    assert {:ok, generation} = ESS.generation(backend)
+
+    for {occupied, target} <- [{"parent", "parent/child"}, {"reverse/child", "reverse"}] do
+      # Start and stage the multipart write before the conflicting head exists.
+      assert {:ok, %{"UploadId" => upload}} = S3.create_multipart_upload(client, bucket, target)
+      assert {:ok, part} = S3.upload_part(client, bucket, target, upload, 1, "parts")
+      etag = part["ETag"] || List.keyfind(part[:headers], "etag", 0) |> elem(1)
+      assert {:error, :not_found} = ESS.head(backend, target)
+      assert {:ok, _} = S3.put_object(client, bucket, occupied, "occupant")
+
+      assert_namespace_conflict(S3.put_object(client, bucket, target, "overwrite"))
+
+      assert_namespace_conflict(
+        S3.copy_object(client, bucket, target, %{
+          "CopySource" => %{"Bucket" => bucket, "Key" => "copy-source"}
+        })
+      )
+
+      assert_namespace_conflict(
+        S3.complete_multipart_upload(client, bucket, target, upload, [{1, etag}])
+      )
+
+      assert {:ok, _} = S3.abort_multipart_upload(client, bucket, target, upload)
+
+      operation =
+        ESS.prepare_create(backend, generation, target, "internal", "text/plain", target)
+
+      assert {:error, {:filesystem_namespace_conflicts, [_ | _]}} =
+               ESS.commit(backend, operation)
+
+      assert {:error, {:filesystem_namespace_conflicts, [_ | _]}} =
+               ESS.copy(backend, source, target)
+
+      assert {:error, :not_found} = ESS.head(backend, target)
+      assert {:ok, %{body: "occupant"}} = S3.get_object(client, bucket, occupied)
+    end
+
+    for key <- ~w(a.md a/image.png siblings/a siblings/ab/c index.md index/foo.md) do
+      assert {:ok, _} = S3.put_object(client, bucket, key, "compatible")
+    end
+
+    assert_namespace_conflict(S3.put_object(client, bucket, "index.md/foo.md", "conflict"))
+    assert {:ok, _} = S3.put_object(client, bucket, "Café/one", "1")
+    assert_namespace_conflict(S3.put_object(client, bucket, "Café/two", "2"))
+    assert {:error, :not_found} = ESS.head(backend, "Café/two")
+  end
+
+  test "independent signed clients racing an ancestor and descendant publish exactly one head",
+       %{client: client, peer: peer, backend: backend, bucket: bucket} do
+    assert :ok = FilesystemNamespace.enable(bucket)
+
+    for attempt <- 1..16 do
+      parent = self()
+      ancestor = "race-#{attempt}"
+      descendant = ancestor <> "/child"
+
+      writers =
+        for {signer, path} <- [{client, ancestor}, {peer, descendant}] do
+          Task.async(fn ->
+            send(parent, {:ready, self()})
+
+            receive do
+              :publish -> {path, S3.put_object(signer, bucket, path, path)}
+            end
+          end)
+        end
+
+      for %{pid: pid} <- writers, do: assert_receive({:ready, ^pid}, 5_000)
+      for %{pid: pid} <- writers, do: send(pid, :publish)
+      outcomes = Task.await_many(writers, 30_000)
+      assert [{winner, {:ok, _}}] = Enum.filter(outcomes, &match?({_, {:ok, _}}, &1))
+      assert [{loser, rejected}] = Enum.reject(outcomes, &match?({_, {:ok, _}}, &1))
+      assert_namespace_conflict(rejected)
+      assert {:ok, %{bytes: ^winner}} = ESS.read(backend, winner)
+      assert {:error, :not_found} = ESS.head(backend, loser)
+      assert {:ok, %{keys: [^winner]}} = ESS.list_page(backend, ancestor)
+    end
+  end
+
+  test "a delete marker can be removed only if the historical head fits the namespace",
+       %{client: client, backend: backend, bucket: bucket} do
+    assert :ok = FilesystemNamespace.enable(bucket)
+    assert :ok = Versioning.set_versioning(bucket, :enabled)
+    assert {:ok, _} = S3.put_object(client, bucket, "knowledge", "retained")
+    assert {:ok, %{version_id: historical}} = ESS.head(backend, "knowledge")
+    assert {:ok, %{headers: headers}} = S3.delete_object(client, bucket, "knowledge")
+    assert {"x-amz-version-id", marker} = List.keyfind(headers, "x-amz-version-id", 0)
+    assert marker != historical
+    assert {:ok, _} = S3.put_object(client, bucket, "knowledge/child", "visible")
+
+    assert_namespace_conflict(
+      S3.delete_object(client, bucket, "knowledge", %{"VersionId" => marker})
+    )
+
+    assert {:error, :not_found} = ESS.head(backend, "knowledge")
+    assert {:ok, %{bytes: "visible"}} = ESS.read(backend, "knowledge/child")
+    assert {:ok, _} = S3.delete_object(client, bucket, "knowledge/child")
+    assert {:ok, _} = S3.delete_object(client, bucket, "knowledge", %{"VersionId" => marker})
+    assert {:ok, %{bytes: "retained", version_id: ^historical}} = ESS.read(backend, "knowledge")
+  end
+
+  test "activation fences an incompatible bucket, survives recreation, and rejects markers",
+       %{client: client, backend: backend, bucket: bucket} do
+    # The ordinary S3 bucket supports flat keys until explicitly opted in.
+    for key <- ~w(knowledge knowledge/doc.md directory/) do
+      assert {:ok, _} = S3.put_object(client, bucket, key, "retained value")
+    end
+
+    assert {:ok, :disabled} = FilesystemNamespace.status(bucket)
+    assert :ignore = Host.prepare_namespaces([{bucket, []}])
+
+    assert {:error, {:filesystem_namespace_conflicts, diagnostics}} =
+             FilesystemNamespace.validate(bucket)
+
+    assert length(diagnostics) >= 2
+    assert {:ok, %{state: :pending}} = FilesystemNamespace.status(bucket)
+    assert {:error, %{http_status: status}} = S3.put_object(client, bucket, "new", "fenced")
+    assert status in 400..499
+    assert {:ok, %{bytes: "retained value"}} = ESS.read(backend, "directory/")
+
+    for key <- ~w(knowledge directory/) do
+      assert {:ok, _} = S3.delete_object(client, bucket, key)
+    end
+
+    assert :ok = FilesystemNamespace.validate(bucket)
+    assert :ok = FilesystemNamespace.enable(bucket)
+    assert_namespace_conflict(S3.put_object(client, bucket, "knowledge", "ancestor"))
+
+    for payload <- ["", "bytes"] do
+      assert_namespace_conflict(S3.put_object(client, bucket, "directory/", payload))
+    end
+
+    assert {:error, :not_found} = ESS.head(backend, "directory/")
+    assert {:ok, _} = S3.delete_object(client, bucket, "knowledge/doc.md")
+    assert {:ok, _} = S3.call(client, "DeleteBucket", %{"Bucket" => bucket})
+    assert {:ok, _} = S3.call(client, "CreateBucket", %{"Bucket" => bucket})
+    assert {:ok, %{state: :active}} = FilesystemNamespace.status(bucket)
+    assert {:ok, _} = S3.put_object(client, bucket, "knowledge/doc.md", "recreated")
+    assert_namespace_conflict(S3.put_object(client, bucket, "knowledge", "ancestor"))
+  end
+
+  test "host startup rejects directory reservations that ESS could not fence", %{bucket: bucket} do
+    for directories <- [["CON"], ["Docs", "docs"]] do
+      assert {:error,
+              {:namespace_setup_failed, ^bucket, {:filesystem_namespace_conflicts, [_ | _]}}} =
+               Host.prepare_namespaces([{bucket, directories}])
+
+      assert {:ok, :disabled} = FilesystemNamespace.status(bucket)
+    end
+  end
+
+  test "policy, reserved prefix, bytes and IAM survive restarting ESS and Concord",
+       %{client: client, host: host, bucket: bucket} do
+    assert :ok = FilesystemNamespace.enable(bucket, directories: ["root/knowledge"])
+    assert_namespace_conflict(S3.put_object(client, bucket, "root", "ancestor"))
+    assert {:ok, _} = S3.put_object(client, bucket, "root/knowledge/doc.md", "retained")
+
+    listener = {Gaoxy.HTTP, :http}
+    engine = {ExStorageService, :default}
+    assert :ok = Supervisor.terminate_child(host, listener)
+    assert :ok = Supervisor.terminate_child(host, engine)
+
+    for app <- [:ex_storage_service_s3, :ex_storage_service, :concord] do
+      assert :ok = Application.stop(app)
+    end
+
+    assert {:ok, _} = Application.ensure_all_started(:ex_storage_service_s3)
+    assert {:ok, _} = Supervisor.restart_child(host, engine)
+    assert {:ok, _} = Supervisor.restart_child(host, listener)
+    client = %{client | endpoint: listener_endpoint(host)}
+
+    assert {:ok, %{state: :active, directories: ["root/knowledge"]}} =
+             FilesystemNamespace.status(bucket)
+
+    assert {:ok, %{body: "retained"}} = S3.get_object(client, bucket, "root/knowledge/doc.md")
+    assert_namespace_conflict(S3.put_object(client, bucket, "root/knowledge", "ancestor"))
+  end
+
+  defp assert_namespace_conflict(result) do
+    assert {:error,
+            %{
+              http_status: 409,
+              code: "ConditionalRequestConflict",
+              details: %{
+                service_message: "The object conflicts with the bucket filesystem namespace."
+              }
+            }} = result
+  end
+
+  defp listener_endpoint(host) do
+    assert {{Gaoxy.HTTP, :http}, listener, _, _} =
+             List.keyfind(Supervisor.which_children(host), {Gaoxy.HTTP, :http}, 0)
+
+    %{local: {:ok, {_, port}}} = Gaoxy.info(listener, :http)
+    "http://127.0.0.1:#{port}"
+  end
+
+  defp signed_client(name, policy, endpoint) do
+    assert {:ok, %{id: user}} = IAM.User.create_user(name)
+    assert :ok = IAM.Policy.attach_policy(user, policy)
+    assert {:ok, key} = IAM.AccessKey.create_access_key(user)
+
+    assert {:ok, client} =
+             S3.new(
+               endpoint: endpoint,
+               region: "us-east-1",
+               access_key_id: key.access_key_id,
+               secret_access_key: key.secret_access_key
+             )
+
+    client
   end
 
   defp operation_id(bucket, id), do: "#{bucket}-#{id}"
