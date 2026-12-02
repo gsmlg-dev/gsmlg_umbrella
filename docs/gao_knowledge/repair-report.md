@@ -8,7 +8,7 @@ The umbrella started from clean `main` at `bb297ba8366cf25f826cdcce035486955e211
 
 ESS published the reviewed changes to `main` at `c35da38a467bbc8c18aa4d722f67c5968ce11a22`. The umbrella now pins that commit in `ess-source.lock`. [ESS source revision](https://github.com/gsmlg-opt/ex_storage_service/commit/c35da38a467bbc8c18aa4d722f67c5968ce11a22) · [ESS tracking issue #31](https://github.com/gsmlg-opt/ex_storage_service/issues/31)
 
-The umbrella implementation and published pin are recorded at `6d7505716c5de8bb3604c9301d2e604905a12ad1`.
+The umbrella implementation and published pin are recorded at `6d7505716c5de8bb3604c9301d2e604905a12ad1`. The 2026-12-02 revalidation used `main` and `origin/main` at `413fe7b5e3030e9b522cf09a9635c429302bf019`, plus the two local migration regression updates listed below. The ESS source remained clean at the published pin. The user-supplied repair specification is named `gao-knowledge-repair-prompt.md` in this checkout.
 
 The umbrella pre-publication changed-file fingerprint, using the same method and excluding this report, was `40668c6c5b81e51684e716592f8a557e41b7e3b933ccbfe9cd07fd29e5dd585d`.
 
@@ -55,11 +55,31 @@ Portable validation scans the opted-in bucket's head records on visible publicat
 
 ## Validation
 
-Local results came from the disposable review build. Signed and migration tests use real ESS, Concord and PostgreSQL. The authenticated Admin/MCP run enabled knowledge storage through TOML and applied the additive migrations to an isolated database.
+### Current published pin and working diff
+
+The normal bootstrap verified the ESS pin. The source was compared with the checkout, and the current test changes were copied into the disposable validation directory. The build used the locked devenv profile with Elixir 1.18.5, OTP 28, Node 26.13.0, Rust 1.99.0 and PostgreSQL 16.15. Signed integration used real HTTP listeners on loopback and separate ESS metadata and blob roots. PostgreSQL used a newly initialized cluster on a private Unix socket. The migration script provisioned its own cluster.
 
 | Command | Result |
 | --- | --- |
-| `bash scripts/bootstrap_ess.sh` in the source checkout | Passed for the existing published pin. Compiling with that pin emitted undefined-module warnings for the new filesystem namespace API. |
+| `bash scripts/bootstrap_ess.sh` | Verified the clean immutable ESS revision `c35da38a467bbc8c18aa4d722f67c5968ce11a22`. |
+| `MIX_ENV=test SKIP_SANDBOX_POOL=true mix run --no-start --no-compile scripts/test/gao_knowledge_ess.exs` | 11 passed. The signed contract exercises both directions of the conflict on PUT, COPY and multipart completion. Each of the 16 ancestor/descendant races yielded one winning head, a missing losing head and a listing with only the winner. Policy activation, restart, bucket recreation, version restoration, marker handling and ordinary flat buckets passed. |
+| `MIX_ENV=test SKIP_SANDBOX_POOL=true mix run --no-start --no-compile /tmp/gao-knowledge-revalidate.7DY7ol/signed-stress.exs` | 11 passed in 223.4 seconds. The disposable copy changed only the race loop to 64 iterations and the ExUnit timeout to 300 seconds. Each race asserted the winner bytes, loser absence and listing. |
+| `MIX_ENV=test SKIP_SANDBOX_POOL=true mix ecto.create --no-compile` and `mix ecto.migrate --no-compile` with the same environment | Passed in the disposable database, through projection version migration `20261201000400`. |
+| `MIX_ENV=test SKIP_SANDBOX_POOL=true mix run --no-start --no-compile scripts/test/gao_knowledge_flow.exs` | 7 passed. Signed S3 writes converged into PostgreSQL projections. Archive, Admin upload and copy conflict checks, conditional writes, receipt recovery and rebuild passed. |
+| `MIX_ENV=test SKIP_SANDBOX_POOL=true mix run --no-start --no-compile scripts/test/gao_knowledge_migration.exs` | 1 passed. An occupied target ancestor and a missing file referenced only from live frontmatter produced blocking diagnostics. The new freeze assertion rejected `index.md` with `index.md/foo.md`, left the SQL fence in place with no run ID, and verified the target listing was empty. The corrected plan copied six objects, replayed copy and cutover, and exported and reimported the six exact paths and bytes. Reserved classification, rewritten links and rebuild were verified. |
+| `MIX_ENV=test elixir --name gao_knowledge_verify_ui@127.0.0.1 -S mix test --no-compile --include external apps/gsmlg_admin_web/test/gsmlg/admin_web/controllers/gao_knowledge_mcp_controller_test.exs apps/gsmlg_admin_web/test/gsmlg/admin_web/live/gao_knowledge_live_test.exs` | 8 passed with a disposable TOML configuration. Verified reserved supporting directories and non-cascading deletion, the two-tool MCP contract, directory links, inventory-aware metadata, observed creation and deletion with the same source revision, and incomplete-scan behavior. |
+| `MIX_ENV=test mix test apps/gsmlg_gao_knowledge/test apps/gsmlg_config/test/gsmlg/config/gao_knowledge_config_test.exs apps/gsmlg_web/test` | 56 knowledge, 3 configuration and 203 web tests passed. The two new planning cases assert a blocking diagnostic for the generated catalog plus curated descendant and for attachments with relative paths `./cover` and `./cover/image.png`. |
+| `MIX_ENV=dev mix compile --warnings-as-errors`, `MIX_ENV=test mix compile --warnings-as-errors`, `mix format --check-formatted`, `mix credo --strict` and `git diff --check` | Passed. |
+
+An initial focused invocation used `--no-start`, which left the Repo unavailable for four database tests. The normal test entry point started the Repo and passed all focused tests. Local command logs for this revalidation are under `/tmp/gao-knowledge-revalidate.7DY7ol/log`.
+
+### Earlier implementation qualification
+
+These results came from the pre-publication review build. Its authenticated Admin/MCP run enabled knowledge storage through TOML and applied the additive migrations to an isolated database.
+
+| Command | Result |
+| --- | --- |
+| `bash scripts/bootstrap_ess.sh` in the source checkout | Passed for baseline ESS `e041054a`. Compiling the repaired umbrella with that historical pin emitted undefined-module warnings for the new filesystem namespace API. |
 | `MIX_ENV=test mix deps.compile ex_storage_service ex_storage_service_s3` followed by `mix compile --warnings-as-errors` in the review source | Passed. Independent ESS core and S3 strict builds also compiled 135 and 33 files respectively. |
 | ESS `mix test` against the metadata and focused S3 suites in isolated harnesses with the real Concord instance | 184 metadata and 9 S3 tests passed. The metadata race held both prepared transactions immediately before the real Concord compare, then verified exactly one live head and the resulting listing. S3 coverage included multipart recovery, concurrent limiter initialization, and HTTP/1.1 and HTTP/2 error framing. |
 | `MIX_ENV=test SKIP_SANDBOX_POOL=true mix run --no-start --no-compile scripts/test/gao_knowledge_ess.exs` | 11 passed. Two independently signed clients raced 16 times, checking winner bytes, the missing loser head and the resulting listing. The suite also exercised both conflict directions, a multipart upload started before its conflict, version resurrection, both marker sizes, invalid host reservations, recreation, and an ESS plus Concord restart. |
@@ -79,7 +99,7 @@ The full local `mix test --seed 277780` run reported 2,474 tests and doctests, 4
 
 Local command logs are retained under `/tmp/gao-knowledge-repair.DOdEUh`. The final review logs use the `closeout-` prefix and the published-pin checks use `pinned-`. The disposable PostgreSQL service was stopped after verification.
 
-### Published pin verification
+### Initial published pin qualification
 
 The unmodified `bash scripts/bootstrap_ess.sh` fetched the exact ESS commit from GitHub into a new checkout. A second invocation verified the clean checkout. The test build used the normal `.ess-source` dependency path.
 
@@ -92,6 +112,14 @@ The unmodified `bash scripts/bootstrap_ess.sh` fetched the exact ESS commit from
 
 Attempt 1 of GitHub Test run `46593345794` failed before ExUnit, with HTTP 618 fetching the locked QuickBEAM 10.1.12 Linux GNU NIF. The original immutable artifact was recovered locally and verified against the package and GitHub SHA-256 `7e55ba46d76f523524e467162ad61276237466176d2df604bf3e350110b56fa5`. `ZIGLER_PRECOMPILED_GLOBAL_CACHE_PATH` pointed to a disposable cache for `mix deps.compile duskmoon_quickbeam --force`, which compiled 179 files and installed the checksum-verified NIF. Attempt 2 stopped earlier in Ubuntu APT after mirror fetch failures. Attempt 3 completed dependency installation and ran ExUnit on the published baseline. It failed the public homepage locale assertion and skipped the subsequent signed ESS and storage-flow workflow steps. [GitHub Test run](https://github.com/gsmlg-dev/gsmlg_umbrella/actions/runs/46593345794)
 
-The source push carries the published ESS revision and uses the existing bootstrap in CI and release workflows. The local and hosted results are recorded separately. No production data, release publication or deployment was exercised.
+Commit `413fe7b5` made the existing homepage title test explicitly request English. Hosted Test run `46808339848` passed the full configured suite, including 203 web tests, 11 signed ESS contract tests, 7 ESS/PostgreSQL flow tests and 86 JavaScript tests. The recovered dependency download and the previously skipped signed steps completed in that run. The local migration rehearsal and the newly added regressions were verified separately. [GitHub Test](https://github.com/gsmlg-dev/gsmlg_umbrella/actions/runs/46808339848)
+
+Hosted CI `46808339834` completed the version checks, strict compilation, format and Credo successfully. Dialyzer logged 157 warnings and zero skips under the existing non-blocking policy. [GitHub CI](https://github.com/gsmlg-dev/gsmlg_umbrella/actions/runs/46808339834)
+
+The separately authorized release `v5.13.15` completed all ten release jobs from `e092e4ff84eb9a67cef6abb325f7504baa5a7a34`. Its version-stamped tag points to `088ea94e84b0cbb01ed26bb2049d596da2937222`, whose parent is that workflow input. The release has seven archives. Both GHCR tags `v5.13.15` and `latest` resolved to OCI index digest `sha256:f59b740e62e44c3fc6c4e864e0844bb7d099089b89fa957c1da8a6c4aa9d7c45` during revalidation. Its application image targets Linux amd64. [GitHub release](https://github.com/gsmlg-dev/gsmlg_umbrella/releases/tag/v5.13.15) · [Release run](https://github.com/gsmlg-dev/gsmlg_umbrella/actions/runs/46771406889)
 
 ESS CI and Test passed on the published ESS commit. [ESS CI](https://github.com/gsmlg-opt/ex_storage_service/actions/runs/46689492418) · [ESS Test](https://github.com/gsmlg-opt/ex_storage_service/actions/runs/46689492454)
+
+## Acceptance and remaining scope
+
+R01–R22 are verified across the focused suites, the real Concord commit race, signed S3, external Admin/MCP, and the isolated migration and archive rehearsal. No repair acceptance gate remains blocked. The production-mode strict compile warning documented above is in the unchanged Proxy Rules application. The production compile used by the published release succeeded. Production migration and deployment were outside the authorized verification scope.
