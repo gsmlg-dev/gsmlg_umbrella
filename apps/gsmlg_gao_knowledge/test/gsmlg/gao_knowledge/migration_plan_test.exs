@@ -89,6 +89,45 @@ defmodule GSMLG.GaoKnowledge.MigrationPlanTest do
              Plan.build(source, %{"missing" => "valid.md"})
   end
 
+  test "blocks a curated note beneath the generated root catalog" do
+    assert {:ok, plan} =
+             Plan.build(snapshot([note(@note, "Body")], []), %{@note => "index.md/foo.md"})
+
+    assert %{path: "index.md"} = item(plan, "catalog", "index")
+    assert %{path: "index.md/foo.md"} = item(plan, "note", @note)
+
+    assert [
+             %{
+               code: "filesystem_collision",
+               path: "index.md/foo.md",
+               reason: "index.md",
+               severity: :error
+             }
+           ] = plan.diagnostics
+  end
+
+  test "blocks attachment paths that occupy both a file and its directory" do
+    assets = [
+      Map.put(attachment(@note, "cover"), "original_path", "./cover"),
+      Map.put(attachment(@note, "image"), "original_path", "./cover/image.png")
+    ]
+
+    assert {:ok, plan} = Plan.build(snapshot([note(@note, "Body")], assets), %{})
+    assert %{path: "notes/" <> @note <> "/cover"} = item(plan, "attachment", "cover")
+
+    assert %{path: "notes/" <> @note <> "/cover/image.png"} =
+             item(plan, "attachment", "image")
+
+    assert [
+             %{
+               code: "filesystem_collision",
+               path: "notes/" <> @note <> "/cover/image.png",
+               reason: "notes/" <> @note <> "/cover",
+               severity: :error
+             }
+           ] = plan.diagnostics
+  end
+
   test "adds migration fields to valid frontmatter and preserves exact authored YAML and labels" do
     raw =
       "---\r\n# authored comment\r\ntitle: Authored title\r\nx-extra: {variant: [one, two]}\r\n---\r\nOriginal body without EOF line break"

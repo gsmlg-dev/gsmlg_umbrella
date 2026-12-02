@@ -6,7 +6,7 @@ defmodule GSMLG.GaoKnowledge.RealMigrationTest do
   alias ExStorageService.IAM
   alias ExStorageServiceSdk, as: S3
   alias GSMLG.GaoKnowledge.{Files, Migration, Operator, Projections, Reconciler}
-  alias GSMLG.GaoKnowledge.Migration.{Compatibility, Plan}
+  alias GSMLG.GaoKnowledge.Migration.{Compatibility, Journal, Plan}
   alias GSMLG.GaoNote.{Attachment, Label, LabelSetting, Note}
   alias GSMLG.Repo
   alias GSMLG.Storage.{Catalog, StorageFile}
@@ -103,6 +103,18 @@ defmodule GSMLG.GaoKnowledge.RealMigrationTest do
     assert {:ok, _} = S3.put_object(client, @source, shared_key, @asset)
     assert {:ok, %{diagnostics: []}} = Migration.plan(@bundle)
     opts = [protected_storage: true]
+
+    assert {:error, {:migration_plan_invalid, conflicts}} =
+             Migration.freeze(@bundle, Keyword.put(opts, :paths, %{second.id => "index.md/foo.md"}))
+
+    assert [
+             %{code: "filesystem_collision", path: "index.md/foo.md", reason: "index.md"}
+           ] = conflicts
+
+    assert %{mode: "frozen", run_id: nil} = Journal.control()
+    assert {:ok, listing} = S3.list_objects_v2(client, @target)
+    assert Map.get(listing, "Contents", []) == []
+
     assert {:ok, run} = Migration.freeze(@bundle, opts)
     assert {:ok, %{copied: 6}} = Migration.copy(run.id, opts)
     assert {:ok, %{copied: 6}} = Migration.copy(run.id, opts)
