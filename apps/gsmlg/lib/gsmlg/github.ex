@@ -12,6 +12,7 @@ defmodule GSMLG.GitHub do
       [
         {Tesla.Middleware.FollowRedirects, max_redirects: 1},
         {Tesla.Middleware.BaseUrl, "https://api.github.com"},
+        {Tesla.Middleware.Headers, [{"user-agent", "gsmlg-umbrella"}]},
         if(token, do: {Tesla.Middleware.BearerAuth, token: token}),
         Tesla.Middleware.JSON,
         Tesla.Middleware.Logger
