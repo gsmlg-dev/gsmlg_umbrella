@@ -24,7 +24,7 @@ defmodule GSMLG.ProxyRules.MixProject do
 
   defp deps do
     [
-      {:http_fetch, "~> 1.0.0-rc.20"},
+      {:http_fetch, "~> 1.0"},
       {:file_system, "~> 1.1"},
       {:idna, "~> 8.0"},
       {:telemetry, "~> 1.4"},

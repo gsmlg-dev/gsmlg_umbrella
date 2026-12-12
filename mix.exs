@@ -68,7 +68,7 @@ defmodule GSMLG.Umbrella.MixProject do
       {:jason, "~> 1.4"},
       {:phoenix, "~> 1.8"},
       {:phoenix_live_view, "~> 1.2"},
-      {:websock_adapter, "~> 0.12", hex: :gaoxy_websock_adapter, override: true},
+      {:websock_adapter, "~> 0.16.8", hex: :gaoxy_websock_adapter, override: true},
       {:telemetry, "~> 1.4", override: true}
     ]
   end

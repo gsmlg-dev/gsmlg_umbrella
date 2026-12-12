@@ -26,12 +26,12 @@ defmodule GSMLG.Component.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      {:duskmoon_phoenix, "2.0.0-rc.4"},
-      {:mdex, "~> 0.14"},
+      {:duskmoon_phoenix, "2.6.0"},
+      {:mdex, "~> 0.15"},
       {:mdex_gfm, "~> 0.2.0"},
       {:phoenix_html, "~> 4.3"},
       {:phoenix_live_view, "~> 1.2"},
-      {:gettext, "~> 1.0"},
+      {:gettext, "~> 1.1"},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false}
     ]

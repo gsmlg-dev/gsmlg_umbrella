@@ -39,7 +39,7 @@ defmodule GSMLG.Logger.MixProject do
       {:jason, "~> 1.4"},
       {:plug, "~> 1.20", optional: true},
       {:decimal, "~> 3.2", optional: true},
-      {:ecto, "~> 3.14", optional: true},
+      {:ecto, "~> 3.15", optional: true},
       {:telemetry, "~> 1.4", optional: true},
       {:stream_data, "~> 1.4", only: [:dev, :test]},
       {:excoveralls, "~> 0.18", only: [:dev, :test]},

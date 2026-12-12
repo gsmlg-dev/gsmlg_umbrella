@@ -34,7 +34,7 @@ defmodule GSMLG.Commander.MixProject do
       {:phoenix_pubsub, "~> 2.4"},
       {:jason, "~> 1.4"},
       {:erlexec, "~> 2.5"},
-      {:bcrypt_elixir, "~> 3.3"},
+      {:bcrypt_elixir, "~> 4.0"},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false}
     ]
