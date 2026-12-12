@@ -32,7 +32,23 @@ defmodule GSMLG.Node.Others do
     {:ok, state}
   end
 
-  def handle_call({:add, name}, _from, %{nodes: nodes} = state) do
+  def handle_call({:add, name}, _from, state) do
+    if Self.identity_locked?(),
+      do: {:reply, {:error, :identity_locked}, state},
+      else: add_node(name, state)
+  end
+
+  def handle_call({:remove, name}, _from, state) do
+    if Self.identity_locked?(),
+      do: {:reply, {:error, :identity_locked}, state},
+      else: remove_node(name, state)
+  end
+
+  def handle_call(:get_state, _from, state) do
+    {:reply, {:ok, state}, state}
+  end
+
+  defp add_node(name, %{nodes: nodes} = state) do
     newState =
       state
       |> Map.put(:nodes, nodes ++ [name])
@@ -48,7 +64,7 @@ defmodule GSMLG.Node.Others do
     {:reply, {:ok}, newState}
   end
 
-  def handle_call({:remove, name}, _from, %{nodes: nodes} = state) do
+  defp remove_node(name, %{nodes: nodes} = state) do
     newState =
       state
       |> Map.put(:nodes, List.delete(nodes, name))
@@ -64,14 +80,12 @@ defmodule GSMLG.Node.Others do
     {:reply, {:ok}, newState}
   end
 
-  def handle_call(:get_state, _from, state) do
-    {:reply, {:ok, state}, state}
-  end
-
   def handle_info(:keep_alive, %{nodes: nodes} = state) do
-    Enum.each(nodes, fn n ->
-      if Enum.member?(Node.list(), n), do: Node.ping(n), else: Node.connect(n)
-    end)
+    unless Self.identity_locked?() do
+      Enum.each(nodes, fn n ->
+        if Enum.member?(Node.list(), n), do: Node.ping(n), else: Node.connect(n)
+      end)
+    end
 
     Self.broadcast("node:lobby", "list_info", %{
       node_list: Node.list(),

@@ -39,6 +39,19 @@ in
   processes.gsmlg-umbrella = {
     exec = "dev-server";
     after = [ "devenv:processes:postgres" ];
+    ready = {
+      exec = ''
+        for url in \
+          "http://127.0.0.1:''${GSMLG_WEB__PORT:-4110}/sw.js" \
+          "http://127.0.0.1:''${GSMLG_ADMIN_WEB__PORT:-4111}/sw.js" \
+          "http://127.0.0.1:''${GSMLG_GAO_KNOWLEDGE__LISTENER_PORT:-9030}/health/ready"
+        do
+          ${pkgs-stable.curl}/bin/curl --noproxy '*' --fail --silent --max-time 5 --output /dev/null "$url" || exit 1
+        done
+      '';
+      period = 3;
+      probe_timeout = 18;
+    };
   };
 
   # PostgreSQL database service
@@ -79,14 +92,7 @@ in
   '';
 
   scripts.dev-server.exec = ''
-    set -euo pipefail
-    bootstrap-ess
-    proxy_rules_state=.devenv/state/proxy-rules
-    mkdir -p -- "$proxy_rules_state/sources/proxy" \
-      "$proxy_rules_state/sources/direct"
-    mix ecto.create --quiet
-    mix ecto.migrate
-    exec mix service.run
+    exec bash "${config.git.root}/scripts/dev/server.sh"
   '';
 
   enterShell = ''

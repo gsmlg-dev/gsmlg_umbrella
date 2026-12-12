@@ -15,6 +15,18 @@ defmodule GSMLG.Node.Self do
     GenServer.call(__MODULE__, :stop)
   end
 
+  def set_cookie(cookie) do
+    if identity_locked?(), do: {:error, :identity_locked}, else: Node.set_cookie(cookie)
+  end
+
+  def connect(target) do
+    if identity_locked?(), do: {:error, :identity_locked}, else: Node.connect(target)
+  end
+
+  def disconnect(target) do
+    if identity_locked?(), do: {:error, :identity_locked}, else: Node.disconnect(target)
+  end
+
   @doc """
   get node state
   """
@@ -45,13 +57,21 @@ defmodule GSMLG.Node.Self do
   end
 
   def handle_call(:start, _from, state) do
-    newState = Self.node_start(state)
-    {:reply, {:ok, newState}, newState}
+    if lifecycle_locked?() do
+      {:reply, {:error, :identity_locked}, state}
+    else
+      newState = Self.node_start(state)
+      {:reply, {:ok, newState}, newState}
+    end
   end
 
   def handle_call(:stop, _from, state) do
-    newState = Self.node_stop(state)
-    {:reply, {:ok, newState}, newState}
+    if lifecycle_locked?() do
+      {:reply, {:error, :identity_locked}, state}
+    else
+      newState = Self.node_stop(state)
+      {:reply, {:ok, newState}, newState}
+    end
   end
 
   def handle_call(:get_state, _from, state) do
@@ -79,6 +99,14 @@ defmodule GSMLG.Node.Self do
   end
 
   def node_start(state) do
+    if lifecycle_locked?() do
+      Map.put(state, :restart?, false)
+    else
+      start_distribution(state)
+    end
+  end
+
+  defp start_distribution(state) do
     pid =
       case Node.start(Self.name()) do
         {:ok, pid} ->
@@ -113,6 +141,14 @@ defmodule GSMLG.Node.Self do
   end
 
   def node_stop(state) do
+    if lifecycle_locked?() do
+      state
+    else
+      stop_distribution(state)
+    end
+  end
+
+  defp stop_distribution(state) do
     Node.stop()
 
     newState =
@@ -129,6 +165,12 @@ defmodule GSMLG.Node.Self do
     })
 
     newState
+  end
+
+  def identity_locked?, do: Application.get_env(:gsmlg, :node_identity_locked, false)
+
+  def lifecycle_locked? do
+    identity_locked?() or Application.get_env(:gsmlg, :node_lifecycle_locked, false)
   end
 
   def broadcast(room, event, opts) do

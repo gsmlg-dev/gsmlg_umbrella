@@ -5,13 +5,18 @@ defmodule GSMLG.AdminWeb.NodeManagementController do
   alias GSMLG.Node.Others
   alias GSMLG.Node.Self
 
+  @lifecycle_actions ~w(start-node stop-node)
+  @identity_actions ~w(set-node-cookie connect-node disconnect-node configure-cluster)
+
+  plug(:guard_node_changes when action in [:update])
+
   def index(conn, _params) do
     render(conn, :index, page_assigns())
   end
 
   def update(conn, %{"action" => "set-node-cookie", "cookie" => cookie} = _params) do
     with {:ok, cookie} <- atom_from_input(cookie),
-         true <- Node.set_cookie(cookie) do
+         true <- Self.set_cookie(cookie) do
       conn
       |> put_flash(:info, "Update cookie success!")
       |> redirect(to: ~p"/node_management")
@@ -21,7 +26,10 @@ defmodule GSMLG.AdminWeb.NodeManagementController do
         |> put_flash(:error, "Node cookie cannot be blank.")
         |> redirect(to: ~p"/node_management")
 
-      false ->
+      {:error, :identity_locked} ->
+        identity_locked(conn)
+
+      _result ->
         conn
         |> put_flash(:error, "Update cookie failed.")
         |> redirect(to: ~p"/node_management")
@@ -30,7 +38,7 @@ defmodule GSMLG.AdminWeb.NodeManagementController do
 
   def update(conn, %{"action" => "connect-node", "target_node" => target_node} = _params) do
     with {:ok, node} <- atom_from_input(target_node),
-         true <- Node.connect(node) do
+         true <- Self.connect(node) do
       conn
       |> put_flash(:info, "Connect to Node #{target_node} success!")
       |> redirect(to: ~p"/node_management")
@@ -39,6 +47,9 @@ defmodule GSMLG.AdminWeb.NodeManagementController do
         conn
         |> put_flash(:error, "Target node cannot be blank.")
         |> redirect(to: ~p"/node_management")
+
+      {:error, :identity_locked} ->
+        identity_locked(conn)
 
       error ->
         conn
@@ -49,7 +60,7 @@ defmodule GSMLG.AdminWeb.NodeManagementController do
 
   def update(conn, %{"action" => "disconnect-node", "target_node" => target_node} = _params) do
     with {:ok, node} <- atom_from_input(target_node),
-         true <- Node.disconnect(node) do
+         true <- Self.disconnect(node) do
       conn
       |> put_flash(:info, "Disconnect from Node #{target_node} success!")
       |> redirect(to: ~p"/node_management")
@@ -59,7 +70,10 @@ defmodule GSMLG.AdminWeb.NodeManagementController do
         |> put_flash(:error, "Target node cannot be blank.")
         |> redirect(to: ~p"/node_management")
 
-      false ->
+      {:error, :identity_locked} ->
+        identity_locked(conn)
+
+      _result ->
         conn
         |> put_flash(:error, "Disconnect from Node #{target_node} failed.")
         |> redirect(to: ~p"/node_management")
@@ -72,6 +86,9 @@ defmodule GSMLG.AdminWeb.NodeManagementController do
         conn
         |> put_flash(:info, "Distributed node started.")
         |> redirect(to: ~p"/node_management")
+
+      {:error, :identity_locked} ->
+        identity_locked(conn)
 
       error ->
         conn
@@ -86,6 +103,9 @@ defmodule GSMLG.AdminWeb.NodeManagementController do
         conn
         |> put_flash(:info, "Distributed node stopped.")
         |> redirect(to: ~p"/node_management")
+
+      {:error, :identity_locked} ->
+        identity_locked(conn)
 
       error ->
         conn
@@ -122,6 +142,38 @@ defmodule GSMLG.AdminWeb.NodeManagementController do
     send_resp(conn, :no_content, "")
   end
 
+  defp guard_node_changes(conn, _opts) do
+    action = conn.params["action"]
+
+    locked? =
+      (action in @lifecycle_actions and Self.lifecycle_locked?()) or
+        (action in @identity_actions and Self.identity_locked?())
+
+    if locked?, do: conn |> identity_locked() |> halt(), else: conn
+  end
+
+  defp identity_locked(conn) do
+    conn
+    |> put_flash(
+      :error,
+      identity_lock_reason() || "Node identity changes are currently unavailable."
+    )
+    |> redirect(to: ~p"/node_management")
+  end
+
+  defp identity_lock_reason do
+    cond do
+      Self.identity_locked?() ->
+        "ESS uses a fixed standalone node identity. Node and cluster controls are read-only."
+
+      Self.lifecycle_locked?() ->
+        "The current node identity belongs to persistent ESS. Start and stop are disabled while peer and cookie controls remain available."
+
+      true ->
+        nil
+    end
+  end
+
   defp page_assigns do
     cluster_status = Cluster.status()
     cluster_form = Cluster.form_data(cluster_status.config)
@@ -130,6 +182,9 @@ defmodule GSMLG.AdminWeb.NodeManagementController do
       nodes: Node.list(),
       tracked_nodes: tracked_nodes(),
       node_state: node_state(),
+      identity_locked?: Self.identity_locked?(),
+      lifecycle_locked?: Self.lifecycle_locked?(),
+      identity_lock_reason: identity_lock_reason(),
       cluster_status: cluster_status,
       cluster_form: Phoenix.Component.to_form(cluster_form),
       cluster_strategy_options: Cluster.strategy_options(),

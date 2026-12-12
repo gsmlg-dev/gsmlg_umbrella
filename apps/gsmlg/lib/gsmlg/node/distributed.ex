@@ -26,6 +26,22 @@ defmodule GSMLG.Node.Distributed do
   end
 
   def handle_call({:start, name}, _from, state) do
+    if GSMLG.Node.Self.lifecycle_locked?(),
+      do: {:reply, {:error, :identity_locked}, state},
+      else: start_distribution(name, state)
+  end
+
+  def handle_call(:stop, _from, state) do
+    if GSMLG.Node.Self.lifecycle_locked?(),
+      do: {:reply, {:error, :identity_locked}, state},
+      else: stop_distribution(state)
+  end
+
+  def handle_call(:get_state, _from, state) do
+    {:reply, {:ok, state}, state}
+  end
+
+  defp start_distribution(name, state) do
     pid =
       case Node.start(name) do
         {:ok, pid} -> pid
@@ -42,7 +58,7 @@ defmodule GSMLG.Node.Distributed do
     {:reply, {:ok, pid}, state}
   end
 
-  def handle_call(:stop, _from, state) do
+  defp stop_distribution(state) do
     Node.stop()
 
     state =
@@ -52,9 +68,5 @@ defmodule GSMLG.Node.Distributed do
       |> Keyword.put(:pid, nil)
 
     {:reply, {:ok}, state}
-  end
-
-  def handle_call(:get_state, _from, state) do
-    {:reply, {:ok, state}, state}
   end
 end
