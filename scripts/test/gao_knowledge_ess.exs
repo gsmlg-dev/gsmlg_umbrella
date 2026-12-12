@@ -225,6 +225,120 @@ defmodule GSMLG.Storage.EmbeddedESSContractTest do
     assert {:ok, %{body: "original"}} = S3.get_object(client, bucket, "destination")
   end
 
+  test "staged publication binds verified bytes and preserves destination metadata", ctx do
+    %{backend: backend, bucket: bucket, client: client} = ctx
+    assert {:ok, generation} = ESS.generation(backend)
+    assert {:ok, _} = S3.put_object(client, bucket, "stage", "staged bytes")
+    assert {:ok, staged} = ESS.head(backend, "stage")
+
+    assert {:ok, _} =
+             S3.put_object(client, bucket, "destination", "before", %{
+               "ContentType" => "text/markdown",
+               "CacheControl" => "max-age=120",
+               "Metadata" => %{"label" => "portable"}
+             })
+
+    assert {:ok, destination} = ESS.head(backend, "destination")
+    target = ESS.prepare_replace(destination, <<>>, operation_id(bucket, "publish"))
+    assert {:ok, operation} = ESS.prepare_publish(staged, target)
+
+    # Reusing the immutable content must not select a later version of the staging key.
+    assert {:ok, _} = S3.put_object(client, bucket, "stage", "other bytes")
+    assert {:ok, receipt} = ESS.commit(backend, operation)
+    assert {:ok, ^receipt} = ESS.commit(backend, operation)
+    assert {:ok, ^receipt} = ESS.resolve_operation(backend, operation.operation_id)
+
+    assert {:ok, %{bytes: "staged bytes", metadata: metadata, content_type: content_type}} =
+             ESS.read(backend, "destination")
+
+    assert metadata == %{"label" => "portable"}
+    assert content_type == "text/markdown"
+    assert {:ok, %{headers: headers}} = S3.head_object(client, bucket, "destination")
+    assert {"cache-control", "max-age=120"} in headers
+
+    stale = %{operation | operation_id: operation_id(bucket, "stale-publish")}
+    assert {:error, :revision_conflict} = ESS.commit(backend, stale)
+
+    create =
+      ESS.prepare_create(
+        backend,
+        generation,
+        "created",
+        <<>>,
+        "application/octet-stream",
+        operation_id(bucket, "create-publish")
+      )
+
+    assert {:ok, create} = ESS.prepare_publish(staged, create)
+    assert {:ok, _} = ESS.commit(backend, create)
+    assert {:ok, %{bytes: "staged bytes"}} = ESS.read(backend, "created")
+
+    assert {:ok, _} = S3.put_object(client, bucket, "destination", "new head")
+    assert {:ok, ^receipt} = ESS.commit(backend, operation)
+    assert {:ok, %{bytes: "new head"}} = ESS.read(backend, "destination")
+  end
+
+  test "staged publication rejects incorrect sizes, digests and storage scope", ctx do
+    %{backend: backend, bucket: bucket, client: client} = ctx
+    assert {:ok, generation} = ESS.generation(backend)
+    assert {:ok, _} = S3.put_object(client, bucket, "stage", "staged bytes")
+    assert {:ok, staged} = ESS.head(backend, "stage")
+
+    target =
+      ESS.prepare_create(
+        backend,
+        generation,
+        "destination",
+        <<>>,
+        "application/octet-stream",
+        operation_id(bucket, "invalid-source")
+      )
+
+    assert {:ok, wrong_size} = ESS.prepare_publish(%{staged | size: staged.size + 1}, target)
+    assert {:error, :blob_size_mismatch} = ESS.commit(backend, wrong_size)
+
+    assert {:ok, wrong_digest} =
+             ESS.prepare_publish(%{staged | digest: String.duplicate("0", 64)}, target)
+
+    assert {:error, :blob_not_found} = ESS.commit(backend, wrong_digest)
+
+    assert {:error, :invalid_source_digest} =
+             ESS.prepare_publish(%{staged | digest: String.duplicate("x", 64)}, target)
+
+    assert {:error, :invalid_source} =
+             ESS.prepare_publish(%{staged | bucket_generation: "another-generation"}, target)
+
+    assert {:error, :invalid_source} =
+             ESS.prepare_publish(%{staged | backend_id: "another-backend"}, target)
+
+    assert {:error, :not_found} = ESS.head(backend, "destination")
+  end
+
+  test "conditional deletion retains its receipt after recreation and rejects stale heads", ctx do
+    %{backend: backend, bucket: bucket, client: client} = ctx
+    assert {:ok, _} = S3.put_object(client, bucket, "deleted", "same bytes")
+    assert {:ok, original} = ESS.head(backend, "deleted")
+    operation = ESS.prepare_delete(original, operation_id(bucket, "delete"))
+    stale = ESS.prepare_replace(original, "stale bytes", operation_id(bucket, "stale-edit"))
+    assert {:ok, receipt} = ESS.commit(backend, operation)
+    assert {:error, :not_found} = ESS.head(backend, "deleted")
+    assert {:ok, ^receipt} = ESS.commit(backend, operation)
+
+    assert {:ok, _} = S3.put_object(client, bucket, "deleted", "same bytes")
+    assert {:ok, recreated} = ESS.head(backend, "deleted")
+    refute original.head_revision == recreated.head_revision
+    assert {:ok, ^receipt} = ESS.resolve_operation(backend, operation.operation_id)
+    assert {:ok, ^receipt} = ESS.commit(backend, operation)
+    assert {:ok, ^recreated} = ESS.head(backend, "deleted")
+    assert {:error, :revision_conflict} = ESS.commit(backend, stale)
+
+    competing = %{operation | operation_id: operation_id(bucket, "stale-delete")}
+    assert {:error, :revision_conflict} = ESS.commit(backend, competing)
+
+    assert {:error, :operation_id_conflict} =
+             ESS.commit(backend, %{operation | key: "other-destination"})
+  end
+
   test "the signed listener enforces a bucket-scoped read-only principal", ctx do
     %{bucket: bucket, client: client} = ctx
     assert {:ok, _} = S3.put_object(client, bucket, "readable", "stored")
@@ -287,6 +401,12 @@ defmodule GSMLG.Storage.EmbeddedESSContractTest do
 
       assert {:error, {:filesystem_namespace_conflicts, [_ | _]}} =
                ESS.commit(backend, operation)
+
+      assert {:ok, publication} =
+               ESS.prepare_publish(source, %{operation | operation_id: "publish-" <> target})
+
+      assert {:error, {:filesystem_namespace_conflicts, [_ | _]}} =
+               ESS.commit(backend, publication)
 
       assert {:error, {:filesystem_namespace_conflicts, [_ | _]}} =
                ESS.copy(backend, source, target)

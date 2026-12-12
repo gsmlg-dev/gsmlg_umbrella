@@ -59,6 +59,29 @@ defmodule GSMLG.Storage.EmbeddedESS do
     select_current(backend, key, nil, &{:ok, &1}, @selection_attempts)
   end
 
+  @doc "Confirms an absent head and captures the ESS deletion revision for the journal."
+  def deletion_revision(backend, key, generation) do
+    with {:ok, record} <- Backend.get(Keys.object_head(backend.bucket, key), @linear),
+         :ok <- verify_generation(backend, generation) do
+      case record do
+        nil ->
+          {:ok, nil}
+
+        %{value: head, mod_revision: revision} ->
+          case visible_version(head) do
+            {:error, :not_found} -> {:ok, revision}
+            {:ok, _} -> {:error, :head_changed}
+            error -> error
+          end
+      end
+    end
+  end
+
+  @doc "Checks that an exact S3 version is still selectable without materializing its bytes."
+  def available(backend, key, %{} = revision) do
+    with {:ok, _snapshot} <- read(backend, key, revision, :metadata_only), do: :ok
+  end
+
   @doc "Reads bounded bytes from the current head or a previously selected revision."
   def read(backend, key, revision \\ nil, max_bytes \\ :infinity)
 
@@ -171,6 +194,39 @@ defmodule GSMLG.Storage.EmbeddedESS do
     |> prepare(bytes, operation_id, :create)
   end
 
+  @doc "Freezes a revision-checked deletion for recoverable publication."
+  def prepare_delete(snapshot, operation_id) do
+    snapshot
+    |> prepare_replace(<<>>, operation_id)
+    |> Map.delete(:bytes)
+    |> Map.put(:kind, :delete)
+  end
+
+  @doc "Binds a conditional publication to the immutable bytes of a staged object."
+  def prepare_publish(
+        %{
+          backend_id: id,
+          bucket: bucket,
+          bucket_generation: generation,
+          digest: digest,
+          size: size
+        },
+        %{backend_id: id, bucket: bucket, bucket_generation: generation} = target
+      )
+      when is_binary(digest) and byte_size(digest) == 64 and is_integer(size) and size >= 0 do
+    if Regex.match?(~r/\A[0-9a-f]{64}\z/, digest) do
+      {:ok,
+       target
+       |> Map.delete(:bytes)
+       |> Map.put(:kind, :publish)
+       |> Map.put(:source, %{content_hash: digest, size: size})}
+    else
+      {:error, :invalid_source_digest}
+    end
+  end
+
+  def prepare_publish(_source, _target), do: {:error, :invalid_source}
+
   @doc "Commits or retries a previously persisted operation through ESS ObjectService."
   def commit(%__MODULE__{backend_id: id, bucket: bucket} = backend, operation) do
     case operation do
@@ -232,8 +288,9 @@ defmodule GSMLG.Storage.EmbeddedESS do
       {:ok,
        %KV.Record{
          create_revision: revision,
-         value: %{result: %{operation_id: ^operation_id, version_id: version_id, kind: :put}}
-       }} ->
+         value: %{result: %{operation_id: ^operation_id, version_id: version_id, kind: kind}}
+       }}
+      when kind in [:put, :delete_marker, :deleted] ->
         {:ok, %{operation_id: operation_id, version_id: version_id, head_revision: revision}}
 
       {:error, :not_found} ->
@@ -358,6 +415,9 @@ defmodule GSMLG.Storage.EmbeddedESS do
     end
   end
 
+  defp read_revision(_backend, %{digest: digest} = snapshot, %{digest: digest}, :metadata_only),
+    do: {:ok, snapshot}
+
   defp read_revision(backend, %{digest: digest} = snapshot, %{digest: digest}, max_bytes),
     do: read_bytes(backend, snapshot, max_bytes)
 
@@ -431,18 +491,15 @@ defmodule GSMLG.Storage.EmbeddedESS do
       |> Keyword.put(:attributes, operation.attributes)
       |> Keyword.update!(:metadata_opts, fn metadata_opts ->
         metadata_opts ++
-          [operation_id: operation.operation_id, version_id: operation.candidate_version_id] ++
+          [
+            operation_id: operation.operation_id,
+            version_id: operation.candidate_version_id,
+            timestamp: operation.timestamp
+          ] ++
           condition_options(operation.condition)
       end)
 
-    case ObjectService.put(
-           backend.bucket,
-           operation.key,
-           operation.bytes,
-           operation.content_type,
-           operation.metadata,
-           opts
-         ) do
+    case submit_operation(backend, operation, opts) do
       {:ok, _} ->
         resolve_operation(backend, operation.operation_id)
 
@@ -461,6 +518,38 @@ defmodule GSMLG.Storage.EmbeddedESS do
       {:error, _} = error ->
         error
     end
+  end
+
+  defp submit_operation(backend, %{kind: :delete} = operation, opts) do
+    ObjectService.delete(backend.bucket, operation.key, nil, opts)
+  end
+
+  defp submit_operation(backend, %{kind: :publish} = operation, opts) do
+    attributes =
+      Map.merge(operation.attributes, %{
+        content_type: operation.content_type,
+        metadata: operation.metadata,
+        user_metadata: operation.metadata
+      })
+
+    ObjectService.commit_existing_blob(
+      backend.bucket,
+      operation.key,
+      operation.source,
+      attributes,
+      opts
+    )
+  end
+
+  defp submit_operation(backend, operation, opts) do
+    ObjectService.put(
+      backend.bucket,
+      operation.key,
+      operation.bytes,
+      operation.content_type,
+      operation.metadata,
+      opts
+    )
   end
 
   defp resolve_or_conflict(backend, operation_id) do
