@@ -20,20 +20,11 @@ defmodule GSMLG.Config.Schema do
     scan_interval_ms: [type: :pos_integer, default: 30_000],
     scan_page_size: [type: :pos_integer, default: 100],
     semantic_index: [type: :boolean, default: false],
-    bundles: [type: {:list, :map}, default: []]
-  ]
-
-  @gao_note_schema [
-    storage_path: [type: :string, default: "gaonote"],
     index_url: [type: :string, default: ""],
     search_url: [type: :string, default: ""],
     search_token: [type: :string, default: ""],
     minimum_score: [type: :float, default: 0.01],
-    pdf_renderer_url: [type: :string, default: ""]
-  ]
-
-  @note_sync_schema [
-    max_blob_bytes: [type: :pos_integer, default: 536_870_912]
+    bundles: [type: {:list, :map}, default: []]
   ]
 
   @gsmlg_schema [
@@ -897,8 +888,6 @@ defmodule GSMLG.Config.Schema do
   def schema do
     %{
       gao_knowledge: @gao_knowledge_schema,
-      gao_note: @gao_note_schema,
-      note_sync: @note_sync_schema,
       gsmlg: @gsmlg_schema,
       logger: @logger_schema,
       database: @database_schema,
@@ -937,13 +926,6 @@ defmodule GSMLG.Config.Schema do
 
       schema when is_list(schema) ->
         with {:ok, config_list} <- to_options(config) do
-          # Keep existing TOML files loadable after removing transport authentication settings.
-          config_list =
-            if section == :note_sync,
-              do:
-                Keyword.drop(config_list, [:enabled, :ssh_enabled, :ssh_port, :trusted_proxy_ips]),
-              else: config_list
-
           # Retired renderer paths must not prevent existing TOML files from loading.
           config_list =
             if section == :gsmlg, do: Keyword.delete(config_list, :bun_path), else: config_list
@@ -1013,9 +995,7 @@ defmodule GSMLG.Config.Schema do
 
   # Private functions
 
-  defp get_section_schema(:note_sync), do: @note_sync_schema
   defp get_section_schema(:gao_knowledge), do: @gao_knowledge_schema
-  defp get_section_schema(:gao_note), do: @gao_note_schema
   defp get_section_schema(:gsmlg), do: @gsmlg_schema
   defp get_section_schema(:logger), do: @logger_schema
   defp get_section_schema(:database), do: @database_schema
@@ -1100,26 +1080,12 @@ defmodule GSMLG.Config.Schema do
     end
   end
 
-  defp validate_section_contract(:gao_note, settings) do
-    if Regex.match?(~r/\A[a-z0-9_-]+\z/i, settings.storage_path) do
-      {:ok, settings}
-    else
-      {:error, "gao_note storage_path must contain only letters, numbers, - and _"}
-    end
-  end
-
   defp validate_section_contract(:gao_knowledge, settings) do
     with :ok <- validate_knowledge_listener(settings),
          {:ok, bundles} <- validate_knowledge_bundles(settings.bundles),
          :ok <- validate_knowledge_roots(settings, bundles) do
       {:ok, %{settings | bundles: bundles}}
     end
-  end
-
-  defp validate_section_contract(:note_sync, settings) do
-    if settings.max_blob_bytes > 536_870_912,
-      do: {:error, "note_sync max_blob_bytes exceeds 512 MiB"},
-      else: {:ok, settings}
   end
 
   defp validate_section_contract(_section, settings), do: {:ok, settings}

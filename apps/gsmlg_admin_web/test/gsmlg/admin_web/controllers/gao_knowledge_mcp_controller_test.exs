@@ -23,6 +23,29 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeMCPControllerTest do
     assert code in ["unavailable", "forbidden"]
   end
 
+  test "retired note API keys cannot authenticate knowledge MCP", %{conn: conn} do
+    for header <- ["x-gaonote-mcp-key", "x-api-key"] do
+      response =
+        conn
+        |> put_req_header(header, "retired-service-key")
+        |> rpc("tools/list", %{})
+
+      assert json_response(response, 401)["message"] =~ "no_resource"
+    end
+  end
+
+  test "authenticated knowledge MCP preserves browser Origin checks", %{conn: conn} do
+    assert {:ok, bearer, _} = Guardian.encode_and_sign(user_fixture(), %{}, token_type: "access")
+
+    response =
+      conn
+      |> put_req_header("authorization", "Bearer " <> bearer)
+      |> put_req_header("origin", "https://untrusted.example.test")
+      |> rpc("tools/list", %{})
+
+    assert json_response(response, 403) == %{"message" => "Forbidden Origin"}
+  end
+
   @tag :external
   test "authenticated MCP reads, commits, and replays exact bytes against ESS", %{conn: conn} do
     assert %{enabled: true} = settings = Bundle.settings()

@@ -44,113 +44,6 @@ defmodule GSMLG.Web.OpenApi.Schemas do
           %{"data" => array(ref("Blog"))},
           ["data"]
         ),
-      "Label" =>
-        object(
-          %{
-            "key" => string(),
-            "value" => string(),
-            "value_type" => string(),
-            "description" => string(),
-            "status" => Map.put(string(), "enum", ["valid", "invalid"]),
-            "errors" => array(string())
-          },
-          ["key", "value", "value_type", "description", "status", "errors"]
-        ),
-      "LabelSetting" =>
-        object(
-          %{
-            "id" => string("uuid"),
-            "name" => string(),
-            "key" => string(),
-            "color" => nullable(string()),
-            "description" => string(),
-            "value_type" => string(),
-            "metadata" => free_object()
-          },
-          ["id", "name", "key", "color", "description", "value_type", "metadata"]
-        ),
-      "Attachment" =>
-        object(
-          %{
-            "id" => string(),
-            "path" => string(),
-            "mime" => string(),
-            "description" => string(),
-            "content_url" => string()
-          },
-          ["id", "path", "mime", "description", "content_url"]
-        ),
-      "Note" =>
-        object(
-          %{
-            "id" => string("uuid"),
-            "title" => string(),
-            "content" => string(),
-            "labels" => array(ref("Label")),
-            "attachments" => array(ref("Attachment")),
-            "created_at" => nullable(string("date-time")),
-            "updated_at" => nullable(string("date-time"))
-          },
-          [
-            "id",
-            "title",
-            "content",
-            "labels",
-            "attachments",
-            "created_at",
-            "updated_at"
-          ]
-        ),
-      "NoteEnvelope" =>
-        object(
-          %{"data" => ref("Note")},
-          ["data"]
-        ),
-      "NoteList" =>
-        object(
-          %{"data" => array(ref("Note"))},
-          ["data"]
-        ),
-      "LabelSettingList" =>
-        object(
-          %{"data" => array(ref("LabelSetting"))},
-          ["data"]
-        ),
-      "AttachmentInput" =>
-        object(
-          %{
-            "id" => string(),
-            "path" => string(),
-            "mime" => string(),
-            "description" => string(),
-            "content" => string(),
-            "content_base64" => string("byte")
-          },
-          ["id", "path", "mime"],
-          additional_properties: false
-        ),
-      "NoteCreateInput" =>
-        object(
-          %{
-            "title" => string(),
-            "content" => string(),
-            "labels" => label_inputs(),
-            "attachments" => array(ref("AttachmentInput"))
-          },
-          ["title", "content"],
-          additional_properties: false
-        ),
-      "NoteUpdateInput" =>
-        object(
-          %{
-            "title" => string(),
-            "content" => string(),
-            "labels" => label_inputs(),
-            "attachments" => array(ref("AttachmentInput"))
-          },
-          ["attachments"],
-          additional_properties: false
-        ),
       "GeoData" =>
         object(%{
           "city" => nullable(string()),
@@ -259,10 +152,6 @@ defmodule GSMLG.Web.OpenApi.Schemas do
   defp string, do: %{"type" => "string"}
   defp string(format), do: %{"type" => "string", "format" => format}
   defp nullable(schema), do: Map.put(schema, "nullable", true)
-
-  defp label_inputs do
-    array(%{"oneOf" => [string(), free_object()]})
-  end
 
   defp maybe_put(map, key, value, true), do: Map.put(map, key, value)
   defp maybe_put(map, _key, _value, false), do: map

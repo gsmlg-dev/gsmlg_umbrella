@@ -27,13 +27,4 @@ defmodule GSMLG.Web.ApiErrorControllerTest do
 
     assert %{"errors" => %{"detail" => "Not Found"}} = json_response(conn, 404)
   end
-
-  test "controller-level API errors render JSON", %{conn: conn} do
-    conn =
-      conn
-      |> put_req_header("accept", "text/html")
-      |> get(~p"/api/gao_notes/#{Ecto.UUID.generate()}")
-
-    assert %{"errors" => %{"detail" => "Not Found"}} = json_response(conn, 404)
-  end
 end

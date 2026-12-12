@@ -39,46 +39,20 @@ defmodule GSMLG.AdminWeb.AdminMenuTest do
       assert AdminMenu.active_id(nil, "/mnesia") == nil
     end
 
-    test "opens Gao Knowledge and retains access to legacy notes under content" do
+    test "opens Gao Knowledge without exposing legacy notes under content" do
       content = Enum.find(AdminMenu.sections(), &(&1.id == "content"))
 
       assert %{id: "gao_knowledge", title: "Gao Knowledge", items: [browser]} =
                Enum.find(content.groups, &(&1.id == "gao_knowledge"))
 
-      assert %{id: "gao_knowledge_files", label: "Files", path: "/gao_knowledge"} = browser
+      assert %{id: "gao_knowledge_files", label: "Library", path: "/gao_knowledge"} = browser
       assert AdminMenu.active_id(nil, "/gao_knowledge") == "gao_knowledge_files"
+      assert AdminMenu.group_open?(AdminMenu.find_group!("gao_knowledge"), "gao_knowledge_files")
 
-      assert %{id: "gao_notes", title: "Legacy notes"} =
-               gao_notes =
-               Enum.find(content.groups, &(&1.id == "gao_notes"))
-
-      assert [
-               %{
-                 id: "gao_note_dashboard",
-                 label: "Dashboard",
-                 path: "/gao_notes",
-                 exact: true
-               },
-               %{id: "gao_note_list", label: "Note List", path: "/gao_notes/notes"},
-               %{
-                 id: "gao_note_label_settings",
-                 label: "Label Settings",
-                 path: "/gao_notes/label_settings"
-               },
-               %{
-                 id: "gao_note_recycle_bin",
-                 label: "Recycle Bin",
-                 path: "/gao_notes/recycle_bin"
-               },
-               %{id: "gao_note_logs", label: "Log", path: "/gao_notes/logs"},
-               %{id: "gao_note_mcp", label: "MCP", path: "/gao_notes/mcp"},
-               %{id: "gao_note_settings", label: "Settings", path: "/gao_notes/settings"}
-             ] = gao_notes.items
-
-      refute Enum.any?(
-               gao_notes.items,
-               &(&1.label in ["Note Attachments", "Note References", "Note Assets"])
-             )
+      refute Enum.any?(content.groups, &(&1.id == "gao_notes"))
+      refute Enum.any?(AdminMenu.enabled_items(), &String.starts_with?(&1.path, "/gao_notes"))
+      assert_raise ArgumentError, fn -> AdminMenu.find_group!("gao_notes") end
+      assert_raise ArgumentError, fn -> AdminMenu.find_item!("gao_note_list") end
     end
 
     test "includes Scout under the service section" do
@@ -115,7 +89,7 @@ defmodule GSMLG.AdminWeb.AdminMenuTest do
       for id <- [
             "storage_files",
             "storage_config",
-            "gao_note_list",
+            "gao_knowledge_files",
             "scout_dashboard",
             "commander_list"
           ] do
@@ -135,23 +109,20 @@ defmodule GSMLG.AdminWeb.AdminMenuTest do
       assert AdminMenu.active_id("storage_files", "/blogs/import") == "storage_files"
     end
 
-    test "matches GaoNote routes to their content menu items" do
-      assert AdminMenu.active_id(nil, "/gao_notes") == "gao_note_dashboard"
-      assert AdminMenu.active_id(nil, "/gao_notes/notes") == "gao_note_list"
-      assert AdminMenu.active_id(nil, "/gao_notes/notes/new") == "gao_note_list"
-      assert AdminMenu.active_id(nil, "/gao_notes/label_settings") == "gao_note_label_settings"
-      assert AdminMenu.active_id(nil, "/gao_notes/attachments") == nil
-
-      assert AdminMenu.active_id(nil, "/gao_notes/notes/note-id/attachments/file.txt") ==
-               "gao_note_list"
-
-      assert AdminMenu.active_id(nil, "/gao_notes/recycle_bin") == "gao_note_recycle_bin"
-      assert AdminMenu.active_id(nil, "/gao_notes/logs") == "gao_note_logs"
-      assert AdminMenu.active_id(nil, "/gao_notes/mcp") == "gao_note_mcp"
-      assert AdminMenu.active_id(nil, "/gao_notes/references") == nil
-      assert AdminMenu.active_id(nil, "/gao_notes/assets") == nil
-      assert AdminMenu.group_open?(AdminMenu.find_group!("gao_notes"), "gao_note_list")
-      assert AdminMenu.group_open?(AdminMenu.find_group!("gao_notes"), "gao_note_dashboard")
+    test "does not match retired note routes to an active menu" do
+      for path <- [
+            "/gao_notes",
+            "/gao_notes/notes",
+            "/gao_notes/notes/new",
+            "/gao_notes/notes/note-id/attachments/file.txt",
+            "/gao_notes/label_settings",
+            "/gao_notes/recycle_bin",
+            "/gao_notes/logs",
+            "/gao_notes/mcp",
+            "/gao_notes/settings"
+          ] do
+        assert AdminMenu.active_id(nil, path) == nil
+      end
     end
 
     test "matches Scout routes to the service menu item" do
@@ -172,20 +143,38 @@ defmodule GSMLG.AdminWeb.AdminMenuTest do
       assert "/proxy-rules" in paths
     end
 
-    test "exposes note editor routes and the authenticated raw attachment route only" do
-      routes = GSMLG.AdminWeb.Router |> Phoenix.Router.routes()
-      gao_note_routes = Enum.filter(routes, &String.starts_with?(&1.path, "/gao_notes"))
-      paths = Enum.map(gao_note_routes, & &1.path)
+    test "exposes knowledge routes without the retired note interfaces" do
+      paths = GSMLG.AdminWeb.Router |> Phoenix.Router.routes() |> Enum.map(& &1.path)
 
-      assert "/gao_notes/notes/:note_id/attachments/*path" in paths
-      assert "/gao_notes" in paths
-      assert "/gao_notes/notes" in paths
-      assert "/gao_notes/notes/new" in paths
-      assert "/gao_notes/notes/:id/edit" in paths
-      refute "/gao_notes/notes/:id/attachments" in paths
-      refute "/gao_notes/attachments" in paths
-      refute Enum.any?(paths, &String.contains?(&1, "/references"))
-      refute Enum.any?(paths, &String.contains?(&1, "/assets"))
+      assert "/gao_knowledge" in paths
+      assert "/gao_knowledge/download" in paths
+      assert "/mcp/gao_knowledge" in paths
+
+      refute Enum.any?(paths, fn path ->
+               String.starts_with?(path, ["/gao_notes", "/api/gao_notes", "/mcp/gao_note"])
+             end)
+    end
+
+    test "keeps active sockets without the retired note sync transport" do
+      paths = Enum.map(GSMLG.AdminWeb.Endpoint.__sockets__(), &elem(&1, 0))
+
+      assert "/socket" in paths
+      assert "/live" in paths
+      assert "/commander-socket" in paths
+      refute "/note-sync" in paths
+    end
+
+    test "keeps the Commander shortcut independent from retired notes" do
+      assert %{
+               plug: GSMLG.AdminWeb.CommanderRedirectController,
+               plug_opts: :index
+             } =
+               Phoenix.Router.route_info(
+                 GSMLG.AdminWeb.Router,
+                 "GET",
+                 "/commander",
+                 "localhost"
+               )
     end
 
     test "does not expose PKI routes" do

@@ -24,6 +24,37 @@ defmodule GSMLG.Storage.CleanupWorkerTest do
     def list_objects(_backend), do: {:error, :catalog_unavailable}
   end
 
+  defmodule FailedRecoveryCatalogClient do
+    defdelegate get_object(backend, key), to: TestCatalogClient
+    defdelegate list_objects(backend), to: TestCatalogClient
+    defdelegate delete_object(backend, key), to: TestCatalogClient
+
+    def put_object(backend, key, bytes, content_type) do
+      manifest = JSON.decode!(bytes)
+
+      if manifest["status"] == "deleted" and
+           manifest["metadata"]["simulate_recovery_failure"] == true do
+        {:error, :injected_recovery_failure}
+      else
+        TestCatalogClient.put_object(backend, key, bytes, content_type)
+      end
+    end
+  end
+
+  test "scheduled cleanup can be disabled without starting a worker" do
+    previous = Application.fetch_env(:gsmlg_storage, :cleanup_enabled)
+    Application.put_env(:gsmlg_storage, :cleanup_enabled, false)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, value} -> Application.put_env(:gsmlg_storage, :cleanup_enabled, value)
+        :error -> Application.delete_env(:gsmlg_storage, :cleanup_enabled)
+      end
+    end)
+
+    assert :ignore = CleanupWorker.start_link()
+  end
+
   setup do
     :ok = Ecto.Adapters.SQL.Sandbox.checkout(Repo)
     :ok = Ecto.Adapters.SQL.Sandbox.mode(Repo, {:shared, self()})
@@ -49,53 +80,26 @@ defmodule GSMLG.Storage.CleanupWorkerTest do
     %{state: %{interval: :timer.hours(1), recovery_cursor: nil, variant_cursor: nil}}
   end
 
-  @tag :cross_instance
-  test "global cleanup preserves expired active sync staging objects without local references" do
+  test "global cleanup preserves active objects with expired upload metadata" do
     file =
       manifest(1, %{
-        type: "gao_note_attachment",
-        metadata: %{
-          "upload_expires_at" => "2020-01-01T00:00:00Z",
-          "sync_staging_expires_at" => "2020-01-01T00:00:00Z"
-        }
+        metadata: %{"upload_expires_at" => "2020-01-01T00:00:00Z"}
       })
-
-    # The owning instance's SQL attachments, pins and recovery jobs are absent
-    # from this instance's database even though the S3 catalog is shared.
-    assert %{rows: [[0, 0, 0]]} =
-             Repo.query!(
-               """
-               SELECT
-                 (SELECT count(*) FROM gao_note_attachments WHERE storage_file_id = $1::uuid),
-                 (SELECT count(*) FROM gao_note_sync_pins WHERE storage_file_id = $1::uuid),
-                 (SELECT count(*) FROM styx_jobs WHERE args->>'storage_file_id' = $2)
-               """,
-               [Ecto.UUID.dump!(file.id), file.id]
-             )
 
     assert :ok = CleanupWorker.run_cleanup()
     assert ^file = Storage.get(file.id)
   end
 
-  test "ticks rotate past a full batch of permanently referenced expired processing intents", %{
+  test "ticks rotate past a full batch of failed processing-intent recoveries", %{
     state: state
   } do
-    note = Repo.insert!(%GSMLG.GaoNote.Note{title: "Protected cleanup intents", content: "body"})
-
     for n <- 1..100 do
-      file =
-        manifest(n, %{
-          status: "processing",
-          metadata: %{"upload_expires_at" => "2020-01-01T00:00:00Z"}
-        })
-
-      Repo.insert!(%GSMLG.GaoNote.Attachment{
-        id: "protected-#{n}",
-        api_id: "protected-#{n}",
-        note_id: note.id,
-        storage_file_id: file.id,
-        path: "./protected-#{n}.txt",
-        mime: "text/plain"
+      manifest(n, %{
+        status: "processing",
+        metadata: %{
+          "upload_expires_at" => "2020-01-01T00:00:00Z",
+          "simulate_recovery_failure" => true
+        }
       })
     end
 
@@ -104,6 +108,8 @@ defmodule GSMLG.Storage.CleanupWorkerTest do
         status: "processing",
         metadata: %{"upload_expires_at" => "2020-01-01T00:00:00Z"}
       })
+
+    Application.put_env(:gsmlg_storage, :catalog_s3_client, FailedRecoveryCatalogClient)
 
     assert {:noreply, state} = CleanupWorker.handle_info(:cleanup, state)
     assert state.recovery_cursor == ordered_id(100)

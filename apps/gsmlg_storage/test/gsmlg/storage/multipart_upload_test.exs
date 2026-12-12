@@ -187,7 +187,7 @@ defmodule GSMLG.Storage.MultipartUploadTest do
     }
 
     assert {:ok, %StorageFile{status: "processing"} = reservation} =
-             Storage.prepare_upload("gao_note", "attachment", attrs)
+             Storage.prepare_upload("documents", "attachment", attrs)
 
     assert :ok = Storage.write_upload(reservation.id, context.first)
     assert :ok = Storage.write_upload(reservation.id, context.second)

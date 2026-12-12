@@ -7,7 +7,13 @@ defmodule GSMLG.Storage.CleanupWorker do
   alias GSMLG.Storage
   alias GSMLG.Storage.{Catalog, ContentType}
 
-  def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  def start_link(opts \\ []) do
+    if Application.get_env(:gsmlg_storage, :cleanup_enabled, true) do
+      GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+    else
+      :ignore
+    end
+  end
 
   @impl true
   def init(opts) do
@@ -54,8 +60,7 @@ defmodule GSMLG.Storage.CleanupWorker do
       variants =
         Enum.filter(
           files,
-          &(&1.status == "active" and &1.variants == %{} and ContentType.image?(&1.content_type) and
-              not expired_intent?(&1, now))
+          &(&1.status == "active" and &1.variants == %{} and ContentType.image?(&1.content_type))
         )
 
       {recovery_batch, recovery_cursor} =
@@ -89,7 +94,7 @@ defmodule GSMLG.Storage.CleanupWorker do
     end
   end
 
-  # Advance even after a protected intent or failed variant attempt, so one
+  # Advance even after a failed recovery or variant attempt, so one
   # persistent failure cannot consume every later tick's bounded batch.
   defp batch(files, cursor, limit) do
     sorted = Enum.sort_by(files, & &1.id)
@@ -108,22 +113,15 @@ defmodule GSMLG.Storage.CleanupWorker do
     {selected, next_cursor}
   end
 
-  # Active sync uploads have durable recovery jobs in their owning database.
-  # Another database sharing S3 cannot infer abandonment from its own references.
-  defp expired_processing_intent?(%{status: "processing"} = file, now),
-    do: expired_intent?(file, now)
-
-  defp expired_processing_intent?(_file, _now), do: false
-
-  defp expired_intent?(file, now) do
-    expiry =
-      if file.status == "processing",
-        do: file.metadata["upload_expires_at"],
-        else: if(file.status == "active", do: file.metadata["sync_staging_expires_at"])
+  # Only processing reservations may expire; active objects remain durable.
+  defp expired_processing_intent?(%{status: "processing", metadata: metadata}, now) do
+    expiry = metadata["upload_expires_at"]
 
     case expiry && DateTime.from_iso8601(expiry) do
       {:ok, expires_at, _} -> not DateTime.after?(expires_at, now)
       _ -> false
     end
   end
+
+  defp expired_processing_intent?(_file, _now), do: false
 end

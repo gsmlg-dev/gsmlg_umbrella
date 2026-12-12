@@ -39,24 +39,6 @@ defmodule GSMLG.Web.OpenApiSpecTest do
     assert MapSet.subset?(referenced_schema_names, MapSet.new(Map.keys(schemas)))
   end
 
-  test "documents every field emitted for a note as required", %{schemas: schemas} do
-    assert required_fields(schemas["Note"]) ==
-             MapSet.new(~w(id title content labels attachments created_at updated_at))
-  end
-
-  test "documents required create note fields", %{schemas: schemas} do
-    assert required_fields(schemas["NoteCreateInput"]) == MapSet.new(~w(title content))
-  end
-
-  test "documents attachments as required for note updates", %{schemas: schemas} do
-    assert required_fields(schemas["NoteUpdateInput"]) == MapSet.new(~w(attachments))
-  end
-
-  test "rejects undocumented attachment input fields", %{schemas: schemas} do
-    assert required_fields(schemas["AttachmentInput"]) == MapSet.new(~w(id path mime))
-    assert schemas["AttachmentInput"]["additionalProperties"] == false
-  end
-
   test "documents the web push subscription wrapper", %{schemas: schemas} do
     assert required_fields(schemas["WebPushSubscriptionInput"]) == MapSet.new(~w(subscription))
   end
@@ -74,90 +56,26 @@ defmodule GSMLG.Web.OpenApiSpecTest do
            }
   end
 
-  test "documents the blog and GaoNote API operations", %{document: document} do
-    paths = document["paths"]
-
-    gao_notes = paths["/api/gao_notes"]
-    note = paths["/api/gao_notes/{id}"]
-    attachment = paths["/api/gao_notes/{note_id}/attachments/{path}"]
-
-    assert %{"get" => %{"operationId" => "listBlogs"}} = paths["/api/blogs"]
-
-    assert %{
-             "get" => %{
-               "operationId" => "listGaoNotes",
-               "security" => [%{}, %{"bearerAuth" => []}]
-             },
-             "post" => %{"operationId" => "createGaoNote", "security" => [%{"bearerAuth" => []}]}
-           } = gao_notes
-
-    assert %{
-             "get" => %{
-               "operationId" => "listGaoNoteLabelSettings",
-               "security" => [%{}, %{"bearerAuth" => []}]
-             }
-           } = paths["/api/gao_notes/label_settings"]
-
-    assert %{
-             "get" => %{"operationId" => "getGaoNote"},
-             "put" => %{"operationId" => "replaceGaoNote"},
-             "patch" => %{"operationId" => "patchGaoNote"}
-           } = note
-
-    assert %{
-             "get" => %{"operationId" => "getGaoNoteAttachment"}
-           } = attachment
-
-    assert %{
-             "schema" => %{"type" => "string"},
-             "description" => "Filter by label key or key=value"
-           } =
-             parameter(gao_notes["get"], "label")
-
-    assert_request_body(gao_notes["post"], "NoteCreateInput")
-    assert_request_body(note["put"], "NoteUpdateInput")
-    assert_request_body(note["patch"], "NoteUpdateInput")
-
-    refute Map.has_key?(gao_notes["post"]["responses"], "404")
-    assert_api_error_response(note["put"], "404")
-    assert_api_error_response(note["patch"], "404")
-
-    assert_auth_error_response(gao_notes["post"])
-    assert_auth_error_response(note["put"])
-    assert_auth_error_response(note["patch"])
-    assert_auth_error_response(attachment["get"])
-
-    attachment_path_parameter =
-      parameter(attachment["get"], "path")
-
-    assert %{
-             "x-gsmlg-greedy-path" => true,
-             "description" => description
-           } = attachment_path_parameter
-
-    assert description =~ "Greedily captures the remaining slash-delimited"
-    assert description =~ "encode path segments appropriately"
-
-    assert %{"required" => true} = parameter(note["get"], "id")
-    assert %{"required" => true} = parameter(attachment["get"], "note_id")
-    assert %{"required" => true} = attachment_path_parameter
-    assert %{"required" => false} = parameter(attachment["get"], "Range")
-
-    assert_binary_response(attachment["get"], "200")
-    assert_binary_response(attachment["get"], "206")
-    refute Map.has_key?(attachment["get"]["responses"], "400")
-    assert_api_error_response(attachment["get"], "404")
-    assert %{"description" => _description} = attachment["get"]["responses"]["416"]
-    refute Map.has_key?(attachment["get"]["responses"]["416"], "content")
+  test "documents the public blog API operation", %{document: document} do
+    assert %{"get" => %{"operationId" => "listBlogs"}} = document["paths"]["/api/blogs"]
   end
 
-  test "documents the Agent Note attachment route parameters", %{document: document} do
-    assert %{"get" => %{"operationId" => "getAgentNoteAttachment"} = operation} =
-             document["paths"]["/api/notes/{note_id}/attachments/{path}"]
+  test "excludes retired note product paths and schemas", %{document: document, schemas: schemas} do
+    refute Enum.any?(Map.keys(document["paths"]), fn path ->
+             String.starts_with?(path, ["/api/notes", "/api/gao_notes", "/notes/", "/mcp"]) or
+               path in [
+                 "/api/trash",
+                 "/api/labels",
+                 "/api/dashboard",
+                 "/api/render",
+                 "/api/export/capabilities"
+               ]
+           end)
 
-    assert %{"required" => true, "in" => "path"} = parameter(operation, "note_id")
-    assert %{"required" => true, "in" => "path"} = parameter(operation, "path")
-    refute parameter(operation, "id")
+    retired_schemas =
+      ~w(Label LabelSetting Attachment Note NoteEnvelope NoteList LabelSettingList AttachmentInput NoteCreateInput NoteUpdateInput)
+
+    assert MapSet.disjoint?(MapSet.new(Map.keys(schemas)), MapSet.new(retired_schemas))
   end
 
   test "documents toolbox, web push, and proxy rules operations with runtime fidelity", %{
@@ -335,8 +253,7 @@ defmodule GSMLG.Web.OpenApiSpecTest do
       GSMLG.Web.Router.__routes__()
       |> Enum.filter(fn route ->
         route.path == "/api" or String.starts_with?(route.path, "/api/") or
-          route.path == "/rules/zeroomega" or String.starts_with?(route.path, "/rules/zeroomega/") or
-          route.path == "/notes/:id/content"
+          route.path == "/rules/zeroomega" or String.starts_with?(route.path, "/rules/zeroomega/")
       end)
       |> Enum.reject(&(&1.path == "/api/*request_path"))
       |> Enum.filter(&(&1.verb in [:get, :post, :put, :patch, :delete]))
@@ -344,8 +261,7 @@ defmodule GSMLG.Web.OpenApiSpecTest do
       |> MapSet.new()
 
     assert router_operation_pairs == operation_pairs(document)
-    assert MapSet.size(router_operation_pairs) == 44
-    assert MapSet.member?(router_operation_pairs, {:get, "/notes/{id}/content"})
+    assert MapSet.size(router_operation_pairs) == 13
     assert MapSet.member?(router_operation_pairs, {:get, "/api/openapi.json"})
     assert MapSet.member?(router_operation_pairs, {:get, "/rules/zeroomega/switchy"})
     assert MapSet.member?(router_operation_pairs, {:get, "/rules/zeroomega/pac"})
@@ -405,24 +321,6 @@ defmodule GSMLG.Web.OpenApiSpecTest do
                "application/json" => %{
                  "schema" => %{"$ref" => "#/components/schemas/" <> ^schema_name}
                }
-             }
-           } = operation["responses"][status]
-  end
-
-  defp assert_api_error_response(operation, status) do
-    assert %{
-             "content" => %{
-               "application/json" => %{
-                 "schema" => %{"$ref" => "#/components/schemas/ApiError"}
-               }
-             }
-           } = operation["responses"][status]
-  end
-
-  defp assert_binary_response(operation, status) do
-    assert %{
-             "content" => %{
-               "*/*" => %{"schema" => %{"type" => "string", "format" => "binary"}}
              }
            } = operation["responses"][status]
   end

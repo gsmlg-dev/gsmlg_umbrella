@@ -31,16 +31,6 @@ defmodule GSMLG.AdminWeb.Endpoint do
     longpoll: false
   )
 
-  socket("/note-sync", GSMLG.AdminWeb.NoteSyncSocket,
-    websocket: [
-      log: false,
-      timeout: 60_000,
-      max_frame_size: 131_072
-    ],
-    longpoll: false,
-    serializer: [{GSMLG.AdminWeb.NoteSyncSerializer, "~> 2.0.0"}]
-  )
-
   socket("/live", Phoenix.LiveView.Socket,
     websocket: @websocket_options,
     longpoll: @websocket_options

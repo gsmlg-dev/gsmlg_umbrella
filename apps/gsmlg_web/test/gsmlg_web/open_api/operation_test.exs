@@ -10,10 +10,10 @@ defmodule GSMLG.Web.OpenApi.OperationTest do
   end
 
   test "rejects duplicate verbs for the same OpenAPI path" do
-    assert_raise ArgumentError, "duplicate OpenAPI operation get for /api/gao_notes", fn ->
+    assert_raise ArgumentError, "duplicate OpenAPI operation get for /api/blogs", fn ->
       Operations.deep_merge_paths(
-        %{"/api/gao_notes" => %{"get" => %{"operationId" => "listGaoNotes"}}},
-        %{"/api/gao_notes" => %{"get" => %{"operationId" => "duplicateListGaoNotes"}}}
+        %{"/api/blogs" => %{"get" => %{"operationId" => "listBlogs"}}},
+        %{"/api/blogs" => %{"get" => %{"operationId" => "duplicateListBlogs"}}}
       )
     end
   end

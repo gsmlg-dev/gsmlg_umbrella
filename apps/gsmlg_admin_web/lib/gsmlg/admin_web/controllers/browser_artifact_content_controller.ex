@@ -3,7 +3,7 @@ defmodule GSMLG.AdminWeb.BrowserArtifactContentController do
 
   alias GSMLG.Browser
   alias GSMLG.Browser.Error
-  alias GSMLG.GaoNote.ByteRange
+  alias GSMLG.Storage.ByteRange
 
   @chunk_size 65_536
 

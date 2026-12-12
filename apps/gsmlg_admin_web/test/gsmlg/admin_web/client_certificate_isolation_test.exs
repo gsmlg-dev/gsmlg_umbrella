@@ -137,7 +137,7 @@ defmodule GSMLG.AdminWeb.ClientCertificateIsolationTest do
     conn =
       conn
       |> put_req_header("accept", "application/json")
-      |> post(~p"/mcp/gao_note", %{
+      |> post(~p"/mcp/gao_knowledge", %{
         "jsonrpc" => "2.0",
         "id" => 1,
         "method" => "tools/list",

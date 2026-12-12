@@ -2,13 +2,12 @@ import { Socket } from "phoenix";
 import { LiveSocket } from "phoenix_live_view";
 
 import { hooks } from './hooks';
-import { readGaoNotePageSize } from './gao_note_page_size.js';
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content");
 
 // LiveSocket for LiveView — connects to /live
 const liveSocket = new LiveSocket("/live", Socket, {
-  params: () => ({ _csrf_token: csrfToken, gao_note_page_size: readGaoNotePageSize() }),
+  params: { _csrf_token: csrfToken },
   hooks,
 });
 
@@ -31,6 +30,11 @@ export const joinChannels = () => {
 };
 
 
+// LiveView enables diff logging on localhost. Keep an explicit browser opt-in.
+if (import.meta.env.DEV && !liveSocket.isDebugEnabled()) {
+  liveSocket.disableDebug();
+}
+
 // connect if there are any LiveViews on the page
 liveSocket.connect();
 
@@ -42,6 +46,4 @@ if (import.meta.env.DEV) {
   // >> liveSocket.enableLatencySim(1000)  // enabled for duration of browser session
   // >> liveSocket.disableLatencySim()
   window.liveSocket = liveSocket;
-
-  liveSocket.enableDebug()
 }

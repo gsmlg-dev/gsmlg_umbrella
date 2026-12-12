@@ -33,7 +33,7 @@ defmodule GSMLG.AdminWeb.AWSManagementRemovalTest do
     refute html =~ "AWS"
     assert Floki.find(document, ~s(a[href^="/aws"])) == []
 
-    for path <- ["/storage", "/storage/config", "/gao_notes/notes", "/commander/list", "/scout"] do
+    for path <- ["/storage", "/storage/config", "/gao_knowledge", "/commander/list", "/scout"] do
       assert Floki.find(document, ~s(a[href="#{path}"])) != []
     end
   end

@@ -11,6 +11,39 @@ defmodule GSMLG.Web.ApiRouteSurfaceTest do
     {:delete, "/api/blogs/:id"}
   ]
 
+  @retired_note_api_routes [
+    {:get, "/api/notes"},
+    {:post, "/api/notes"},
+    {:get, "/api/notes/count"},
+    {:post, "/api/notes/search"},
+    {:get, "/api/notes/:id"},
+    {:put, "/api/notes/:id"},
+    {:delete, "/api/notes/:id"},
+    {:get, "/api/notes/:id/raw"},
+    {:get, "/api/notes/:id/export/pdf"},
+    {:get, "/api/notes/:note_id/attachments/*path"},
+    {:post, "/api/notes/bulk-labels"},
+    {:post, "/api/notes/batch-labels"},
+    {:post, "/api/notes/batch-delete"},
+    {:get, "/api/trash"},
+    {:post, "/api/trash/restore"},
+    {:delete, "/api/trash/:id"},
+    {:get, "/api/labels"},
+    {:post, "/api/labels"},
+    {:put, "/api/labels/:key"},
+    {:delete, "/api/labels/:key"},
+    {:get, "/api/dashboard"},
+    {:get, "/api/export/capabilities"},
+    {:post, "/api/render"},
+    {:get, "/api/gao_notes"},
+    {:post, "/api/gao_notes"},
+    {:get, "/api/gao_notes/label_settings"},
+    {:get, "/api/gao_notes/:id"},
+    {:put, "/api/gao_notes/:id"},
+    {:patch, "/api/gao_notes/:id"},
+    {:get, "/api/gao_notes/:note_id/attachments/*path"}
+  ]
+
   test "does not register removed auth or blog API routes" do
     routes =
       GSMLG.Web.Router
@@ -20,31 +53,52 @@ defmodule GSMLG.Web.ApiRouteSurfaceTest do
     assert MapSet.disjoint?(routes, MapSet.new(@removed_routes))
   end
 
-  test "forwards the canonical MCP route to the authenticated Agent Note plug" do
+  test "does not register the retired note product HTTP routes" do
     routes =
       GSMLG.Web.Router
       |> Phoenix.Router.routes()
-      |> Enum.filter(&String.starts_with?(&1.path, "/mcp"))
+      |> MapSet.new(&{&1.verb, &1.path})
 
-    assert [
-             %{
-               path: "/mcp",
-               verb: :*,
-               metadata: %{forward: ["mcp"]},
-               plug: GSMLG.Web.AgentNoteMCPPlug
-             }
-           ] = routes
+    retired_routes = [{:get, "/notes/:id/content"}, {:*, "/mcp"}] ++ @retired_note_api_routes
+    assert MapSet.disjoint?(routes, MapSet.new(retired_routes))
   end
 
-  test "rejects unauthenticated requests to the canonical MCP endpoint", %{conn: conn} do
-    conn =
-      conn
-      |> put_req_header("content-type", "application/json")
-      |> post("/mcp", Jason.encode!(%{jsonrpc: "2.0", id: 1, method: "tools/list"}))
+  test "retired note APIs reach the ordinary JSON 404 fallback" do
+    for {method, template} <- @retired_note_api_routes do
+      path =
+        template
+        |> String.replace(":note_id", "retired-note")
+        |> String.replace(":id", "retired-note")
+        |> String.replace(":key", "retired-label")
+        |> String.replace("*path", "docs/file.txt")
 
-    assert json_response(conn, 401) == %{"error" => "unauthorized"}
-    assert get_resp_header(conn, "www-authenticate") == ["Bearer"]
-    assert conn.halted
+      conn = dispatch(build_conn(), @endpoint, method, path, %{})
+
+      assert %{"errors" => %{"detail" => "Not Found"}} = json_response(conn, 404)
+    end
+  end
+
+  test "retired content and MCP GET requests return 404" do
+    for path <- ["/notes/retired-note/content", "/mcp", "/mcp/messages"] do
+      conn = get(build_conn(), path)
+      assert html_response(conn, 404)
+    end
+  end
+
+  test "retired MCP POST and DELETE requests have no mounted transport" do
+    for method <- [:post, :delete] do
+      conn =
+        build_conn()
+        |> put_req_header("content-type", "application/json")
+        |> dispatch(
+          @endpoint,
+          method,
+          "/mcp",
+          Jason.encode!(%{jsonrpc: "2.0", id: 1, method: "tools/list"})
+        )
+
+      assert response(conn, 404)
+    end
   end
 
   test "removed API routes use the existing JSON 404 response" do
@@ -63,12 +117,12 @@ defmodule GSMLG.Web.ApiRouteSurfaceTest do
     end
   end
 
-  test "does not supervise the public read-only MCP server" do
+  test "the public supervisor starts telemetry and its endpoint" do
     child_ids =
       GSMLG.Web.Supervisor
       |> Supervisor.which_children()
       |> Enum.map(&elem(&1, 0))
 
-    refute GSMLG.GaoNote.MCP.ReadOnlyServer in child_ids
+    assert MapSet.new(child_ids) == MapSet.new([GSMLG.Web.Telemetry, GSMLG.Web.Endpoint])
   end
 end

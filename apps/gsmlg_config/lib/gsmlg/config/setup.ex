@@ -4,24 +4,6 @@ defmodule GSMLG.Config.Setup do
       Application.put_env(:gsmlg_gao_knowledge, :settings, config[:gao_knowledge])
     end
 
-    if config[:note_sync] != nil do
-      Application.put_env(
-        :gsmlg_gao_note,
-        :note_sync,
-        Map.take(config[:note_sync], [:max_blob_bytes])
-      )
-    end
-
-    if config[:gao_note] != nil do
-      Application.put_env(:gsmlg_gao_note, :compat_services, config[:gao_note])
-
-      Application.put_env(
-        :gsmlg_gao_note,
-        :storage_path,
-        config[:gao_note][:storage_path] || "gaonote"
-      )
-    end
-
     if config[:logger] != nil do
       setup_logger(config[:logger])
     end

@@ -17,7 +17,7 @@ config :gsmlg,
 
 config :gsmlg, Styx,
   repo: GSMLG.Repo,
-  queues: [translations: 5, storage_cleanup: 2, gao_note_index: 2],
+  queues: [translations: 5],
   plugins: [
     {Styx.Pruner, max_age: 60 * 60 * 24 * 7}
   ]

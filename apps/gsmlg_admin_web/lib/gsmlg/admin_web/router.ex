@@ -66,7 +66,7 @@ defmodule GSMLG.AdminWeb.Router do
 
   pipeline :mcp_admin_api do
     plug(:accepts, ["json"])
-    plug(GSMLG.AdminWeb.Plugs.GaoNoteMCPAuth)
+    plug(GSMLG.AdminWeb.Plugs.MCPAuth)
     plug(GSMLG.AdminWeb.Plugs.VerifyMCPOrigin)
   end
 
@@ -88,16 +88,6 @@ defmodule GSMLG.AdminWeb.Router do
     post("/sign_up", AuthController, :sign_up)
   end
 
-  scope "/api", GSMLG.AdminWeb do
-    pipe_through(:admin_bearer_auth)
-
-    get(
-      "/gao_notes/:note_id/attachments/*path",
-      GaoNoteAttachmentContentController,
-      :show
-    )
-  end
-
   scope "/", GSMLG.AdminWeb do
     pipe_through([
       :browser,
@@ -114,12 +104,6 @@ defmodule GSMLG.AdminWeb.Router do
     get("/node_management", NodeManagementController, :index)
     post("/node_management", NodeManagementController, :update)
 
-    get(
-      "/gao_notes/notes/:note_id/attachments/*path",
-      GaoNoteAttachmentContentController,
-      :show
-    )
-
     live("/blogs", BlogLive.Index, :index)
     live("/blogs/import", BlogLive.Import, :import)
     live("/blogs/new", BlogLive.Index, :new)
@@ -130,17 +114,6 @@ defmodule GSMLG.AdminWeb.Router do
 
     live("/gao_knowledge", GaoKnowledgeLive.Index, :index)
     get("/gao_knowledge/download", GaoKnowledgeDownloadController, :show)
-
-    live("/gao_notes", GaoNoteLive.DashboardLive, :index)
-    live("/gao_notes/notes", GaoNoteLive.Index, :index)
-    live("/gao_notes/notes/new", GaoNoteLive.Index, :new)
-    live("/gao_notes/notes/:id/show", GaoNoteLive.Index, :show)
-    live("/gao_notes/notes/:id/edit", GaoNoteLive.Index, :edit)
-    live("/gao_notes/label_settings", GaoNoteLive.LabelSettingLive.Index, :index)
-    live("/gao_notes/recycle_bin", GaoNoteLive.RecycleBinLive.Index, :index)
-    live("/gao_notes/logs", GaoNoteLive.LogLive.Index, :index)
-    live("/gao_notes/mcp", GaoNoteLive.MCPLive.Index, :index)
-    live("/gao_notes/settings", GaoNoteLive.SettingsLive, :index)
 
     live("/users", UserLive.Index, :index)
     live("/users/new", UserLive.Index, :new)
@@ -161,7 +134,7 @@ defmodule GSMLG.AdminWeb.Router do
     live("/web_push", WebPushLive.Index, :index)
 
     # Commander Management Routes
-    get("/commander", GaoNoteRedirectController, :commander_list)
+    get("/commander", CommanderRedirectController, :index)
     live("/commander/list", CommanderLive.ListLive, :index)
     live("/commander/tokens", CommanderLive.TokensLive, :index)
     live("/commander/tokens/new", CommanderLive.TokensLive, :new)
@@ -272,7 +245,6 @@ defmodule GSMLG.AdminWeb.Router do
   scope "/mcp" do
     pipe_through(:mcp_admin_api)
 
-    forward("/gao_note", GSMLG.GaoNote.MCP.AdminPlug)
     forward("/gao_knowledge", GSMLG.GaoKnowledge.MCP.Plug)
   end
 

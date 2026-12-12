@@ -21,24 +21,26 @@ defmodule GSMLG.Web.Endpoint do
     ]
   ]
 
-  socket "/socket", GSMLG.Web.UserSocket, websocket: @websocket_options
+  socket("/socket", GSMLG.Web.UserSocket, websocket: @websocket_options)
 
-  socket "/live", Phoenix.LiveView.Socket,
+  socket("/live", Phoenix.LiveView.Socket,
     websocket: @websocket_options,
     longpoll: @websocket_options
+  )
 
   if code_reloading? do
-    plug DuskmoonBundler.DevServer,
+    plug(DuskmoonBundler.DevServer,
       profile: :gsmlg_web,
       root: Path.expand("../../../assets/js", __DIR__),
       prefix: "/assets/js"
+    )
   end
 
   # Serve at "/" the static files from "priv/static" directory.
   #
   # You should set gzip to true if you are running phx.digest
   # when deploying your static files in production.
-  plug Plug.Static,
+  plug(Plug.Static,
     at: "/",
     from: :gsmlg_web,
     gzip: false,
@@ -51,31 +53,33 @@ defmodule GSMLG.Web.Endpoint do
       sw.js
       cache_manifest.json
     )
+  )
 
   # Code reloading can be explicitly enabled under the
   # :code_reloader configuration of your endpoint.
   if code_reloading? do
-    socket "/phoenix/live_reload/socket", Phoenix.LiveReloader.Socket
-    plug Phoenix.LiveReloader
-    plug Phoenix.CodeReloader
-    plug Phoenix.Ecto.CheckRepoStatus, otp_app: :gsmlg_web
+    socket("/phoenix/live_reload/socket", Phoenix.LiveReloader.Socket)
+    plug(Phoenix.LiveReloader)
+    plug(Phoenix.CodeReloader)
+    plug(Phoenix.Ecto.CheckRepoStatus, otp_app: :gsmlg_web)
   end
 
   # plug Phoenix.LiveDashboard.RequestLogger,
   #  param_key: "request_logger",
   #  cookie_key: "request_logger"
 
-  plug Plug.RequestId
-  plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
+  plug(Plug.RequestId)
+  plug(Plug.Telemetry, event_prefix: [:phoenix, :endpoint])
 
-  plug GSMLG.Web.Plugs.AgentNoteParsers,
+  plug(Plug.Parsers,
     parsers: [:urlencoded, :multipart, :json],
     pass: ["*/*"],
     json_decoder: Phoenix.json_library()
+  )
 
-  plug Plug.MethodOverride
-  plug Plug.Head
-  plug Plug.Session, @session_options
-  plug GSMLG.Web.Hologram.Router
-  plug GSMLG.Web.Router
+  plug(Plug.MethodOverride)
+  plug(Plug.Head)
+  plug(Plug.Session, @session_options)
+  plug(GSMLG.Web.Hologram.Router)
+  plug(GSMLG.Web.Router)
 end

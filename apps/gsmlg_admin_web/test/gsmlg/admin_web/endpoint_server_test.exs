@@ -28,7 +28,7 @@ defmodule GSMLG.AdminWeb.EndpointServerTest do
     assert public_response =~ "HTTP/1.1 200 OK"
     assert public_response =~ "User-agent:"
 
-    admin_response = request(admin_port, "/gao_notes/notes")
+    admin_response = request(admin_port, "/gao_knowledge")
     assert admin_response =~ "HTTP/1.1 302 Found"
     assert admin_response =~ "/sign_in"
 

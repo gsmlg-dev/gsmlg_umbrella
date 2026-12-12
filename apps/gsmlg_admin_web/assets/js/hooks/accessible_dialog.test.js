@@ -410,11 +410,11 @@ describe("close dialog event helper", () => {
     documentFake.getElementById = (id) =>
       id === "dialog-id" ? dialog : null;
     documentFake.querySelector = (selector) =>
-      selector === "#gao-note-search-input" ? fallback : null;
+      selector === "#storage-search-input" ? fallback : null;
 
     closeDialogAndFocus({
       id: "dialog-id",
-      focus: "#gao-note-search-input",
+      focus: "#storage-search-input",
     });
 
     assert.strictEqual(dialog.closeCalls, 1);
@@ -441,7 +441,7 @@ describe("close dialog event helper", () => {
     documentFake.getElementById = () => dialog;
     documentFake.querySelector = () => fallbackHost;
 
-    closeDialogAndFocus({ id: "dialog-id", focus: "#gao-note-recycle-refresh" });
+    closeDialogAndFocus({ id: "dialog-id", focus: "#storage-folder-refresh" });
     flushAnimationFrames();
 
     assert.strictEqual(fallbackButton.focusCount, 1);

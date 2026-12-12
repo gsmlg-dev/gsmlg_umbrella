@@ -35,14 +35,14 @@ defmodule GSMLG.Storage.CatalogTest do
 
     file = %StorageFile{
       id: id,
-      tenant: "gaonote",
+      tenant: "documents",
       type: "attachment",
       filename: "original.png",
       s3_key: "legacy/2026/a-different-uuid.png",
       size: 12,
       content_type: "image/png",
       checksum: String.duplicate("a", 64),
-      metadata: %{"note_id" => "note"},
+      metadata: %{"document_id" => "document"},
       variants: %{"thumb" => %{"s3_key" => "legacy/thumb.png"}}
     }
 

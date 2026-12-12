@@ -36,7 +36,7 @@ defmodule GSMLG.AdminWeb.Live.Hooks.AssignCurrentUserTest do
     params_sentinel = "params-sentinel-#{unique}"
 
     socket = %Phoenix.LiveView.Socket{
-      view: GSMLG.AdminWeb.GaoNoteLive.DashboardLive,
+      view: GSMLG.AdminWeb.GaoKnowledgeLive.Index,
       transport_pid: self()
     }
 
@@ -52,7 +52,7 @@ defmodule GSMLG.AdminWeb.Live.Hooks.AssignCurrentUserTest do
               "guardian_default_token" => token,
               ClientCertificateAuth.fingerprint_key() => fingerprint
             },
-            uri: "http://localhost/gao_notes"
+            uri: "http://localhost/gao_knowledge"
           },
           %{}
         )
@@ -64,11 +64,11 @@ defmodule GSMLG.AdminWeb.Live.Hooks.AssignCurrentUserTest do
     refute log =~ params_sentinel
 
     assert %{log: false} = GSMLG.AdminWeb.ProxyRulesLive.Index.__live__()
-    assert %{log: false} = GSMLG.AdminWeb.GaoNoteLive.DashboardLive.__live__()
+    assert %{log: false} = GSMLG.AdminWeb.GaoKnowledgeLive.Index.__live__()
     assert %{log: false} = GSMLG.AdminWeb.StorageLive.Index.__live__()
   end
 
-  test "connected GaoNote LiveView does not log the certificate session", %{conn: conn} do
+  test "connected Gao Knowledge LiveView does not log the certificate session", %{conn: conn} do
     original_level = Logger.level()
     original_ecto_levels = Logger.get_module_level(Ecto.Adapters.SQL)
     Logger.configure(level: :debug)
@@ -104,12 +104,12 @@ defmodule GSMLG.AdminWeb.Live.Hooks.AssignCurrentUserTest do
 
     log =
       capture_log([level: :debug], fn ->
-        assert {:ok, _view, _html} = live(conn, ~p"/gao_notes")
+        assert {:ok, _view, _html} = live(conn, ~p"/gao_knowledge")
       end)
 
     refute log =~ guardian_token_sentinel
     refute log =~ fingerprint_sentinel
-    refute log =~ "MOUNT GSMLG.AdminWeb.GaoNoteLive.DashboardLive"
+    refute log =~ "MOUNT GSMLG.AdminWeb.GaoKnowledgeLive.Index"
     refute log =~ "Session:"
   end
 
@@ -126,7 +126,7 @@ defmodule GSMLG.AdminWeb.Live.Hooks.AssignCurrentUserTest do
       |> put_client_certificate_headers(certificate)
       |> put_private(:live_view_connect_info, %{x_headers: headers})
 
-    assert {:ok, _view, html} = live(conn, ~p"/gao_notes")
+    assert {:ok, _view, html} = live(conn, ~p"/gao_knowledge")
     assert html =~ ~s(data-admin-auth-method="client_certificate")
     assert html =~ ~s(data-admin-sign-out="true")
   end
@@ -137,7 +137,7 @@ defmodule GSMLG.AdminWeb.Live.Hooks.AssignCurrentUserTest do
     assert_certificate_expired(
       conn
       |> put_private(:live_view_connect_info, %{x_headers: []})
-      |> live(~p"/gao_notes")
+      |> live(~p"/gao_knowledge")
     )
   end
 
@@ -153,7 +153,7 @@ defmodule GSMLG.AdminWeb.Live.Hooks.AssignCurrentUserTest do
     assert_certificate_expired(
       conn
       |> put_private(:live_view_connect_info, %{x_headers: malformed_headers})
-      |> live(~p"/gao_notes")
+      |> live(~p"/gao_knowledge")
     )
   end
 
@@ -166,7 +166,7 @@ defmodule GSMLG.AdminWeb.Live.Hooks.AssignCurrentUserTest do
       |> put_private(:live_view_connect_info, %{
         x_headers: client_certificate_headers(unbound_certificate)
       })
-      |> live(~p"/gao_notes")
+      |> live(~p"/gao_knowledge")
     )
   end
 
@@ -178,7 +178,7 @@ defmodule GSMLG.AdminWeb.Live.Hooks.AssignCurrentUserTest do
     other_certificate = client_certificate()
     assert {:ok, _binding} = bind_certificate(other_user, other_certificate)
 
-    conn = get(conn, ~p"/gao_notes")
+    conn = get(conn, ~p"/gao_knowledge")
     assert conn.status == 200
 
     assert_certificate_expired(
@@ -202,7 +202,7 @@ defmodule GSMLG.AdminWeb.Live.Hooks.AssignCurrentUserTest do
       |> put_guardian_session(user, "password")
       |> put_private(:live_view_connect_info, %{x_headers: []})
 
-    assert {:ok, _view, _html} = live(conn, ~p"/gao_notes")
+    assert {:ok, _view, _html} = live(conn, ~p"/gao_knowledge")
   end
 
   test "regular live_view macro validates certificate reconnects", %{conn: conn} do
@@ -244,7 +244,7 @@ defmodule GSMLG.AdminWeb.Live.Hooks.AssignCurrentUserTest do
       |> put_guardian_session(user, "client_certificate", String.duplicate("a", 64))
       |> put_private(:live_view_connect_info, %{x_headers: []})
 
-    assert {:ok, _view, html} = live(conn, ~p"/gao_notes")
+    assert {:ok, _view, html} = live(conn, ~p"/gao_knowledge")
     assert html =~ ~s(data-admin-sign-out="true")
   end
 

@@ -32,13 +32,9 @@ defmodule GSMLG.AdminWeb.StorageLive.Helpers do
   def storage_error(_reason), do: "Could not read the file listing from S3. Try refreshing."
 
   def mutation_error(:backend_changed), do: storage_error(:backend_changed)
-  def mutation_error(:file_referenced), do: "This file is still used by a note or sync reader."
   def mutation_error(:invalid_prefix), do: "Enter a valid folder path."
   def mutation_error(%Ecto.Changeset{}), do: "Enter a valid tenant and file type."
   def mutation_error(_reason), do: "Could not change the S3 object. Try again."
-
-  def folder_mutation_error(:file_referenced),
-    do: "This folder contains a file still used by a note or sync reader."
 
   def folder_mutation_error(:file_processing),
     do: "An upload in this folder is still processing. Try again after it finishes."

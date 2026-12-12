@@ -70,47 +70,8 @@ defmodule GSMLG.AdminWeb.AdminMenu do
             %{
               id: "gao_knowledge_files",
               icon: "folder-outline",
-              label: "Files",
+              label: "Library",
               path: "/gao_knowledge"
-            }
-          ]
-        },
-        %{
-          id: "gao_notes",
-          title: "Legacy notes",
-          items: [
-            %{
-              id: "gao_note_dashboard",
-              icon: "notebook-outline",
-              label: "Dashboard",
-              path: "/gao_notes",
-              exact: true
-            },
-            %{
-              id: "gao_note_list",
-              icon: "note-multiple-outline",
-              label: "Note List",
-              path: "/gao_notes/notes"
-            },
-            %{
-              id: "gao_note_label_settings",
-              icon: "label-outline",
-              label: "Label Settings",
-              path: "/gao_notes/label_settings"
-            },
-            %{
-              id: "gao_note_recycle_bin",
-              icon: "delete-outline",
-              label: "Recycle Bin",
-              path: "/gao_notes/recycle_bin"
-            },
-            %{id: "gao_note_logs", icon: "history", label: "Log", path: "/gao_notes/logs"},
-            %{id: "gao_note_mcp", icon: "api", label: "MCP", path: "/gao_notes/mcp"},
-            %{
-              id: "gao_note_settings",
-              icon: "cog-outline",
-              label: "Settings",
-              path: "/gao_notes/settings"
             }
           ]
         },

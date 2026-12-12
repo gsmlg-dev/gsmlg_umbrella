@@ -12,8 +12,6 @@ defmodule GSMLG.Storage do
   alias GSMLG.Repo
   alias GSMLG.Storage.{StorageFile, StorageFolder, StorageConfig, S3Client, ContentType, Catalog}
 
-  import Ecto.Query
-
   @max_filename_bytes 255
 
   @doc "Prepares a bounded central upload reservation without persisting a bearer target."
@@ -114,7 +112,7 @@ defmodule GSMLG.Storage do
         _file, _backend ->
           {:error, :invalid_upload_reservation}
       end,
-      protect: false
+      []
     )
   end
 
@@ -192,7 +190,6 @@ defmodule GSMLG.Storage do
               if DateTime.after?(expires_at, DateTime.utc_now()) do
                 {:ok, current}
               else
-                ensure_unreferenced!(current, reference_tables())
                 reject_current_upload(current, backend)
               end
 
@@ -203,7 +200,6 @@ defmodule GSMLG.Storage do
         current, _backend ->
           {:ok, current}
       end,
-      protect: false,
       backend_id: file.backend_id
     )
   end
@@ -284,7 +280,6 @@ defmodule GSMLG.Storage do
         _file, _backend ->
           {:error, :invalid_upload_reservation}
       end,
-      protect: false,
       backend: backend
     )
   catch
@@ -340,7 +335,6 @@ defmodule GSMLG.Storage do
       fn current, backend ->
         current |> StorageFile.changeset(attrs) |> Catalog.update(backend: backend)
       end,
-      protect: false,
       backend_id: file.backend_id
     )
   end
@@ -471,7 +465,7 @@ defmodule GSMLG.Storage do
   end
 
   @doc """
-  Deletes an exact folder recursively, checking all managed references first.
+  Deletes an exact folder recursively under sorted managed-object locks.
 
   Deleting a managed original also deletes its variants, including variants
   outside the selected prefix. Failed purges retain the deleted manifest for retry.
@@ -501,7 +495,7 @@ defmodule GSMLG.Storage do
       # The checkout deadline must not release UUID locks during a long S3 batch.
       Repo.transaction(
         fn ->
-          # Use the same sorted UUID locks as attachment and sync pin writers.
+          # Stable ordering prevents overlapping folder operations from deadlocking.
           current = affected |> Enum.sort_by(& &1.id) |> Enum.map(&lock_file(&1.id, backend))
 
           with :ok <- unchanged_folder_files(affected, current),
@@ -513,8 +507,6 @@ defmodule GSMLG.Storage do
                :ok <- folder_exists(selected, current),
                :ok <- validate_folder_ownership(current, fresh_files),
                :ok <- current_folder_backend(backend) do
-            tables = reference_tables()
-            Enum.each(current, &ensure_unreferenced!(&1, tables))
             operation.(current, fresh_objects, backend)
           end
         end,
@@ -877,7 +869,7 @@ defmodule GSMLG.Storage do
     end
   end
 
-  @doc "Soft-deletes managed objects in a folder, preserving domain reference protection."
+  @doc "Soft-deletes managed objects in a folder under sorted object locks."
   def delete_folder(tenant, type \\ nil, year \\ nil, month \\ nil)
 
   def delete_folder(_tenant, _type, nil, month) when not is_nil(month),
@@ -891,14 +883,7 @@ defmodule GSMLG.Storage do
         |> Enum.sort_by(& &1.id)
 
       Repo.transaction(fn ->
-        tables = reference_tables()
-
-        current_files =
-          Enum.map(files, fn file ->
-            current = lock_file(file.id, backend)
-            ensure_unreferenced!(current, tables)
-            current
-          end)
+        current_files = Enum.map(files, &lock_file(&1.id, backend))
 
         Enum.each(current_files, fn file ->
           case file
@@ -978,15 +963,13 @@ defmodule GSMLG.Storage do
         if opts[:backend_id] && file.backend_id != opts[:backend_id],
           do: Repo.rollback(:backend_changed)
 
-        # Re-read the status before checking references, even for stale caller structs.
+        # Re-read the status under the lock, even for stale caller structs.
         if opts[:purge] do
           case ensure_purgeable(file) do
             :ok -> :ok
             {:error, reason} -> Repo.rollback(reason)
           end
         end
-
-        if Keyword.get(opts, :protect, true), do: ensure_unreferenced!(file, reference_tables())
 
         # A retryable S3 error must not roll back an enclosing cleanup transaction's
         # soft-delete. Preserve the deleted state so later attempts can resume.
@@ -1008,63 +991,15 @@ defmodule GSMLG.Storage do
 
   defp lock_file(id, backend) do
     id = Ecto.UUID.cast!(id)
-    # Shared with GaoNote Sync.Objects: references cannot appear during deletion.
+    # Serialize mutations of the same managed object across participating writers.
     Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-      "gao-note-sync:object:" <> id
+      "storage:object:" <> id
     ])
 
     case Catalog.fetch(id, backend: backend) do
       {:ok, file} -> file
       {:error, reason} -> Repo.rollback(reason)
     end
-  end
-
-  defp reference_tables do
-    %{rows: [[attachments, pins, records]]} =
-      Repo.query!("""
-      SELECT to_regclass('gao_note_attachments') IS NOT NULL,
-             to_regclass('gao_note_sync_pins') IS NOT NULL,
-             to_regclass('gao_note_sync_records') IS NOT NULL
-      """)
-
-    %{attachments: attachments, pins: pins, records: records}
-  end
-
-  defp ensure_unreferenced!(file, tables) do
-    if tables.pins and tables.records do
-      owners =
-        from(pin in "gao_note_sync_pins",
-          where: pin.storage_file_id == type(^file.id, Ecto.UUID),
-          select: pin.owner_id
-        )
-
-      now = System.system_time(:millisecond)
-
-      # Conditional deletion serializes with lease renewal; FK cascades release pins.
-      Repo.delete_all(
-        from(record in "gao_note_sync_records",
-          where: record.kind == "lease" and record.id in subquery(owners),
-          where: fragment("(?->>'expires_at')::bigint <= ?", record.data, ^now)
-        )
-      )
-    end
-
-    referenced =
-      (tables.attachments and
-         Repo.exists?(
-           from(attachment in "gao_note_attachments",
-             where: attachment.storage_file_id == type(^file.id, Ecto.UUID)
-           )
-         )) or
-        (tables.pins and
-           Repo.exists?(
-             from(pin in "gao_note_sync_pins",
-               where: pin.storage_file_id == type(^file.id, Ecto.UUID)
-             )
-           ))
-
-    if referenced, do: Repo.rollback(:file_referenced)
-    :ok
   end
 
   defp validate_range(first, last)
@@ -1229,7 +1164,6 @@ defmodule GSMLG.Storage do
         _file, _backend ->
           {:error, :not_active}
       end,
-      protect: false,
       backend_id: file.backend_id
     )
   end

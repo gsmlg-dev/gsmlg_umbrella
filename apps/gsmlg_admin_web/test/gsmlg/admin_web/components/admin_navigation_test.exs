@@ -35,7 +35,7 @@ defmodule GSMLG.AdminWeb.Components.AdminNavigationTest do
 
   describe "left_menu/1" do
     test "provides a persistent collapse control and named icon links" do
-      html = render_component(&AdminNavigation.left_menu/1, active_menu: "gao_note_list")
+      html = render_component(&AdminNavigation.left_menu/1, active_menu: "gao_knowledge_files")
       document = Floki.parse_fragment!(html)
 
       assert [navigation] =
@@ -102,34 +102,28 @@ defmodule GSMLG.AdminWeb.Components.AdminNavigationTest do
       assert [_storage] = Floki.find(document, ~s(a[href="/storage"][aria-current="page"]))
     end
 
-    test "renders Gao Knowledge alongside the retained legacy routes" do
-      html = render_component(&AdminNavigation.left_menu/1, active_menu: "gao_note_list")
+    test "renders Gao Knowledge without legacy note links" do
+      html = render_component(&AdminNavigation.left_menu/1, active_menu: "gao_knowledge_files")
+      document = Floki.parse_fragment!(html)
 
       assert html =~ "Content"
       assert html =~ "Gao Knowledge"
-      assert html =~ "Legacy notes"
-      assert html =~ ~s(href="/gao_knowledge")
-      assert html =~ "Dashboard"
-      assert html =~ "Note List"
-      refute html =~ "New Note"
-      assert html =~ "Label Settings"
-      assert html =~ "Recycle Bin"
-      assert html =~ "Log"
-      assert html =~ "MCP"
-      assert html =~ ~s(href="/gao_notes")
-      assert html =~ ~s(href="/gao_notes/notes")
-      refute html =~ ~s(href="/gao_notes/notes/new")
-      assert html =~ ~s(href="/gao_notes/label_settings")
-      assert html =~ ~s(href="/gao_notes/recycle_bin")
-      assert html =~ ~s(href="/gao_notes/logs")
-      assert html =~ ~s(href="/gao_notes/mcp")
-      refute html =~ "Note Attachments"
-      refute html =~ "Note References"
-      refute html =~ "Note Assets"
-      refute html =~ ~s(href="/gao_notes/attachments")
-      refute html =~ ~s(href="/gao_notes/references")
-      refute html =~ ~s(href="/gao_notes/assets")
-      assert html =~ ~r/<details(?=[^>]*data-menu-group="gao_notes")(?=[^>]*open)/
+
+      assert [_knowledge] =
+               Floki.find(document, ~s(a[href="/gao_knowledge"][aria-current="page"]))
+
+      assert html =~ ~r/<details(?=[^>]*data-menu-group="gao_knowledge")(?=[^>]*open)/
+      refute html =~ "Legacy notes"
+      assert Floki.find(document, ~s([data-menu-group="gao_notes"])) == []
+      assert Floki.find(document, ~s(a[href^="/gao_notes"])) == []
+    end
+
+    test "a retired active menu cannot restore legacy note navigation" do
+      html = render_component(&AdminNavigation.left_menu/1, active_menu: "gao_note_list")
+      document = Floki.parse_fragment!(html)
+
+      assert Floki.find(document, ~s(a[href^="/gao_notes"])) == []
+      assert Floki.find(document, ~s([aria-current="page"])) == []
     end
 
     test "renders Proxy Rules as the active service branch" do
@@ -150,7 +144,7 @@ defmodule GSMLG.AdminWeb.Components.AdminNavigationTest do
       html =
         render_component(&GSMLG.AdminWeb.Layouts.app/1,
           flash: %{},
-          active_menu: "gao_note_list",
+          active_menu: "gao_knowledge_files",
           inner_block: [
             %{
               __slot__: :inner_block,
@@ -165,7 +159,14 @@ defmodule GSMLG.AdminWeb.Components.AdminNavigationTest do
       assert [mobile] = Floki.find(document, "#admin-mobile-menu")
       assert Floki.find(mobile, "[data-left-menu-toggle]") == []
       assert Floki.attribute(mobile, "data-storage-key") == []
-      assert [_notes] = Floki.find(mobile, ~s(a[href="/gao_notes/notes"][aria-current="page"]))
+
+      for navigation <- [desktop, mobile] do
+        assert [_knowledge] =
+                 Floki.find(navigation, ~s(a[href="/gao_knowledge"][aria-current="page"]))
+
+        assert Floki.find(navigation, ~s([data-menu-group="gao_notes"])) == []
+        assert Floki.find(navigation, ~s(a[href^="/gao_notes"])) == []
+      end
 
       ids = Floki.find(document, "[id]") |> Enum.flat_map(&Floki.attribute(&1, "id"))
       assert Enum.uniq(ids) == ids

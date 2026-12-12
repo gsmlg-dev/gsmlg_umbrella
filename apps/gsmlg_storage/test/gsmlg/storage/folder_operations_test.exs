@@ -282,65 +282,6 @@ defmodule GSMLG.Storage.FolderOperationsTest do
     assert [{_, "bytes"}] = :ets.lookup(ctx.objects, "outside/original")
   end
 
-  test "all references are checked before any raw or managed mutation", ctx do
-    unreferenced = file(s3_key: "old/unreferenced")
-    protected = file(s3_key: "old/protected")
-
-    Enum.each(
-      [unreferenced.s3_key, protected.s3_key, "old/raw"],
-      &:ets.insert(ctx.objects, {&1, "bytes"})
-    )
-
-    note = GSMLG.Repo.insert!(%GSMLG.GaoNote.Note{title: "Protected", content: "text"})
-
-    attachment =
-      GSMLG.Repo.insert!(%GSMLG.GaoNote.Attachment{
-        id: "folder-protected",
-        api_id: "folder-protected",
-        note_id: note.id,
-        storage_file_id: protected.id,
-        path: "./original.txt",
-        mime: "text/plain"
-      })
-
-    assert {:error, :file_referenced} = Storage.delete_object_folder("old/", ctx.backend_id)
-
-    assert {:error, :file_referenced} =
-             Storage.rename_object_folder("old/", "new", ctx.backend_id)
-
-    assert {:ok, %{status: "active"}} = Catalog.fetch(unreferenced.id)
-    assert GSMLG.Repo.get!(GSMLG.GaoNote.Attachment, attachment.id).path == "./original.txt"
-    refute_receive {:object_request, "PUT", _, _}
-    refute_receive {:object_request, "DELETE", _, _}
-  end
-
-  test "a live sync reader pin protects files without an attachment reference", ctx do
-    file = file(s3_key: "old/original")
-    :ets.insert(ctx.objects, {file.s3_key, "bytes"})
-    owner = Ecto.UUID.generate()
-
-    GSMLG.Repo.insert!(%GSMLG.GaoNote.Sync.Record{
-      id: owner,
-      kind: "lease",
-      data: %{"expires_at" => System.system_time(:millisecond) + 3_600_000}
-    })
-
-    GSMLG.Repo.insert!(%GSMLG.GaoNote.Sync.Pin{
-      owner_id: owner,
-      storage_file_id: file.id
-    })
-
-    assert {:error, :file_referenced} = Storage.delete_object_folder("old/", ctx.backend_id)
-
-    assert {:error, :file_referenced} =
-             Storage.rename_object_folder("old/", "new", ctx.backend_id)
-
-    assert {:ok, %{status: "active", s3_key: "old/original"}} = Catalog.fetch(file.id)
-    assert [{_, "bytes"}] = :ets.lookup(ctx.objects, file.s3_key)
-    refute_receive {:object_request, "PUT", _, _}
-    refute_receive {:object_request, "DELETE", _, _}
-  end
-
   test "active upload reservation prevents both operations before any mutation", ctx do
     file(s3_key: "old/pending", status: "processing")
     :ets.insert(ctx.objects, {"old/raw", "bytes"})

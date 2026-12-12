@@ -190,25 +190,6 @@ defmodule GSMLG.Storage.ObjectOperationsTest do
     assert variants == %{"medium" => %{"s3_key" => "managed/medium.png"}}
   end
 
-  test "browser deletion retains an attachment-owned original and variant", %{backend_id: id} do
-    file = file(variants: %{"thumb" => %{"s3_key" => "managed/thumb.png"}})
-    note = GSMLG.Repo.insert!(%GSMLG.GaoNote.Note{title: "Protected", content: "text"})
-
-    GSMLG.Repo.insert!(%GSMLG.GaoNote.Attachment{
-      id: "protected-attachment",
-      api_id: "protected-attachment",
-      note_id: note.id,
-      storage_file_id: file.id,
-      path: "./file.txt",
-      mime: "text/plain"
-    })
-
-    assert {:error, :file_referenced} = Storage.delete_object(file.s3_key, id)
-    assert {:error, :file_referenced} = Storage.delete_object("managed/thumb.png", id)
-    assert {:ok, %{status: "active"}} = Catalog.fetch(file.id)
-    refute_receive {"DELETE", _}
-  end
-
   defp file(attrs) do
     defaults = %{
       tenant: "test",

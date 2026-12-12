@@ -298,9 +298,11 @@ defmodule GSMLG.Config.SchemaTest do
            }
 
     devenv = File.read!(Path.join(umbrella_root, "devenv.nix"))
+    server = File.read!(Path.join(umbrella_root, "scripts/dev/server.sh"))
 
-    assert devenv =~ "proxy_rules_state=.devenv/state/proxy-rules"
-    assert devenv =~ ~s(mkdir -p -- "$proxy_rules_state/sources/proxy")
-    assert devenv =~ ~s("$proxy_rules_state/sources/direct")
+    assert devenv =~ ~s(exec bash "${config.git.root}/scripts/dev/server.sh")
+    assert server =~ "proxy_rules_state=.devenv/state/proxy-rules"
+    assert server =~ ~s(mkdir -p -- "$proxy_rules_state/sources/proxy")
+    assert server =~ ~s("$proxy_rules_state/sources/direct")
   end
 end

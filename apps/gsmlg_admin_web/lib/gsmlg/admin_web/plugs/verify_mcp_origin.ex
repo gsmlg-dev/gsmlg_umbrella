@@ -1,6 +1,6 @@
 defmodule GSMLG.AdminWeb.Plugs.VerifyMCPOrigin do
   @moduledoc """
-  Validates browser Origin headers for authenticated GaoNote MCP requests.
+  Validates browser Origin headers for authenticated MCP requests.
   """
 
   import Plug.Conn

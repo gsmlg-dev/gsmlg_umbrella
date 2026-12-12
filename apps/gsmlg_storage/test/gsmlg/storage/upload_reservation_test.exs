@@ -125,7 +125,7 @@ defmodule GSMLG.Storage.UploadReservationTest do
     }
 
     {:ok, reservation} =
-      Storage.prepare_upload("sync", "gao_note_attachment", attrs, max_bytes: byte_size(content))
+      Storage.prepare_upload("documents", "attachment", attrs, max_bytes: byte_size(content))
 
     reservation
   end

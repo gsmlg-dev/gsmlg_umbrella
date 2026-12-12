@@ -51,10 +51,6 @@ defmodule GSMLG.Web.Router do
     plug(:put_secure_browser_headers)
   end
 
-  scope "/" do
-    forward("/mcp", GSMLG.Web.AgentNoteMCPPlug)
-  end
-
   # Phoenix 1.8 Magic Link Authentication
   scope "/auth/magic-link", GSMLG.Web do
     pipe_through :browser
@@ -98,64 +94,10 @@ defmodule GSMLG.Web.Router do
     get("/toolbox/screensaver", ToolboxController, :hologram)
   end
 
-  scope "/", GSMLG.Web do
-    pipe_through([:api, :maybe_api_auth])
-    get("/notes/:id/content", AgentNoteController, :raw)
-  end
-
-  scope "/api", GSMLG.Web do
-    pipe_through([:api, :maybe_api_auth, :ensure_authed_access])
-    get("/notes/:id/export/pdf", AgentNoteController, :pdf)
-    post("/notes", AgentNoteController, :create)
-    post("/notes/bulk-labels", AgentNoteController, :bulk_labels)
-    post("/notes/batch-labels", AgentNoteController, :batch_labels)
-    post("/notes/batch-delete", AgentNoteController, :batch_delete)
-    put("/notes/:id", AgentNoteController, :update)
-    delete("/notes/:id", AgentNoteController, :delete)
-    post("/trash/restore", AgentNoteController, :restore)
-    delete("/trash/:id", AgentNoteController, :purge)
-    post("/labels", AgentNoteController, :define_label)
-    put("/labels/:key", AgentNoteController, :update_label)
-    delete("/labels/:key", AgentNoteController, :delete_label)
-    get("/notes/:note_id/attachments/*path", GaoNoteAttachmentContentController, :show)
-  end
-
-  scope "/api", GSMLG.Web do
-    pipe_through([:api, :maybe_api_auth])
-    get("/notes", AgentNoteController, :index)
-    get("/notes/count", AgentNoteController, :count)
-    post("/notes/search", AgentNoteController, :search)
-    get("/notes/:id/raw", AgentNoteController, :raw)
-    get("/notes/:id", AgentNoteController, :show)
-    get("/trash", AgentNoteController, :trash)
-    get("/labels", AgentNoteController, :labels)
-    get("/dashboard", AgentNoteController, :dashboard)
-    get("/export/capabilities", AgentNoteController, :capabilities)
-    post("/render", AgentNoteController, :render)
-  end
-
-  scope "/api", GSMLG.Web do
-    pipe_through([:api, :maybe_api_auth, :ensure_authed_access])
-
-    get(
-      "/gao_notes/:note_id/attachments/*path",
-      GaoNoteAttachmentContentController,
-      :show
-    )
-
-    post("/gao_notes", GaoNoteController, :create)
-    put("/gao_notes/:id", GaoNoteController, :update)
-    patch("/gao_notes/:id", GaoNoteController, :update)
-  end
-
   scope "/api", GSMLG.Web do
     pipe_through([:api, :maybe_api_auth])
 
     get("/blogs", BlogController, :index)
-    get("/gao_notes", GaoNoteController, :index)
-    get("/gao_notes/label_settings", GaoNoteController, :label_settings)
-    get("/gao_notes/:id", GaoNoteController, :show)
-
     get("/toolbox/ip_geo", ToolboxController, :ip_geo_json)
     get("/toolbox/whois", ToolboxController, :whois_json)
     get("/toolbox/whois/rdap", ToolboxController, :rdap_json)

@@ -225,21 +225,12 @@ listener_port = 9030
 scan_interval_ms = 30000
 scan_page_size = 100
 semantic_index = false
+index_url = ""
+search_url = ""
+search_token = ""
+minimum_score = 0.01
 # data_root = "/var/lib/gao-knowledge"
 # [[gao_knowledge.bundles]]
 # id = "team"
 # bucket = "gao-knowledge"
 # prefix = ""
-
-# GaoNote storage and Agent Note compatibility services (empty URLs disable external features).
-[gao_note]
-storage_path = "gaonote"
-index_url = ""
-search_url = ""
-search_token = ""
-minimum_score = 0.01
-pdf_renderer_url = ""
-
-# Note sync uses the existing admin endpoint without transport authentication.
-[note_sync]
-max_blob_bytes = 536870912
