@@ -39,9 +39,7 @@ defmodule GSMLG.Node.SelfTest do
   end
 
   test "normal startup retains the existing distributed node behavior", %{state: state} do
-    Application.delete_env(:gsmlg, :node_identity_locked)
-
-    assert %{alive?: true, restart?: true} = NodeSelf.node_start(state)
+    assert %{alive?: true, restart?: true} = start_distribution(state)
     assert Node.alive?()
   end
 
@@ -87,9 +85,9 @@ defmodule GSMLG.Node.SelfTest do
   test "named persistent dev nodes retain cookie control while lifecycle is protected", %{
     state: state
   } do
-    Application.delete_env(:gsmlg, :node_identity_locked)
+    state = start_distribution(state)
+    assert %{alive?: true, self: identity} = state
     Application.put_env(:gsmlg, :node_lifecycle_locked, true)
-    identity = node()
 
     refute NodeSelf.identity_locked?()
     assert NodeSelf.lifecycle_locked?()
@@ -99,5 +97,27 @@ defmodule GSMLG.Node.SelfTest do
              NodeSelf.handle_call(:stop, {self(), make_ref()}, state)
 
     assert node() == identity
+  end
+
+  defp start_distribution(state) do
+    Application.delete_env(:gsmlg, :node_identity_locked)
+
+    unless state.alive? do
+      previous_host = System.get_env("POD_IP")
+      System.put_env("POD_IP", "127.0.0.1")
+      identity = NodeSelf.name()
+
+      on_exit(fn ->
+        if node() == identity, do: Node.stop()
+
+        if previous_host do
+          System.put_env("POD_IP", previous_host)
+        else
+          System.delete_env("POD_IP")
+        end
+      end)
+    end
+
+    NodeSelf.node_start(state)
   end
 end
