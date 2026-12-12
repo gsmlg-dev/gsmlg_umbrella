@@ -241,22 +241,22 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
   test "late external completion and search hits are fenced by the projected revision", ctx do
     parent = self()
     saved_tesla = Application.get_env(:tesla, :adapter)
-    saved_search = Application.get_env(:gsmlg_gao_note, :compat_services)
+    saved_settings = Bundle.settings()
     Application.put_env(:tesla, :adapter, Tesla.Mock)
 
-    Application.put_env(:gsmlg_gao_note, :compat_services, %{
-      index_url: "http://unused.test/index",
-      search_url: "http://unused.test/search"
-    })
-
-    Application.put_env(:gsmlg_gao_knowledge, :settings, %{
-      Bundle.settings()
-      | semantic_index: true
-    })
+    Application.put_env(
+      :gsmlg_gao_knowledge,
+      :settings,
+      Map.merge(saved_settings, %{
+        index_url: "http://unused.test/index",
+        search_url: "http://unused.test/search",
+        semantic_index: true
+      })
+    )
 
     on_exit(fn ->
       Application.put_env(:tesla, :adapter, saved_tesla)
-      Application.put_env(:gsmlg_gao_note, :compat_services, saved_search)
+      Application.put_env(:gsmlg_gao_knowledge, :settings, saved_settings)
     end)
 
     Tesla.Mock.mock_global(fn %{url: "http://unused.test/index", body: bytes} ->

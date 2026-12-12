@@ -3,9 +3,9 @@ defmodule GSMLG.GaoKnowledge.ExternalIndex do
 
   import Ecto.Query
 
-  alias GSMLG.GaoKnowledge.Bundle
+  alias GSMLG.GaoKnowledge.{Bundle, LabelSelector}
+  alias GSMLG.GaoKnowledge.ExternalIndex.Provider
   alias GSMLG.GaoKnowledge.State.{File, Index}
-  alias GSMLG.GaoNote.Compat
   alias GSMLG.Repo
 
   @profile "bge-m3-markdown-v1"
@@ -27,7 +27,7 @@ defmodule GSMLG.GaoKnowledge.ExternalIndex do
   def clear(file_id), do: Repo.delete_all(from(i in Index, where: i.file_id == ^file_id))
 
   def configured? do
-    config = Compat.Search.config()
+    config = Provider.config()
 
     Bundle.settings()[:semantic_index] == true and
       present?(config[:index_url]) and present?(config[:search_url])
@@ -78,8 +78,8 @@ defmodule GSMLG.GaoKnowledge.ExternalIndex do
              limit in 1..100 and is_binary(label) do
     with true <- configured?(),
          backend_id when is_binary(backend_id) <- Bundle.backend_identity(bundle),
-         {:ok, hits} <- Compat.Search.hits(query, limit * 2, ""),
-         {:ok, selectors} <- Compat.LabelSelector.parse(label) do
+         {:ok, hits} <- Provider.hits(query, limit * 2, ""),
+         {:ok, selectors} <- LabelSelector.parse(label) do
       paths = current_hits(bundle, backend_id, hits, selectors)
       {:ok, Enum.take(paths, limit)}
     else
@@ -166,7 +166,7 @@ defmodule GSMLG.GaoKnowledge.ExternalIndex do
       updated_at: index.requested_at
     }
 
-    result = Compat.Index.deliver_version(note, index.external_id)
+    result = Provider.deliver_version(note, index.external_id)
     {status, indexed, error, delay} = delivery_state(result, index.desired_revision)
 
     Repo.update_all(
@@ -191,7 +191,7 @@ defmodule GSMLG.GaoKnowledge.ExternalIndex do
   defp later(seconds), do: DateTime.add(DateTime.utc_now(), seconds, :second)
 
   defp current_hits(bundle, backend_id, hits, selectors) do
-    minimum = Compat.Search.config()[:minimum_score] || 0.01
+    minimum = Provider.config()[:minimum_score] || 0.01
 
     scored =
       for %{"id" => id, "score" => score} <- hits,
@@ -216,7 +216,7 @@ defmodule GSMLG.GaoKnowledge.ExternalIndex do
 
     for {id, score} <- scored,
         {path, metadata} <- [current[id]],
-        Compat.LabelSelector.matches_all?(projected_labels(metadata), selectors),
+        LabelSelector.matches_all?(projected_labels(metadata), selectors),
         do: %{path: path, score: score}
   end
 

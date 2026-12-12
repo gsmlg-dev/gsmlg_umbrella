@@ -1,7 +1,7 @@
 defmodule GSMLG.GaoKnowledge do
   @moduledoc "Reads and conditionally edits exact files within the configured knowledge bundles."
 
-  alias GSMLG.GaoKnowledge.{Bundle, Files, Okf, Operations, Text, Token}
+  alias GSMLG.GaoKnowledge.{Bundle, Okf, Operations, Text, Token}
   alias GSMLG.Storage.EmbeddedESS
 
   @read_limit 16_777_216
@@ -22,7 +22,6 @@ defmodule GSMLG.GaoKnowledge do
   def edit(actor, %{"bundle" => bundle, "path" => path} = params) do
     with {:ok, actor_id} <- actor_id(actor),
          {:ok, bundle} <- Bundle.capture(bundle),
-         :ok <- Files.writable(bundle.id),
          {:ok, key} <- Bundle.key(bundle, path) do
       Operations.edit(bundle, key, actor_id, params)
     end

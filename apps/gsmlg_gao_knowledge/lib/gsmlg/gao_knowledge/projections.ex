@@ -27,6 +27,20 @@ defmodule GSMLG.GaoKnowledge.Projections do
     end
   end
 
+  def titles(_bundle, []), do: %{}
+
+  def titles(bundle, paths) do
+    backend_id = Bundle.backend_identity(bundle)
+
+    from(f in File,
+      where: f.bundle == ^bundle and f.backend_id == ^backend_id and not f.deleted,
+      where: f.path in ^paths and not is_nil(f.title),
+      select: {f.path, f.title}
+    )
+    |> Repo.all()
+    |> Map.new()
+  end
+
   def links(%File{} = file) do
     case {file(file.bundle, file.path), Repo.get(Scan, file.bundle)} do
       {%File{revision: revision, bucket_generation: generation}, scan}

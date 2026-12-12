@@ -43,6 +43,12 @@ defmodule GSMLG.Storage.EmbeddedESS.Host do
 
   @doc false
   def prepare_namespaces(buckets) do
+    with {:ok, _status} <- ExStorageService.Cluster.Readiness.await(await_timeout: 120_000) do
+      activate_namespaces(buckets)
+    end
+  end
+
+  defp activate_namespaces(buckets) do
     Enum.reduce_while(buckets, :ignore, fn {bucket, directories}, :ignore ->
       case prepare_namespace(bucket, Enum.reject(directories, &(&1 == ""))) do
         :ok ->

@@ -5,7 +5,7 @@ defmodule GSMLG.GaoKnowledge.Reconciler do
 
   import Ecto.Query
 
-  alias GSMLG.GaoKnowledge.{Bundle, ExternalIndex, Files, Operations, Projections}
+  alias GSMLG.GaoKnowledge.{Bundle, ExternalIndex, Operations, Projections}
   alias GSMLG.GaoKnowledge.State.{Operation, Scan}
   alias GSMLG.Repo
   alias GSMLG.Storage.EmbeddedESS
@@ -80,9 +80,7 @@ defmodule GSMLG.GaoKnowledge.Reconciler do
   end
 
   defp reconcile(bundle, opts) do
-    if Files.writable(bundle.id) == :ok do
-      Enum.each(Operations.pending(bundle.id, 5), &Operations.process(bundle, &1))
-    end
+    Enum.each(Operations.pending(bundle.id, 5), &Operations.process(bundle, &1))
 
     case locked(bundle.id, &reconcile_locked(bundle, &1, opts)) do
       {:ok, _} = result ->

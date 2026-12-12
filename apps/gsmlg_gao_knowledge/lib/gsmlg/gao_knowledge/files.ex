@@ -2,9 +2,7 @@ defmodule GSMLG.GaoKnowledge.Files do
   @moduledoc "Administrative S3-backed file operations and quiesced bundle transfer."
 
   alias GSMLG.GaoKnowledge.{Archive, Bundle, Token}
-  alias GSMLG.GaoKnowledge.Migration.Journal
   alias GSMLG.GaoKnowledge.Path, as: KnowledgePath
-  alias GSMLG.Repo
   alias GSMLG.Storage.EmbeddedESS
 
   @download_limit 33_554_432
@@ -16,12 +14,39 @@ defmodule GSMLG.GaoKnowledge.Files do
          {:ok, prefix} <- directory_prefix(bundle, directory),
          {:ok, offset, generation} <- page_offset(bundle, prefix, cursor),
          {:ok, %{bucket_generation: ^generation} = page} <-
-           EmbeddedESS.list_page(bundle.backend, prefix, offset, 200),
+           EmbeddedESS.list_objects_page(bundle.backend, prefix, offset, 200),
          {:ok, cursor} <- next_cursor(bundle, prefix, generation, page.next_cursor) do
-      {files, directories} = directory_entries(bundle, prefix, page.keys)
+      {files, directories} = directory_entries(bundle, prefix, page.objects)
+      files = files |> Enum.map(&elem(&1, 0)) |> Enum.sort()
+      directories = directories |> Enum.uniq() |> Enum.sort()
       {:ok, %{files: files, directories: directories, next_cursor: cursor}}
     else
       {:ok, _unexpected_page} -> {:error, :directory_changed}
+      {:error, _} = error -> error
+    end
+  end
+
+  @doc """
+  Counts and pages a directory's direct visible children, directories first.
+
+  Each implicit directory occupies one item regardless of descendant count.
+  Names retain the existing case-sensitive ordering and hidden-only directories
+  stay excluded. Page numbers are clamped; page sizes are 10, 25, 50, 100 or 200.
+  File details for the returned page use metadata from the same ESS listing.
+  Concurrent bucket mutations invalidate the complete inventory.
+  """
+  def directory_page(bundle_id, directory \\ "", options \\ []) do
+    with {:ok, requested_page, page_size} <- pagination(options),
+         {:ok, bundle} <- Bundle.capture(bundle_id),
+         {:ok, prefix} <- directory_prefix(bundle, directory),
+         {:ok, {generation, _revision} = revision} <-
+           EmbeddedESS.listing_revision(bundle.backend),
+         {:ok, files, directories} <-
+           directory_inventory(bundle, prefix, generation, nil, %{}, MapSet.new()),
+         {:ok, ^revision} <- EmbeddedESS.listing_revision(bundle.backend) do
+      paginate_directory(files, directories, requested_page, page_size)
+    else
+      {:ok, _changed_revision} -> {:error, :directory_changed}
       {:error, _} = error -> error
     end
   end
@@ -35,32 +60,29 @@ defmodule GSMLG.GaoKnowledge.Files do
 
   def upload(bundle_id, path, bytes, content_type)
       when is_binary(bytes) and byte_size(bytes) <= @download_limit and is_binary(content_type) do
-    with :ok <- writable(bundle_id),
-         {:ok, bundle} <- Bundle.capture(bundle_id),
+    with {:ok, bundle} <- Bundle.capture(bundle_id),
          {:ok, key} <- Bundle.key(bundle, path),
          {:ok, generation} <- EmbeddedESS.generation(bundle.backend) do
-      with_write(bundle.id, fn -> create(bundle.backend, generation, key, bytes, content_type) end)
+      create(bundle.backend, generation, key, bytes, content_type)
     end
   end
 
   def upload(_bundle, _path, _bytes, _mime), do: {:error, :limit_exceeded}
 
   def copy(bundle_id, source, target) do
-    with :ok <- writable(bundle_id),
-         {:ok, bundle} <- Bundle.capture(bundle_id),
+    with {:ok, bundle} <- Bundle.capture(bundle_id),
          {:ok, source_key} <- Bundle.key(bundle, source),
          {:ok, target_key} <- Bundle.key(bundle, target),
          {:ok, source} <- EmbeddedESS.head(bundle.backend, source_key) do
-      with_write(bundle.id, fn -> EmbeddedESS.copy(bundle.backend, source, target_key) end)
+      EmbeddedESS.copy(bundle.backend, source, target_key)
     end
   end
 
   def delete(bundle_id, path) do
-    with :ok <- writable(bundle_id),
-         {:ok, bundle} <- Bundle.capture(bundle_id),
+    with {:ok, bundle} <- Bundle.capture(bundle_id),
          {:ok, key} <- Bundle.key(bundle, path),
          {:ok, source} <- EmbeddedESS.head(bundle.backend, key) do
-      with_write(bundle.id, fn -> EmbeddedESS.delete(bundle.backend, source) end)
+      EmbeddedESS.delete(bundle.backend, source)
     end
   end
 
@@ -78,8 +100,7 @@ defmodule GSMLG.GaoKnowledge.Files do
   end
 
   def import_quiesced(bundle_id, archive) do
-    with :ok <- writable(bundle_id),
-         {:ok, bundle} <- Bundle.capture(bundle_id),
+    with {:ok, bundle} <- Bundle.capture(bundle_id),
          {:ok, generation} <- EmbeddedESS.generation(bundle.backend),
          {:ok, entries} <- Archive.decode(archive),
          {:ok, inventory} <- inventory(bundle, generation, nil, [], @archive_file_limit),
@@ -96,47 +117,10 @@ defmodule GSMLG.GaoKnowledge.Files do
     end
   end
 
-  def writable(bundle_id) do
-    case Journal.control() do
-      %{mode: "frozen", bundle_id: ^bundle_id} -> {:error, :migration_frozen}
-      _ -> :ok
-    end
-  end
-
-  @doc false
-  def lock_writable(bundle_id) do
-    case Repo.query!(
-           "SELECT mode, bundle_id FROM gao_knowledge_legacy_state WHERE id = 1 FOR SHARE"
-         ) do
-      %{rows: [["frozen", ^bundle_id]]} -> {:error, :migration_frozen}
-      %{rows: [[_mode, _bundle]]} -> :ok
-    end
-  end
-
-  defp with_write(bundle_id, fun) do
-    result =
-      Repo.transaction(
-        fn ->
-          case lock_writable(bundle_id) do
-            :ok -> fun.()
-            {:error, reason} -> Repo.rollback(reason)
-          end
-        end,
-        timeout: 60_000
-      )
-
-    case result do
-      {:ok, value} -> value
-      {:error, _} = error -> error
-    end
-  end
-
   defp import_entry(bundle, generation, {path, bytes}, {written, rejected}) do
     result =
       with {:ok, key} <- Bundle.key(bundle, path) do
-        with_write(bundle.id, fn ->
-          create(bundle.backend, generation, key, bytes, media_type(path))
-        end)
+        create(bundle.backend, generation, key, bytes, media_type(path))
       end
 
     case result do
@@ -150,6 +134,93 @@ defmodule GSMLG.GaoKnowledge.Files do
   defp directory_prefix(bundle, directory) do
     with {:ok, prefix} <- Bundle.key(bundle, directory), do: {:ok, prefix <> "/"}
   end
+
+  defp pagination(options) when is_list(options) do
+    if Keyword.keyword?(options) do
+      page = Keyword.get(options, :page, 1)
+      page_size = Keyword.get(options, :page_size, 50)
+
+      if is_integer(page) and page >= 1 and page_size in [10, 25, 50, 100, 200],
+        do: {:ok, page, page_size},
+        else: {:error, :invalid_pagination}
+    else
+      {:error, :invalid_pagination}
+    end
+  end
+
+  defp pagination(_options), do: {:error, :invalid_pagination}
+
+  defp directory_inventory(bundle, prefix, generation, cursor, files, directories) do
+    with {:ok, %{bucket_generation: ^generation} = page} <-
+           EmbeddedESS.list_objects_page(bundle.backend, prefix, cursor, 1_000) do
+      {page_files, page_directories} = directory_entries(bundle, prefix, page.objects)
+
+      files =
+        Enum.reduce(page_files, files, fn {path, metadata}, inventory ->
+          details = {metadata[:size], metadata[:updated_at] || metadata[:created_at]}
+          Map.put(inventory, path, details)
+        end)
+
+      directories = Enum.reduce(page_directories, directories, &MapSet.put(&2, &1))
+
+      if page.next_cursor do
+        directory_inventory(bundle, prefix, generation, page.next_cursor, files, directories)
+      else
+        {:ok, files, Enum.sort(directories)}
+      end
+    else
+      {:ok, _changed_generation} -> {:error, :directory_changed}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp paginate_directory(files, directories, requested_page, page_size) do
+    total_entries = map_size(files) + length(directories)
+    total_pages = max(1, div(total_entries + page_size - 1, page_size))
+    page = min(requested_page, total_pages)
+    offset = (page - 1) * page_size
+    page_directories = Enum.slice(directories, offset, page_size)
+
+    page_files =
+      files
+      |> Map.keys()
+      |> Enum.sort()
+      |> Enum.slice(
+        max(0, offset - length(directories)),
+        page_size - length(page_directories)
+      )
+
+    file_details =
+      Map.new(page_files, fn path ->
+        {size, modified_at} = Map.fetch!(files, path)
+        {path, %{size: file_size(size), modified_at: file_modified_at(modified_at)}}
+      end)
+
+    {:ok,
+     %{
+       directories: page_directories,
+       files: page_files,
+       file_details: file_details,
+       page: page,
+       page_size: page_size,
+       total_entries: total_entries,
+       total_pages: total_pages
+     }}
+  end
+
+  defp file_size(size) when is_integer(size) and size >= 0, do: size
+  defp file_size(_size), do: nil
+
+  defp file_modified_at(%DateTime{} = modified_at), do: modified_at
+
+  defp file_modified_at(timestamp) when is_binary(timestamp) do
+    case DateTime.from_iso8601(timestamp) do
+      {:ok, modified_at, _offset} -> modified_at
+      {:error, _reason} -> nil
+    end
+  end
+
+  defp file_modified_at(_timestamp), do: nil
 
   defp page_offset(bundle, _prefix, nil) do
     with {:ok, generation} <- EmbeddedESS.generation(bundle.backend), do: {:ok, nil, generation}
@@ -172,18 +243,19 @@ defmodule GSMLG.GaoKnowledge.Files do
     Token.sign(:directory, {bundle.id, bundle.backend.backend_id, prefix, generation, offset})
   end
 
-  defp directory_entries(bundle, prefix, keys) do
+  defp directory_entries(bundle, prefix, objects) do
     prefix_size = byte_size(prefix)
 
-    Enum.reduce(keys, {[], []}, fn
-      <<^prefix::binary-size(prefix_size), suffix::binary>> = key, {files, dirs} = acc ->
+    Enum.reduce(objects, {[], []}, fn
+      {<<^prefix::binary-size(prefix_size), suffix::binary>> = key, metadata},
+      {files, dirs} = acc ->
         classify_entry(
           bundle,
           key,
-          fn _path ->
+          fn path ->
             case :binary.split(suffix, "/") do
-              [name] ->
-                classify_entry(bundle, prefix <> name, &{[&1 | files], dirs}, {files, dirs})
+              [_name] ->
+                {[{path, metadata} | files], dirs}
 
               [name, _rest] ->
                 classify_entry(bundle, prefix <> name, &{files, [&1 | dirs]}, {files, dirs})
@@ -195,7 +267,6 @@ defmodule GSMLG.GaoKnowledge.Files do
       _, acc ->
         acc
     end)
-    |> then(fn {files, dirs} -> {Enum.sort(files), dirs |> Enum.uniq() |> Enum.sort()} end)
   end
 
   defp classify_entry(bundle, key, fun, acc) do

@@ -1,0 +1,44 @@
+<footer
+  :if={match?({:ok, %{total_entries: n}} when n > 0, @listing)}
+  class="knowledge-directory-footer"
+>
+  <% {:ok, page} = @listing %>
+  <div class="knowledge-page-settings">
+    <span id="knowledge-entry-range" aria-live="polite">
+      {gettext("%{first}–%{last} of %{total}",
+        first: (@page - 1) * @page_size + 1,
+        last: min(@page * @page_size, page.total_entries),
+        total: page.total_entries
+      )}
+    </span>
+    <form
+      id="knowledge-page-size-form"
+      phx-change="change_directory_page_size"
+      phx-submit="change_directory_page_size"
+    >
+      <.dm_select
+        id="knowledge-page-size"
+        name="page_size"
+        label={gettext("Per page")}
+        value={@page_size}
+        options={Enum.map(@page_sizes, &{&1, to_string(&1)})}
+        size="sm"
+        horizontal
+        label_class="whitespace-nowrap text-xs"
+      />
+    </form>
+  </div>
+  <.dm_pagination_thin
+    :if={page.total_pages > 1}
+    id="knowledge-directory-pagination"
+    class="pagination-sm flex-wrap"
+    page_num={@page}
+    page_size={@page_size}
+    total={page.total_entries}
+    update_event="change_directory_page"
+    pagination_label={gettext("Directory pages")}
+    prev_page_label={gettext("Previous page")}
+    next_page_label={gettext("Next page")}
+    show_page_jumper={page.total_pages > 5}
+  />
+</footer>

@@ -3,7 +3,7 @@ defmodule GSMLG.GaoKnowledge.Operations do
 
   import Ecto.Query
 
-  alias GSMLG.GaoKnowledge.{Bundle, ExternalIndex, Files, Okf, Projections, Text, Token}
+  alias GSMLG.GaoKnowledge.{Bundle, ExternalIndex, Okf, Projections, Text, Token}
   alias GSMLG.GaoKnowledge.State.Operation
   alias GSMLG.Repo
   alias GSMLG.Storage.EmbeddedESS
@@ -45,10 +45,7 @@ defmodule GSMLG.GaoKnowledge.Operations do
             )
           )
 
-        case Files.lock_writable(bundle.id) do
-          :ok -> complete(bundle, operation)
-          {:error, reason} -> Repo.rollback(reason)
-        end
+        complete(bundle, operation)
       end,
       timeout: 60_000
     )

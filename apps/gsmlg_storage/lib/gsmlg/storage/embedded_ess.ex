@@ -31,12 +31,26 @@ defmodule GSMLG.Storage.EmbeddedESS do
 
   @doc "Reads the current bucket generation with linearizable consistency."
   def generation(%__MODULE__{bucket: bucket}) do
-    # ESS 0.9.1 exposes no bucket key builder and Metadata.get_bucket/1 does
+    # ESS exposes no bucket key builder and Metadata.get_bucket/1 does
     # not accept consistency options. Keep the pinned key layout here.
     case Backend.get("bucket:#{bucket}", @linear) do
       {:ok, %{value: record}} -> {:ok, BucketLifecycle.generation(record)}
       {:ok, nil} -> {:error, :bucket_not_found}
       {:error, _} = error -> error
+    end
+  end
+
+  @doc "Captures the bucket generation and mutation revision for a multi-page listing."
+  def listing_revision(%__MODULE__{bucket: bucket}) do
+    case Backend.get("bucket:#{bucket}", @linear) do
+      {:ok, %{value: record, mod_revision: revision}} ->
+        {:ok, {BucketLifecycle.generation(record), revision}}
+
+      {:ok, nil} ->
+        {:error, :bucket_not_found}
+
+      {:error, _} = error ->
+        error
     end
   end
 
@@ -94,7 +108,19 @@ defmodule GSMLG.Storage.EmbeddedESS do
   def read(%__MODULE__{}, _key, _revision, _max_bytes), do: {:error, :version_unavailable}
 
   @doc "Pages exact keys from a single captured bucket generation."
-  def list_page(%__MODULE__{} = backend, prefix, cursor \\ nil, limit \\ 1_000)
+  def list_page(backend, prefix, cursor \\ nil, limit \\ 1_000) do
+    with {:ok, page} <- list_objects_page(backend, prefix, cursor, limit) do
+      {:ok,
+       %{
+         keys: Enum.map(page.objects, &elem(&1, 0)),
+         next_cursor: page.next_cursor,
+         bucket_generation: page.bucket_generation
+       }}
+    end
+  end
+
+  @doc "Pages exact keys and their current object metadata from a single bucket generation."
+  def list_objects_page(%__MODULE__{} = backend, prefix, cursor, limit)
       when is_binary(prefix) and (is_nil(cursor) or is_binary(cursor)) and limit in 1..1_000 do
     with {:ok, generation} <- generation(backend),
          {:ok, page} <-
@@ -109,7 +135,7 @@ defmodule GSMLG.Storage.EmbeddedESS do
          :ok <- verify_generation(backend, generation) do
       {:ok,
        %{
-         keys: Enum.map(page.keys, &elem(&1, 0)),
+         objects: page.keys,
          next_cursor: page.next_continuation_token,
          bucket_generation: generation
        }}
