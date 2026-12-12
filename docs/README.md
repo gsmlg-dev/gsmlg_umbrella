@@ -24,11 +24,14 @@ Docs for the `gsmlg_storage` application — S3-backed centralized file manageme
 
 - [Product Requirements Document](storage/prd.md)
 
-### GaoNote
-Current GaoNote public contracts and integration boundaries.
+### Gao Knowledge
 
-- [Note-Owned Attachment Contract](gao_note_attachments.md)
+The current OKF file library uses embedded ESS/S3, PostgreSQL projections and the admin file UI.
+
+- [Operator Runbook](gao_knowledge/operator-runbook.md)
 - [External Chunking and Embedding Contract](../note_chunking.md)
+
+GaoNote and sync v1 are retired. Earlier design and validation documents record the behavior of those historical releases.
 
 ### [Migrations](migrations/)
 Migration guides for infrastructure and database changes.

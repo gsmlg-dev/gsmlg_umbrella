@@ -109,36 +109,32 @@ host = "localhost"
 port = 4111
 ```
 
-## GaoNote Attachment Storage
+## Gao Knowledge
 
-Set the storage root for new GaoNote attachments in TOML:
+Configure the independent file library in TOML.
 
 ```toml
-[gao_note]
-storage_path = "gaonote"
+[gao_knowledge]
+enabled = true
+namespace_policy = "dedicated-bucket"
+data_root = "/var/lib/gao-knowledge"
+listener_ip = "127.0.0.1"
+listener_port = 9030
+semantic_index = false
+index_url = ""
+search_url = ""
+search_token = ""
+minimum_score = 0.01
+
+[[gao_knowledge.bundles]]
+id = "team"
+bucket = "gao-knowledge-team"
+prefix = "docs/"
 ```
 
-The default is `gaonote`. The value must be a nonempty single storage tenant/root
-segment containing only letters, numbers, `_`, and `-`; nested paths are invalid.
-New attachment keys use `<storage_path>/gao_note_attachment/YYYY/MM/uuid.ext`.
-Changing this setting affects new uploads; existing files keep their stored keys
-and remain accessible.
+Supply `ESS_MASTER_KEY` through the service secret environment and preserve its value with the persistent ESS root. Each bundle uses its exact bucket/prefix mapping. The optional external index reads its service URLs and token from this same section. Generic environment overrides use names such as `GSMLG_GAO_KNOWLEDGE__DATA_ROOT`.
 
-The same setting supports the generic environment override:
-
-```bash
-export GSMLG_GAO_NOTE__STORAGE_PATH=custom-notes
-```
-
-The GaoNote settings page can save this value to the exact TOML file selected at
-startup and apply it immediately to new uploads. The file and its directory must
-be writable by the application. Saving preserves other settings, comments, and
-file ownership and permissions, and leaves the running configuration unchanged on failure.
-An environment override takes priority and prevents saving through the UI;
-remove it before editing the TOML-backed setting. The editor supports a regular
-TOML file with a canonical `[gao_note]` table (or adds that table if absent).
-Quoted/dotted GaoNote declarations and symlink files return an unsupported-format
-error; symlinks in the containing directory are supported.
+`devenv up` prepares the development `library` bundle and a private persistent key under `.devenv/state/gao-knowledge/`. Production startup, namespace activation and the GaoNote retirement boundary are documented in the operator runbook. [Gao Knowledge operator runbook](../../docs/gao_knowledge/operator-runbook.md)
 
 ## Programmatic Usage
 

@@ -1,21 +1,10 @@
-# GaoNote external chunking and embedding API
+# Gao Knowledge external chunking and embedding API
 
-GaoNote does not implement chunking, embedding, chunk persistence, or vector-search storage in this version.
+Gao Knowledge sends revision-scoped Markdown documents to an optional external indexing service. Configure `semantic_index`, `index_url`, `search_url`, `search_token` and `minimum_score` under `[gao_knowledge]`.
 
-This external indexing contract is separate from GaoNote attachments. Attachment
-metadata and bytes are not part of the indexing request.
+The external service owns chunking, tokenizer behavior, embedding generation, chunk/vector persistence and search. Knowledge stores desired and acknowledged file revisions and filters returned hits against its current file projection. Completed acknowledgements mark a revision ready. Accepted acknowledgements remain queued for verification and retry.
 
-The external service owns:
-
-- chunking strategy
-- tokenizer behavior
-- embedding generation
-- chunk persistence
-- vector index persistence
-- indexing status, retries, and errors
-- vector-search APIs
-
-GaoNote owns only note persistence and passes note data to the external service when indexing is needed.
+The supplier protocol retains the `note`, `note_id` and `gao-note` wire names shown below. Its configured URL belongs to the external service. Ordinary file bytes and portable metadata stay authoritative in ESS/S3.
 
 ## Endpoint
 
@@ -53,7 +42,7 @@ Idempotency-Key: gao-note:<note_id>:<updated_at>
 
 ## Response
 
-The external service may process synchronously or asynchronously. GaoNote only needs an acknowledgement that the note content was accepted for indexing.
+The external service may process synchronously or asynchronously. It returns a matching request ID, document ID and timestamp with `accepted` or `completed` status.
 
 ```json
 {
@@ -71,7 +60,7 @@ The external service may process synchronously or asynchronously. GaoNote only n
 - The external service should ignore stale requests if it already has a newer `updated_at` for the same `note.id`.
 - The combination of `note.id`, `updated_at`, embedding model, and chunking profile should be idempotent.
 - The external service owns all chunk and embedding records.
-- GaoNote must not create a local `gao_note_chunks` table in this version.
+- Knowledge retains derived delivery state and current revision fences in PostgreSQL. The external service owns chunks and vectors.
 
 ## Error response
 

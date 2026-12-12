@@ -24,18 +24,14 @@ the old snapshot. Late results cannot replace a newer refresh or populate the
 new bucket with the previous bucket's objects. Detail links and mutations carry
 the backend identity; stale actions require refreshing the listing.
 
-Storage → S3 Configuration still persists connection settings separately.
-GaoNote's configurable storage path remains in TOML and defaults to `gaonote`.
-Changing either setting moves subsequent operations to the new location; it
-does not copy existing objects.
+Storage → S3 Configuration persists the connection settings. Changing the bucket or endpoint selects a different backend. Copying existing payloads and manifests is a separate storage transfer.
 
 ## Managed identities and cleanup
 
 Managed file metadata is stored at
 `.gsmlg-storage/objects/<storage-file-uuid>.json`. Each versioned manifest retains
 the original UUID, object key, filename, verified MIME type, size, checksum,
-metadata, variants, uploader, lifecycle status and timestamps. UUID URLs and
-GaoNote attachment references remain stable. Files uploaded externally do not
+metadata, variants, uploader, lifecycle status and timestamps. Managed UUID URLs remain stable. Files uploaded externally do not
 need a manifest to appear in the browser.
 
 Uploads write a recoverable `processing` manifest before uploading bytes, then
@@ -45,12 +41,9 @@ bounded batches rotate between objects so protected or failed entries cannot
 starve later work. No SQL inventory or committed Styx recovery job is required
 to discover an interrupted upload.
 
-GaoNote note/attachment relationships, sync pins, leases and business
-transactions remain in PostgreSQL. Shared advisory locks protect managed files
-from deletion while an attachment or sync pin references them. Browser deletion
-removes S3 objects immediately; managed original deletion includes variants and
-leaves a recoverable tombstone if S3 deletion fails. Internal `Storage.delete/1`
-continues to soft-delete for retention-based cleanup.
+Browser deletion removes S3 objects immediately. Managed original deletion includes variants and leaves a recoverable tombstone if S3 deletion fails. Internal `Storage.delete/1` continues to soft-delete for retention-based cleanup.
+
+GaoNote has been retired. Ordinary upgrades preserve populated product sources. An explicit manual retirement can later remove the product's tables and identified legacy catalog rows after transfer verification. Inventory its referenced IDs, manifests, original keys and variants before that upgrade. External object cleanup belongs to the storage operator. See the current Knowledge runbook for the upgrade boundary. [Gao Knowledge operator runbook](../gao_knowledge/operator-runbook.md#gaonote-retirement-and-upgrade)
 
 ## Upgrading an existing installation
 
@@ -63,9 +56,7 @@ release's SQL migrations:
 
 `migrate` starts only the repository and its database dependencies. It does not
 start the application, export storage data or connect to S3, so an unavailable
-bucket cannot block unrelated SQL migrations. The storage SQL migration removes
-only the attachment and sync-pin foreign keys pointing to `storage_files`; it
-retains the old tables and data.
+bucket cannot block unrelated SQL migrations. The required retirement SQL migration preserves populated GaoNote sources and completes normally. Empty retired tables are removed automatically. A separately selected manual purge can delete the retained product data and identified legacy catalog rows after transfer verification. Shared storage tables and other records survive.
 
 When upgrading from the SQL storage catalog, explicitly export the legacy
 metadata once S3 is available, before using the new S3-only storage runtime:
@@ -84,8 +75,7 @@ manifests or S3 errors stop the export. Only a complete export writes
 The retained SQL tables are historical backup/export sources after the upgrade.
 New files exist only in S3, so rolling back to a release that needs SQL file
 records also needs a matching database/bucket restore. Switching to a different
-bucket requires copying both payloads and manifests to retain existing attachment
-access.
+bucket requires copying both payloads and manifests to retain managed file access.
 
 The runtime needs S3 list, read, write and delete access for the configured
 bucket, including the reserved manifest namespace. This document describes the

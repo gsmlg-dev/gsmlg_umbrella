@@ -85,7 +85,8 @@ Releases are triggered manually via the `release` workflow dispatch (inputs: `re
 |-----|---------|
 | `gsmlg` | Core domain: Ecto schemas, Repo, PubSub, supervision tree for all business services |
 | `gsmlg_web` | Public Phoenix app (port 4110). LiveView and Hologram |
-| `gsmlg_admin_web` | Admin Phoenix app (port 4111). Storage and GaoNote management, Commander control |
+| `gsmlg_admin_web` | Admin Phoenix app (port 4111). Storage and Gao Knowledge management, Commander control |
+| `gsmlg_gao_knowledge` | OKF file library on embedded ESS, derived projections and two file MCP tools |
 | `gsmlg_config` | TOML-based config system. Loads config, validates via NimbleOptions, applies to Application env |
 | `gsmlg_commander` | Dual-mode command system: agent (outbound WebSocket) or server (session management) |
 | `gsmlg_component` | Shared Phoenix UI, DuskMoon/MDEx Markdown and CSS |
@@ -129,7 +130,16 @@ Router pipelines: `maybe_browser_auth` / `maybe_api_auth` (optional auth), `ensu
 
 ### Storage
 
-`gsmlg_storage` owns the S3-compatible client for file storage and GaoNote attachments. It temporarily uses `ex_aws_s3` operation builders with a storage-local executor, the existing `aws_signature` signer and HTTPFetch transport to preserve exact object keys. Replace this bridge after the standalone ESS SDK requested in [ex_storage_service#25](https://github.com/gsmlg-opt/ex_storage_service/issues/25) is published and passes downstream storage/attachment/sync tests. The full `aws` SDK, retired AWS management app, dashboards, credential bridge and CloudWatch integration are removed; storage credentials and custom S3 endpoints remain supported.
+`gsmlg_storage` uses the standalone `ExStorageServiceSdk` for S3-compatible file and manifest operations. The admin storage browser inventories S3 directly. `GSMLG.Storage.ByteRange` supplies shared HTTP range parsing. Storage credentials and custom S3 endpoints remain supported.
+
+
+### Gao Knowledge
+
+`gsmlg_gao_knowledge` owns the OKF file library. ESS/S3 stores authoritative bytes, paths and portable metadata. PostgreSQL stores derived projections, durable edits and scan/index progress. Explicit dedicated-bucket policy enforces a portable file/directory namespace at the ESS commit boundary. Supporting directories remove only the terminal `.md`, including reserved `index.md` and `log.md` files.
+
+The admin UI at `/gao_knowledge` provides document creation, editing, text search and ordinary uploads. Admin Guardian bearer authentication protects `/mcp/gao_knowledge`, whose tools are exactly `knowledge.read` and `knowledge.edit`. Optional external index settings live in `[gao_knowledge]`. `devenv up` prepares the local `library` bundle using a persistent development ESS key and root under `.devenv/state/gao-knowledge/`.
+
+GaoNote and sync v1 are retired. Ordinary retirement migration `20261203000000` removes empty retired tables and preserves populated sources while marking the required migration applied. Verified later data deletion uses explicit manual path `gsmlg/priv/repo/manual_migrations`, version `20261203000100`, and one-time `GSMLG_RETIRE_GAO_NOTE_DATA=1`. A shared helper under `priv/repo` owns the exact table/storage/job predicates. Keep historical migrations executable for upgrades. Current operator commands cover namespace policy, scans, rebuilds and portable import/export. See `docs/gao_knowledge/operator-runbook.md` for preserved-source operation and the irreversible purge boundary.
 
 ### Database
 
@@ -149,7 +159,7 @@ This project uses the DuskMoon UI system for all UI.
 
 This project uses the DuskMoon UI system:
 
-- **`duskmoon_phoenix`** — Phoenix LiveView UI component library (primary web UI, Duskmoon Web 2.0.0-rc.4)
+- **`duskmoon_phoenix`** — Phoenix LiveView UI component library (primary web UI, Duskmoon Web 2.6.0)
 - **`@duskmoon-dev/core`** — Core Tailwind CSS plugin and utilities
 - **`@duskmoon-dev/elements`** — Base web components
 - **`@duskmoon-dev/art-elements`** — Art/decorative web components

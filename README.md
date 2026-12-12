@@ -9,8 +9,9 @@ Docker image: [ghcr.io/gsmlg-dev/gsmlg-umbrella](https://github.com/gsmlg-dev/gs
 | App | Port | Purpose |
 |-----|------|---------|
 | `gsmlg_web` | 4110 | Public-facing Phoenix app (LiveView and Hologram) |
-| `gsmlg_admin_web` | 4111 | Admin dashboard (Mnesia browser, storage, GaoNote, Commander) |
+| `gsmlg_admin_web` | 4111 | Admin dashboard (Mnesia browser, storage, Gao Knowledge, Commander) |
 | `gsmlg_commander` | — | Dual-mode command system (WebSocket agent or session server) |
+| `gsmlg_gao_knowledge` | 9030 | OKF file library, signed S3 access and two knowledge MCP tools |
 
 ## Quick Start
 
@@ -40,17 +41,17 @@ are recorded in `mix.lock`.
 The SVG-to-React toolbox entry and page remain available, with conversion
 temporarily disabled and Babel/SVGR dependencies removed.
 
-Toolbox pages use `duskmoon_hologram` 10.1.12 with the existing `Hologram.*` API,
+Toolbox pages use `duskmoon_hologram` 10.1.16 with the existing `Hologram.*` API,
 `:hologram` compiler and `/hologram/` routes. Configure the fork under
 `:duskmoon_hologram`; the upstream `hologram` package must not be installed
 alongside it. `mix phx.server` and `mix test` enable it with `HOLOGRAM_START=1`
 from either the umbrella root or `apps/gsmlg_web`.
 
-UI components use `duskmoon_phoenix` and `@duskmoon-dev/core` at `2.0.0-rc.4` from
+UI components use `duskmoon_phoenix` and `@duskmoon-dev/core` at `2.6.0` from
 [Duskmoon Web](https://github.com/duskmoon-dev/duskmoon-web). Hex and npm Web
 packages are pinned to the same release; the public app uses native HTML/HEEx.
 
-Both web apps use `duskmoon_bundler` 10.1.12 for JavaScript, Tailwind CSS v4 and
+Both web apps use `duskmoon_bundler` 10.1.16 for JavaScript, Tailwind CSS v4 and
 development HMR. Run `mix npm.install` at the umbrella root to install the
 workspace dependencies; commit `package-lock.json` and use `mix npm.ci` for
 frozen installs. When migrating an existing Bun checkout, remove the generated
@@ -91,6 +92,29 @@ process-local controller PIDs required by PTY session attachment through
 ExTurso builds its native library from source and requires Rust/Cargo 1.91 or
 newer, a C compiler, Make, Perl, and CMake. The devenv shell and Docker builders
 provide these tools.
+
+## Gao Knowledge
+
+Run `devenv up` to start PostgreSQL and the development server with the local
+`library` bundle. Open the admin app at `http://localhost:4111/gao_knowledge`
+and sign in. The server prepares the dedicated `gao-knowledge-library` bucket,
+activates its filesystem namespace, and preserves its ESS key and data under
+`.devenv/state/gao-knowledge/`.
+
+The library supports creating Markdown documents, editing their contents,
+searching projected text, and uploading ordinary files. Supporting files use
+the document's filename stem, such as `design.md` and `design/diagram.svg`.
+Signed S3 access supports ordinary file transfer. The authenticated admin MCP
+endpoint `/mcp/gao_knowledge` exposes `knowledge.read` and `knowledge.edit`.
+Production configuration and operations are described in the
+[operator runbook](docs/gao_knowledge/operator-runbook.md).
+
+GaoNote is retired. Ordinary SQL upgrades remove empty retired tables and
+preserve populated sources while completing the required migration. After the
+transfer and archive are verified, a separately selected manual migration can
+purge the retained tables and identified legacy catalog/job records using
+`GSMLG_RETIRE_GAO_NOTE_DATA=1`. External object cleanup belongs to the storage
+operator. The runbook documents the manual path and irreversible boundary.
 
 ## Database
 

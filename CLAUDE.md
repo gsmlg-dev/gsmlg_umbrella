@@ -81,7 +81,8 @@ Releases are triggered manually via the `release` workflow dispatch (inputs: `re
 |-----|---------|
 | `gsmlg` | Core domain: Ecto schemas, Repo, PubSub, supervision tree for all business services |
 | `gsmlg_web` | Public Phoenix app (port 4110). LiveView and Hologram pages |
-| `gsmlg_admin_web` | Admin Phoenix app (port 4111). Storage and GaoNote management, Commander control |
+| `gsmlg_admin_web` | Admin Phoenix app (port 4111). Storage and Gao Knowledge management, Commander control |
+| `gsmlg_gao_knowledge` | OKF file library on embedded ESS, derived projections and two file MCP tools |
 | `gsmlg_config` | TOML-based config system. Loads config, validates via NimbleOptions, applies to Application env |
 | `gsmlg_commander` | Dual-mode command system: agent (outbound WebSocket) or server (session management) |
 | `gsmlg_component` | Shared Phoenix UI, CSS and server-rendered Markdown via DuskMoon/MDEx |
@@ -123,6 +124,14 @@ Auth methods: username/password (`GSMLG.Accounts.Auth`) and magic link email aut
 
 Router pipelines: `maybe_browser_auth` / `maybe_api_auth` (optional auth), `ensure_authed_access` (required auth). Admin routes also use `ensure_session_process_started` for `phoenix_session_process` integration.
 
+### Gao Knowledge
+
+`gsmlg_gao_knowledge` owns the OKF file library. ESS/S3 stores authoritative bytes, paths and portable metadata. PostgreSQL stores derived projections, durable edits and scan/index progress. Explicit dedicated-bucket policy enforces a portable file/directory namespace at the ESS commit boundary. Supporting directories remove only the terminal `.md`, including reserved `index.md` and `log.md` files.
+
+The admin UI at `/gao_knowledge` provides document creation, editing, text search and ordinary uploads. Admin Guardian bearer authentication protects `/mcp/gao_knowledge`, whose tools are exactly `knowledge.read` and `knowledge.edit`. Optional external index settings live in `[gao_knowledge]`. `devenv up` prepares the local `library` bundle using a persistent development ESS key and root under `.devenv/state/gao-knowledge/`.
+
+GaoNote and sync v1 are retired. Ordinary retirement migration `20261203000000` removes empty retired tables and preserves populated sources while marking the required migration applied. Verified later data deletion uses explicit manual path `gsmlg/priv/repo/manual_migrations`, version `20261203000100`, and one-time `GSMLG_RETIRE_GAO_NOTE_DATA=1`. A shared helper under `priv/repo` owns the exact table/storage/job predicates. Keep historical migrations executable for upgrades. Current operator commands cover namespace policy, scans, rebuilds and portable import/export. See `docs/gao_knowledge/operator-runbook.md` for preserved-source operation and the irreversible purge boundary.
+
 ### Database
 
 PostgreSQL in production and CI. Dev supports both TCP (`POSTGRES_HOST`) and Unix socket (`PGHOST` env var set by devenv/nix). Ecto repo is `GSMLG.Repo` in the `gsmlg` app.
@@ -141,7 +150,7 @@ This project uses the DuskMoon UI system for all UI.
 
 This project uses the DuskMoon UI system:
 
-- **`duskmoon_phoenix`** — Phoenix LiveView UI component library (primary web UI, Duskmoon Web 2.0.0-rc.4)
+- **`duskmoon_phoenix`** — Phoenix LiveView UI component library (primary web UI, Duskmoon Web 2.6.0)
 - **`@duskmoon-dev/core`** — Core Tailwind CSS plugin and utilities
 - **`@duskmoon-dev/elements`** — Base web components
 - **`@duskmoon-dev/art-elements`** — Art/decorative web components

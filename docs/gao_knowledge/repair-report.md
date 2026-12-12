@@ -1,5 +1,39 @@
 # Gao Knowledge repair
 
+## Local successor workspace and data transfer, 2026-12-03
+
+The admin workspace at `/gao_knowledge` opens the library index when available. It supports folder navigation, search by title, path or text, a Markdown reader, revision-checked editing, new documents, uploads and downloads. An empty writable library opens a new-document form. The development library uses its own persistent ESS store. The GaoNote runtime, routes, sidebar pages, MCP keys and sync transport have been retired.
+
+### Transfer from the local development database
+
+| Source | Destination and verification |
+| --- | --- |
+| 1,817 notes | 1,816 live and 1 deleted note were written as individual Markdown files. IDs and deletion metadata were retained. All 1,817 files were read back from ESS and compared with the prepared SHA-256 values. |
+| 1,925 attachment records | All originals were read from the configured S3 source and checked against their manifests, totaling 1,964,562,049 bytes. 1,923 were written to their supporting directories and verified by readback. Two paths, totaling 287,511 bytes, remain pending. |
+| 7,247 label associations, 20 label settings, one category setting and 2,061 audit records | The source archive contains the exact source records, original Markdown and attachment manifests. A separate storage archive preserves the two additional local catalog entries and available original/variant objects. Both archives were read back from ESS. |
+| Navigation and references | An index and paginated catalogs provide browsing by title, label and trash status. The conversion rewrote 1,878 source references and encoded the names of 30 files containing `*`. The staged navigation had zero broken links. Source Markdown also contained 43 unresolved paths and 8 invalid references, recorded separately from the two blocked publications. |
+
+The local acceptance manifest contains 3,849 paths. ESS returned matching bytes and SHA-256 for 3,847 distinct paths, including every note, all generated navigation and both archives. The source database still contains the notes, attachment records and operational history. The standard schema upgrade preserves a populated source. The separately invoked destructive migration remains pending until the outstanding files have been verified. The external S3 bucket was used for reads only.
+
+After readback, a revision-checked edit updated the library homepage with the actual attachment count and the two pending files. The original transfer plan records the earlier homepage hash. The final readback ledger records the updated `index.md` SHA-256 as `a90f986bf038977130d6e408c860579ffbd1cef271e1fb13706d81350b70e5f2`.
+
+**Outstanding ESS limitation.** Two distinct file keys require more than Concord's 64 comparisons when ESS publishes its current-key and version indexes. Reproduction with short synthetic keys confirmed that the limit depends on the shape of the key index. The objects remain available in the original store. The local transfer directory contains their verified bytes, checksums, intended paths and the completed-file manifest. Its location relative to the development checkout is `.devenv/state/gao-knowledge-transfer/`. TODO(upstream): gsmlg-opt/ex_storage_service#34. Resume those two create-only writes after updating the ESS pin to a qualified fix, then verify both files before purging the source. [ESS issue 34](https://github.com/gsmlg-opt/ex_storage_service/issues/34)
+
+### Local preview and browser acceptance
+
+The managed dev server recovered the imported store after a cold restart. The database remained on the project's Unix socket. Both Phoenix endpoints answered on ports 4110 and 4111, and the ESS readiness endpoint on loopback port 9030 reported ready for metadata and data. The store retained its original key and Erlang identity. The startup now allows up to 120 seconds for Concord recovery before checking the filesystem namespace. The imported store was created under `nonode@nohost` and runs in standalone mode; distributed-node controls are disabled for this store. New named development stores retain peer connections and hold their identity stable while mounted. The local override in the ignored `devenv.local.nix` disables external storage cleanup for future `devenv up` runs in this checkout. Startup verified that the cleanup worker was absent.
+
+A Chromium session signed in through the normal admin form, opened the Chinese homepage, followed the label catalog and opened a migrated note. From its supporting directory the browser downloaded an original attachment and matched its SHA-256 to the transfer ledger. It then created a Markdown document, saved a revision, found a unique phrase present only in the edited body, uploaded a text file, checked its preview, downloaded and compared its bytes, and deleted both temporary files. A 390 px mobile viewport showed the library without horizontal overflow and allowed opening and closing the directory browser and starting a new document. Visual inspection led to removal of a duplicate homepage title and improved link contrast. Earlier browser runs encountered intermittent waits for LiveView to connect during full navigation; the cause was not established. The subsequent desktop and mobile run completed.
+
+After browser cleanup, the normal reconciliation pass left 3,847 visible projections and two tombstones for the test files. The temporary account and its three tokens were removed. An unauthenticated request to the Knowledge workspace redirected to sign-in, and the retired public note and MCP routes returned HTTP 404. [Local Knowledge preview](http://localhost:4111/gao_knowledge)
+
+### Verification
+
+- The real ESS/S3 contract passed 11 tests and the storage-to-PostgreSQL flow passed 7. The external-tag LiveView and MCP suites passed 11 tests, including create, rendered Markdown links, stale edits, search, uploads, downloads and non-cascading deletion. The populated/empty upgrade and later manual purge regression passed 5 tests against isolated PostgreSQL instances.
+- Both strict compilation modes, formatter, Credo and 74 JavaScript tests passed. The isolated storage suite passed 194 tests. One combined admin test run reported native Gaoxy resource-budget setup failures, and one separate admin run received an unrelated proxy persistence broadcast. A fresh admin run reported 306 tests, zero failures and 11 external tests excluded. The storage UI file passed 28 tests and the isolated proxy bridge passed 9.
+- The final UI and node changes passed strict test/dev compilation, formatting and Credo. The final signed-fixture admin LiveView/MCP run passed 11 tests. The node and controller/channel suites passed 18 tests, with a further 5 authenticated controller tests on an actual unnamed node. Seven development-runner cases and separate named and standalone runtime probes passed. `mix deps.unlock --check-unused` passed.
+
+
 Task `GAO-KNOWLEDGE-REPAIR-001`.
 
 ## Source and delivery
