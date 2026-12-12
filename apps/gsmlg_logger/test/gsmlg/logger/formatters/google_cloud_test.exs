@@ -204,6 +204,8 @@ defmodule GSMLG.Logger.Formatters.GoogleCloudTest do
   end
 
   test "logs metadata" do
+    current_node = node()
+
     Logger.metadata(
       date: Date.utc_today(),
       time: Time.new(10, 10, 11),
@@ -214,7 +216,7 @@ defmodule GSMLG.Logger.Formatters.GoogleCloudTest do
       map: %{foo: :bar},
       struct: URI.parse("https://example.com"),
       binary: "binary",
-      node: node()
+      node: current_node
     )
 
     log_entry =
@@ -222,6 +224,8 @@ defmodule GSMLG.Logger.Formatters.GoogleCloudTest do
         Logger.debug("Hello", float: 3.14)
       end)
       |> decode_or_print_error()
+
+    node_name = to_string(current_node)
 
     assert %{
              "atom" => "atom",
@@ -231,7 +235,7 @@ defmodule GSMLG.Logger.Formatters.GoogleCloudTest do
              "list" => [1, 2, 3],
              "map" => %{"foo" => "bar"},
              "message" => "Hello",
-             "node" => "nonode@nohost",
+             "node" => ^node_name,
              "ref" => _ref,
              "float" => 3.14,
              "struct" => %{
@@ -261,12 +265,14 @@ defmodule GSMLG.Logger.Formatters.GoogleCloudTest do
       end)
       |> decode_or_print_error()
 
+    service = to_string(node())
+
     assert %{
              "@type" =>
                "type.googleapis.com/google.devtools.clouderrorreporting.v1beta1.ReportedErrorEvent",
              "message" => "runtime error",
              "stack_trace" => stacktrace,
-             "serviceContext" => %{"service" => "nonode@nohost"}
+             "serviceContext" => %{"service" => ^service}
            } = log_entry
 
     assert stacktrace =~ "** (RuntimeError) runtime error"
@@ -387,12 +393,14 @@ defmodule GSMLG.Logger.Formatters.GoogleCloudTest do
       end)
       |> decode_or_print_error()
 
+    service = to_string(node())
+
     assert %{
              "@type" =>
                "type.googleapis.com/google.devtools.clouderrorreporting.v1beta1.ReportedErrorEvent",
              "message" => "oops!",
              "stack_trace" => "** (throw) {:error, :whatever}",
-             "serviceContext" => %{"service" => "nonode@nohost"},
+             "serviceContext" => %{"service" => ^service},
              "context" => %{
                "reportLocation" => %{
                  "filePath" => _,
@@ -412,12 +420,14 @@ defmodule GSMLG.Logger.Formatters.GoogleCloudTest do
       end)
       |> decode_or_print_error()
 
+    service = to_string(node())
+
     assert %{
              "@type" =>
                "type.googleapis.com/google.devtools.clouderrorreporting.v1beta1.ReportedErrorEvent",
              "message" => "oops!",
              "stack_trace" => "** (exit) :sad_failure",
-             "serviceContext" => %{"service" => "nonode@nohost"}
+             "serviceContext" => %{"service" => ^service}
            } = log_entry
   end
 
@@ -454,12 +464,14 @@ defmodule GSMLG.Logger.Formatters.GoogleCloudTest do
       |> String.split("\n")
       |> Enum.map(&decode_or_print_error/1)
 
+    service = to_string(node())
+
     assert %{
              "@type" =>
                "type.googleapis.com/google.devtools.clouderrorreporting.v1beta1.ReportedErrorEvent",
              "message" => message,
              "stack_trace" => "** (RuntimeError) boom" <> _,
-             "serviceContext" => %{"service" => "nonode@nohost"}
+             "serviceContext" => %{"service" => ^service}
            } = log_entry
 
     assert message =~ ~r/Task #PID<\d+.\d+.\d+> started from #{inspect(test_pid)} terminating/
@@ -474,12 +486,14 @@ defmodule GSMLG.Logger.Formatters.GoogleCloudTest do
       end)
       |> decode_or_print_error()
 
+    service = to_string(node())
+
     assert %{
              "@type" =>
                "type.googleapis.com/google.devtools.clouderrorreporting.v1beta1.ReportedErrorEvent",
              "message" => "oops!",
              "stack_trace" => "** ({:something, :else}) [:unknown]",
-             "serviceContext" => %{"service" => "nonode@nohost"}
+             "serviceContext" => %{"service" => ^service}
            } = log_entry
   end
 
@@ -492,12 +506,14 @@ defmodule GSMLG.Logger.Formatters.GoogleCloudTest do
       end)
       |> decode_or_print_error()
 
+    service = to_string(node())
+
     assert %{
              "@type" =>
                "type.googleapis.com/google.devtools.clouderrorreporting.v1beta1.ReportedErrorEvent",
              "message" => "oops!",
              "stack_trace" => nil,
-             "serviceContext" => %{"service" => "nonode@nohost"}
+             "serviceContext" => %{"service" => ^service}
            } = log_entry
   end
 
@@ -510,12 +526,14 @@ defmodule GSMLG.Logger.Formatters.GoogleCloudTest do
       end)
       |> decode_or_print_error()
 
+    service = to_string(node())
+
     assert %{
              "@type" =>
                "type.googleapis.com/google.devtools.clouderrorreporting.v1beta1.ReportedErrorEvent",
              "message" => "oops!",
              "stack_trace" => stacktrace,
-             "serviceContext" => %{"service" => "nonode@nohost"}
+             "serviceContext" => %{"service" => ^service}
            } = log_entry
 
     assert stacktrace =~ "** (EXIT from #PID<"
@@ -531,12 +549,14 @@ defmodule GSMLG.Logger.Formatters.GoogleCloudTest do
       end)
       |> decode_or_print_error()
 
+    service = to_string(node())
+
     assert %{
              "@type" =>
                "type.googleapis.com/google.devtools.clouderrorreporting.v1beta1.ReportedErrorEvent",
              "message" => "oops!",
              "stack_trace" => "** (socket_closed_unexpectedly) []",
-             "serviceContext" => %{"service" => "nonode@nohost"}
+             "serviceContext" => %{"service" => ^service}
            } = log_entry
   end
 

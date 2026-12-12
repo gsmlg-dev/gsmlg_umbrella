@@ -115,6 +115,8 @@ defmodule GSMLG.Logger.Formatters.BasicTest do
   end
 
   test "logs metadata" do
+    current_node = node()
+
     Logger.metadata(
       date: Date.utc_today(),
       time: Time.new(10, 10, 11),
@@ -125,7 +127,7 @@ defmodule GSMLG.Logger.Formatters.BasicTest do
       map: %{foo: :bar},
       struct: URI.parse("https://example.com"),
       binary: "binary",
-      node: node()
+      node: current_node
     )
 
     log =
@@ -133,6 +135,8 @@ defmodule GSMLG.Logger.Formatters.BasicTest do
         Logger.debug("Hello", float: 3.14)
       end)
       |> decode_or_print_error()
+
+    node_name = to_string(current_node)
 
     assert %{
              "metadata" => %{
@@ -142,7 +146,7 @@ defmodule GSMLG.Logger.Formatters.BasicTest do
                "domain" => ["elixir"],
                "list" => [1, 2, 3],
                "map" => %{"foo" => "bar"},
-               "node" => "nonode@nohost",
+               "node" => ^node_name,
                "ref" => _ref,
                "float" => 3.14,
                "struct" => %{
@@ -175,7 +179,7 @@ defmodule GSMLG.Logger.Formatters.BasicTest do
                "domain" => ["elixir"],
                "list" => [1, 2, 3],
                "map" => %{"foo" => "bar"},
-               "node" => "nonode@nohost",
+               "node" => ^node_name,
                "ref" => _ref,
                "float" => 3.14
              }
@@ -190,7 +194,7 @@ defmodule GSMLG.Logger.Formatters.BasicTest do
       end)
       |> decode_or_print_error()
 
-    assert log["metadata"] == %{"node" => "nonode@nohost"}
+    assert log["metadata"] == %{"node" => node_name}
   end
 
   test "logs exceptions" do
@@ -207,8 +211,7 @@ defmodule GSMLG.Logger.Formatters.BasicTest do
       end)
       |> decode_or_print_error()
 
-    assert log["message"] =~ "Process #PID<"
-    assert log["message"] =~ "> raised an exception"
+    assert_process_exception(log["message"])
     assert log["message"] =~ "RuntimeError"
   end
 

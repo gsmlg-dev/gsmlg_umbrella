@@ -228,6 +228,8 @@ defmodule GSMLG.Logger.Formatters.DatadogTest do
   end
 
   test "logs metadata" do
+    current_node = node()
+
     Logger.metadata(
       date: Date.utc_today(),
       time: Time.new(10, 10, 11),
@@ -238,7 +240,7 @@ defmodule GSMLG.Logger.Formatters.DatadogTest do
       map: %{foo: :bar},
       struct: URI.parse("https://example.com"),
       binary: "binary",
-      node: node()
+      node: current_node
     )
 
     log =
@@ -246,6 +248,8 @@ defmodule GSMLG.Logger.Formatters.DatadogTest do
         Logger.debug("Hello", float: 3.14)
       end)
       |> decode_or_print_error()
+
+    node_name = to_string(current_node)
 
     assert %{
              "atom" => "atom",
@@ -255,7 +259,7 @@ defmodule GSMLG.Logger.Formatters.DatadogTest do
              "list" => [1, 2, 3],
              "map" => %{"foo" => "bar"},
              "message" => "Hello",
-             "node" => "nonode@nohost",
+             "node" => ^node_name,
              "ref" => _ref,
              "float" => 3.14,
              "struct" => %{
@@ -297,8 +301,7 @@ defmodule GSMLG.Logger.Formatters.DatadogTest do
              }
            } = log
 
-    assert message =~ "Process #PID<"
-    assert message =~ "> raised an exception"
+    assert_process_exception(message)
     assert message =~ "** (RuntimeError) runtime error"
     assert stacktrace =~ "test/"
   end

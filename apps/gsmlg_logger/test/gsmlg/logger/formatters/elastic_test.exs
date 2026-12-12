@@ -141,6 +141,8 @@ defmodule GSMLG.Logger.Formatters.ElasticTest do
   end
 
   test "logs metadata" do
+    current_node = node()
+
     Logger.metadata(
       date: Date.utc_today(),
       time: Time.new(10, 10, 11),
@@ -151,7 +153,7 @@ defmodule GSMLG.Logger.Formatters.ElasticTest do
       map: %{foo: :bar},
       struct: URI.parse("https://example.com"),
       binary: "binary",
-      node: node()
+      node: current_node
     )
 
     log_entry =
@@ -160,6 +162,8 @@ defmodule GSMLG.Logger.Formatters.ElasticTest do
       end)
       |> decode_or_print_error()
 
+    node_name = to_string(current_node)
+
     assert %{
              "message" => "Hello",
              "atom" => "atom",
@@ -167,7 +171,7 @@ defmodule GSMLG.Logger.Formatters.ElasticTest do
              "date" => _,
              "list" => [1, 2, 3],
              "map" => %{"foo" => "bar"},
-             "node" => "nonode@nohost",
+             "node" => ^node_name,
              "ref" => _ref,
              "float" => 3.14,
              "struct" => %{
@@ -204,7 +208,7 @@ defmodule GSMLG.Logger.Formatters.ElasticTest do
              "error.type" => "Elixir.RuntimeError"
            } = log_entry
 
-    assert message =~ ~r/Process #PID<\d.\d+.\d> raised an exception/
+    assert_process_exception(message)
     assert stacktrace =~ "** (RuntimeError) runtime error"
 
     assert stacktrace =~
@@ -250,7 +254,7 @@ defmodule GSMLG.Logger.Formatters.ElasticTest do
              "error.code" => 42
            } = log_entry
 
-    assert message =~ ~r/Process #PID<\d.\d+.\d> raised an exception/
+    assert_process_exception(message)
   end
 
   test "logged exception stacktrace is in default Elixir format" do

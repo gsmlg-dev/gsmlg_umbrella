@@ -29,4 +29,11 @@ defmodule GSMLG.Logger.Case do
         flunk("Failed to decode JSON")
     end
   end
+
+  def assert_process_exception(message) do
+    node_suffix = if Node.alive?(), do: " on node #{inspect(node())}", else: ""
+
+    assert message =~
+             ~r/\AProcess #PID<\d+\.\d+\.\d+>#{Regex.escape(node_suffix)} raised an exception/
+  end
 end
