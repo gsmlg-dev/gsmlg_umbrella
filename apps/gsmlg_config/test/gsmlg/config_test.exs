@@ -267,9 +267,10 @@ defmodule GSMLG.ConfigTest do
       assert subsection_reason =~ "security"
     end
 
-    test "returns errors for invalid oauth nested shapes" do
-      assert {:error, reason} = GSMLG.Config.Schema.validate(%{oauth: %{github: "bad"}})
-      assert reason =~ "github"
+    test "accepts legacy OAuth configuration without validating retired GitHub settings" do
+      config = %{oauth: %{github: "legacy value"}}
+
+      assert {:ok, ^config} = GSMLG.Config.Schema.validate(config)
     end
   end
 
