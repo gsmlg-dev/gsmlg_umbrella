@@ -22,7 +22,9 @@ defmodule GSMLG.GaoKnowledge.Operations do
       params = %{bundle: bundle.id, actor: actor, request_id: id, object_key: key}
       fingerprint = Bundle.identity({key, token, edits})
 
-      with {:ok, operation} <- find_or_prepare(bundle, params, fingerprint, token, edits),
+      prepare = fn -> prepare(bundle, params, fingerprint, token, edits) end
+
+      with {:ok, operation} <- find_or_prepare(params, fingerprint, prepare),
            {:ok, result} <- process(bundle, operation.id) do
         present(bundle, key, result)
       end
@@ -81,12 +83,13 @@ defmodule GSMLG.GaoKnowledge.Operations do
     end
   end
 
-  defp find_or_prepare(bundle, params, fingerprint, token, edits) do
+  @doc false
+  def find_or_prepare(params, fingerprint, prepare) do
     identity = Map.take(params, [:bundle, :actor, :request_id])
 
     case Repo.get_by(Operation, identity) do
       nil ->
-        case prepare(bundle, params, fingerprint, token, edits) do
+        case prepare.() do
           {:error, _} = error ->
             case Repo.get_by(Operation, identity) do
               nil -> error
@@ -134,7 +137,8 @@ defmodule GSMLG.GaoKnowledge.Operations do
     end
   end
 
-  defp persist_intent(params, id, fingerprint, intent) do
+  @doc false
+  def persist_intent(params, id, fingerprint, intent) do
     now = DateTime.utc_now()
 
     data =
@@ -179,6 +183,10 @@ defmodule GSMLG.GaoKnowledge.Operations do
 
         %{"error" => "operation_pending", "operation_id" => operation.id}
     end
+  end
+
+  defp settle(bundle, operation, {:sync, intent}) do
+    GSMLG.GaoKnowledge.Sync.Commit.settle(bundle, operation, intent)
   end
 
   defp settle(bundle, operation, {:noop, revision, details}) do

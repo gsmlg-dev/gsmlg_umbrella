@@ -70,6 +70,12 @@ defmodule GSMLG.AdminWeb.Router do
     plug(GSMLG.AdminWeb.Plugs.VerifyMCPOrigin)
   end
 
+  pipeline :gao_knowledge_sync_api do
+    plug(:put_knowledge_sync_headers)
+    plug(:accepts, ["json"])
+    plug(GSMLG.AdminWeb.Plugs.AdminBearerAuth, token_type: "gao_knowledge_sync")
+  end
+
   # oauth2 authentication, not set yet
   # scope "/auth", GSMLG.AdminWeb do
   #   pipe_through :browser
@@ -248,6 +254,17 @@ defmodule GSMLG.AdminWeb.Router do
     forward("/gao_knowledge", GSMLG.GaoKnowledge.MCP.Plug)
   end
 
+  scope "/api/gao_knowledge/sync/v1/:bundle", GSMLG.AdminWeb do
+    pipe_through(:gao_knowledge_sync_api)
+
+    post("/baseline", GaoKnowledgeSyncController, :baseline)
+    post("/changes", GaoKnowledgeSyncController, :changes)
+    post("/download", GaoKnowledgeSyncController, :download)
+    post("/stage", GaoKnowledgeSyncController, :stage)
+    post("/commit", GaoKnowledgeSyncController, :commit)
+    post("/receipt", GaoKnowledgeSyncController, :receipt)
+  end
+
   scope "/api", GSMLG.AdminWeb do
     pipe_through([:api, :maybe_api_auth, :ensure_authed_access])
 
@@ -272,6 +289,12 @@ defmodule GSMLG.AdminWeb.Router do
 
       forward("/mailbox", Plug.Swoosh.MailboxPreview)
     end
+  end
+
+  def put_knowledge_sync_headers(conn, _) do
+    conn
+    |> put_resp_header("cache-control", "private, no-store")
+    |> put_resp_header("x-content-type-options", "nosniff")
   end
 
   def ensure_session_process_started(conn, _) do

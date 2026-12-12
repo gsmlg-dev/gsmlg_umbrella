@@ -6,6 +6,7 @@ defmodule GSMLG.GaoKnowledge.Projections do
   alias GSMLG.GaoKnowledge.{Bundle, ExternalIndex, Links, Okf}
   alias GSMLG.GaoKnowledge.Path, as: KnowledgePath
   alias GSMLG.GaoKnowledge.State.{File, Link, Scan}
+  alias GSMLG.GaoKnowledge.Sync.Journal
   alias GSMLG.Repo
   alias GSMLG.Storage.EmbeddedESS
 
@@ -112,25 +113,33 @@ defmodule GSMLG.GaoKnowledge.Projections do
   end
 
   def clear(bundle) do
+    Journal.clear(bundle)
     Repo.delete_all(from(file in File, where: file.bundle == ^bundle))
   end
 
   defp observe_visible(bundle, path, key, generation, scan_id, mode) do
     case EmbeddedESS.head(bundle.backend, key) do
       {:ok, %{bucket_generation: ^generation} = head} ->
-        record_head(bundle, path, key, head, scan_id)
+        record_head(bundle, path, key, head, scan_id, mode)
 
       {:ok, _} ->
         {:error, :generation_changed}
 
-      {:error, :not_found} when mode == :listing ->
+      {:error, :not_found} when mode in [:listing, :bootstrap] ->
         :ok
 
       {:error, :not_found} ->
-        case EmbeddedESS.generation(bundle.backend) do
-          {:ok, ^generation} -> tombstone(bundle.id, key, scan_id)
-          {:ok, _} -> {:error, :generation_changed}
-          error -> error
+        with {:ok, stamp} <- EmbeddedESS.deletion_revision(bundle.backend, key, generation) do
+          if match?({:ok, _}, KnowledgePath.validate(path)) do
+            Journal.record(bundle.id, path, %{
+              key: key,
+              backend_id: bundle.backend.backend_id,
+              bucket_generation: generation,
+              head_revision: stamp
+            })
+          end
+
+          tombstone(bundle.id, key, scan_id)
         end
 
       {:error, _} = error ->
@@ -138,11 +147,13 @@ defmodule GSMLG.GaoKnowledge.Projections do
     end
   end
 
-  defp record_head(bundle, path, key, head, scan_id) do
+  defp record_head(bundle, path, key, head, scan_id, mode) do
     revision = Bundle.revision(head) |> Bundle.identity()
 
     case Repo.get_by(File, bundle: bundle.id, object_key: key) do
       %{revision: ^revision, deleted: false, projection_version: @projection_version} = file ->
+        # Seed the journal for installations with existing, up-to-date projections.
+        if mode == :bootstrap and file.path, do: Journal.record(bundle.id, file.path, head)
         file |> Ecto.Changeset.change(seen_in: scan_id || file.seen_in) |> Repo.update!()
         ExternalIndex.enqueue(file, head)
         :ok
@@ -229,6 +240,7 @@ defmodule GSMLG.GaoKnowledge.Projections do
       end)
 
     Repo.insert_all(Link, links)
+    if file.path, do: Journal.record(bundle, file.path, head)
     ExternalIndex.enqueue(file, head)
     :ok
   end

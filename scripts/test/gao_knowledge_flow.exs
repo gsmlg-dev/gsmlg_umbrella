@@ -8,7 +8,7 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
   alias ExStorageService.Metadata.FilesystemNamespace
   alias ExStorageServiceSdk, as: S3
   alias GSMLG.GaoKnowledge
-  alias GSMLG.GaoKnowledge.{Bundle, ExternalIndex, Files, Projections, Reconciler}
+  alias GSMLG.GaoKnowledge.{Bundle, ExternalIndex, Files, Projections, Reconciler, Sync}
   alias GSMLG.GaoKnowledge.State.{Index, Operation}
   alias GSMLG.Repo
   alias GSMLG.Storage.EmbeddedESS.Host
@@ -219,6 +219,7 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     put(ctx, "one.md", "one")
     put(ctx, "two.md", "two")
     scan(ctx.source.id)
+    assert {:ok, %{cursor: cursor}} = Sync.request(@actor, ctx.source.id, :baseline, %{})
     assert {:ok, :more} = Reconciler.step(ctx.source.id, force: true)
 
     for key <- ["docs/one.md", "docs/two.md"] do
@@ -232,6 +233,11 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     assert Projections.file(ctx.source.id, "two.md")
 
     assert {:ok, _} = S3.call(ctx.client, "CreateBucket", %{"Bucket" => ctx.source.bucket})
+
+    assert {:error, :scope_changed} =
+             Sync.request(@actor, ctx.source.id, :changes, %{"cursor" => cursor})
+
+    assert {:error, :sync_not_ready} = Sync.request(@actor, ctx.source.id, :baseline, %{})
     put(ctx, "one.md", "recreated")
     scan(ctx.source.id)
     assert Projections.file(ctx.source.id, "one.md").body == "recreated"
@@ -424,6 +430,467 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
 
     assert Projections.file(ctx.source.id, "recover.md").body == "after"
   end
+
+  test "first sync pass seeds existing projections and withholds partial inventories", ctx do
+    bundle = ctx.source.id
+    put(ctx, "one.md", "existing")
+    put(ctx, "two.bin", "unreferenced")
+    scan(bundle)
+    original = Projections.file(bundle, "one.md")
+    Repo.query!("DELETE FROM gao_knowledge_changes WHERE bundle = $1", [bundle])
+    Repo.query!("UPDATE gao_knowledge_scans SET sync_epoch = NULL WHERE bundle = $1", [bundle])
+    assert {:error, :sync_not_ready} = Sync.request(@actor, bundle, :baseline, %{})
+    assert {:ok, :more} = Reconciler.step(bundle)
+    assert {:error, :sync_not_ready} = Sync.request(@actor, bundle, :baseline, %{})
+    drain(bundle)
+    assert {:ok, %{entries: files}} = Sync.request(@actor, bundle, :baseline, %{})
+    assert Enum.sort(Enum.map(files, & &1["path"])) == ["one.md", "two.bin"]
+    assert Projections.file(bundle, "one.md").id == original.id
+  end
+
+  test "a retained historical S3 version supplies exact binary bytes and expired cursors fail closed",
+       ctx do
+    bundle = ctx.source.id
+    assert :ok = ExStorageService.Storage.Versioning.set_versioning(ctx.source.bucket, :enabled)
+    put(ctx, "space % 字.bin", <<0, 255>>)
+    scan(bundle)
+
+    assert {:ok, %{scope: scope, cursor: cursor, entries: [file]}} =
+             Sync.request(@actor, bundle, :baseline, %{})
+
+    put(ctx, "space % 字.bin", "new")
+    assert {:ok, %{bucket: bucket, key: key, version_id: version}} = download(bundle, scope, file)
+    refute version == "null"
+
+    assert {:ok, %{body: <<0, 255>>}} =
+             S3.get_object(ctx.client, bucket, key, %{"VersionId" => version})
+
+    assert {:ok, position} = GSMLG.GaoKnowledge.Token.verify(:sync_cursor, cursor)
+    assert {:ok, expired} = GSMLG.GaoKnowledge.Token.sign(:sync_cursor, put_elem(position, 3, 0))
+
+    assert {:error, :cursor_expired} =
+             Sync.request(@actor, bundle, :changes, %{"cursor" => expired})
+  end
+
+  test "offline baseline is frozen across mutations and the pull checkpoint bounds direct S3 and admin edits",
+       ctx do
+    bundle = ctx.source.id
+    put(ctx, "a.md", "original")
+    put(ctx, "b.bin", <<0, 1, 255>>)
+    put(ctx, ".private", "hidden")
+    assert {:error, :sync_not_ready} = Sync.request(@actor, bundle, :baseline, %{})
+    scan(bundle)
+
+    assert {:ok, %{entries: [first], complete: false, cursor: page, scope: scope}} =
+             Sync.request(@actor, bundle, :baseline, %{"limit" => 1})
+
+    assert first["path"] == "a.md"
+    assert {:error, :invalid_cursor} = Sync.request(@actor, bundle, :changes, %{"cursor" => page})
+
+    assert {:error, :scope_changed} =
+             Sync.request(%{id: "another"}, bundle, :baseline, %{"cursor" => page})
+
+    put(ctx, "b.bin", "new bytes")
+    assert {:ok, _} = Files.upload(bundle, "c.md", "admin", "text/markdown")
+    scan(bundle)
+
+    assert {:ok, %{complete: true, entries: [old], cursor: start, scope: ^scope}} =
+             Sync.request(@actor, bundle, :baseline, %{"cursor" => page})
+
+    assert old["path"] == "b.bin"
+    assert old["size"] == 3
+    assert old["sha256"] == digest(<<0, 1, 255>>)
+    assert {:error, :version_unavailable} = download(bundle, scope, old)
+
+    assert {:ok, %{bucket: bucket, key: "docs/a.md", version_id: "null"}} =
+             download(bundle, scope, first)
+
+    assert {:ok, %{body: "original"}} = S3.get_object(ctx.client, bucket, "docs/a.md")
+
+    assert {:ok, %{complete: false, cursor: next, entries: [changed]}} =
+             Sync.request(@actor, bundle, :changes, %{"cursor" => start, "limit" => 1})
+
+    assert changed["path"] == "b.bin"
+    assert changed["sha256"] == digest("new bytes")
+
+    assert {:ok, %{revision: rev}} = GaoKnowledge.read(@actor, args(ctx, "a.md"))
+
+    assert {:ok, _} =
+             GaoKnowledge.edit(
+               @actor,
+               edit_args(args(ctx, "a.md"), rev, "via-mcp", "original", "edit")
+             )
+
+    assert {:ok, _} = S3.delete_object(ctx.client, bucket, "docs/b.bin")
+    assert {:ok, :more} = Reconciler.step(bundle, force: true)
+
+    assert {:ok, %{entries: partial}} =
+             Sync.request(@actor, bundle, :changes, %{"cursor" => start})
+
+    refute Enum.any?(partial, &(&1["kind"] == "delete"))
+    drain(bundle)
+
+    assert {:ok, %{complete: true, cursor: done, entries: [%{"path" => "c.md"}]}} =
+             Sync.request(@actor, bundle, :changes, %{"cursor" => next})
+
+    assert {:ok, %{complete: true, entries: [edit, removed]}} =
+             Sync.request(@actor, bundle, :changes, %{"cursor" => done})
+
+    assert edit["path"] == "a.md" and edit["sha256"] == digest("edit")
+    assert %{"kind" => "delete", "path" => "b.bin", "operation_id" => _} = removed
+    assert {:ok, %{entries: final}} = Sync.request(@actor, bundle, :baseline, %{})
+    assert Enum.sort(Enum.map(final, & &1["path"])) == ["a.md", "c.md"]
+
+    assert {:ok, _} = Reconciler.rebuild(bundle)
+    assert {:error, :cursor_expired} = Sync.request(@actor, bundle, :changes, %{"cursor" => done})
+
+    assert {:error, :invalid_cursor} =
+             Sync.request(@actor, bundle, :changes, %{"cursor" => done <> "x"})
+  end
+
+  test "staged binary sync commits reject stale edits, replay deletes, and keep unrelated paths available",
+       ctx do
+    bundle = ctx.source.id
+    peer = %{id: "peer"}
+    scan(bundle)
+    assert {:ok, %{scope: scope, cursor: start}} = Sync.request(@actor, bundle, :baseline, %{})
+    assert {:ok, %{scope: other}} = Sync.request(peer, bundle, :baseline, %{})
+
+    bytes = <<255, 0, 42>>
+    create = staged(ctx, @actor, scope, "create", "a.bin", bytes)
+    assert {:error, :scope_changed} = Sync.request(peer, bundle, :commit, create)
+    assert {:error, :scope_changed} = Sync.request(@actor, ctx.destination.id, :commit, create)
+
+    assert {:error, :invalid_path} =
+             Sync.request(@actor, bundle, :commit, %{create | "path" => "../bad"})
+
+    assert {:ok, %{"revision" => original, "committed" => true} = receipt} =
+             Sync.request(@actor, bundle, :commit, create)
+
+    assert {:ok, ^receipt} = Sync.request(@actor, bundle, :commit, create)
+
+    assert {:ok, ^receipt} =
+             Sync.request(@actor, bundle, :receipt, %{"scope" => scope, "request_id" => "create"})
+
+    assert {:error, :idempotency_conflict} =
+             Sync.request(@actor, bundle, :commit, %{create | "path" => "elsewhere"})
+
+    assert {:ok, %{body: ^bytes}} = S3.get_object(ctx.client, ctx.source.bucket, "docs/a.bin")
+
+    duplicate = staged(ctx, peer, other, "duplicate", "a.bin", "conflicting")
+
+    assert {:ok, %{"error" => "revision_conflict", "current" => %{"revision" => ^original}}} =
+             Sync.request(peer, bundle, :commit, duplicate)
+
+    edit = staged(ctx, peer, other, "edit", "a.bin", "new", original)
+
+    remove = %{
+      "scope" => scope,
+      "action" => "delete",
+      "expected_revision" => original,
+      "path" => "a.bin",
+      "request_id" => "delete"
+    }
+
+    assert {:ok, %{"committed" => true, "deleted" => true} = deleted} =
+             Sync.request(@actor, bundle, :commit, remove)
+
+    assert {:error, :not_found} = Files.download(bundle, "a.bin")
+    assert {:ok, _} = Files.upload(bundle, "a.bin", bytes, "application/octet-stream")
+    assert {:ok, ^deleted} = Sync.request(@actor, bundle, :commit, remove)
+
+    assert {:ok,
+            %{"error" => "revision_conflict", "current" => %{"revision" => recreated}} = conflict} =
+             Sync.request(peer, bundle, :commit, edit)
+
+    refute original == recreated
+
+    assert {:ok, %{"error" => "revision_conflict"}} =
+             Sync.request(@actor, bundle, :commit, %{remove | "request_id" => "stale-delete"})
+
+    assert {:ok, %{bytes: ^bytes}} = Files.download(bundle, "a.bin")
+
+    replacement = staged(ctx, @actor, scope, "replace", "a.bin", "replacement", recreated)
+    assert {:ok, %{"revision" => rev}} = Sync.request(@actor, bundle, :commit, replacement)
+    refute rev == recreated
+    assert {:ok, ^conflict} = Sync.request(peer, bundle, :commit, edit)
+
+    unrelated = staged(ctx, peer, other, "other", "other.bin", "ok")
+    assert {:ok, %{"committed" => true}} = Sync.request(peer, bundle, :commit, unrelated)
+    scan(bundle)
+
+    assert {:ok, %{entries: entries}} =
+             Sync.request(@actor, bundle, :changes, %{"cursor" => start})
+
+    assert hd(entries)["operation_id"] == receipt["operation_id"]
+    assert Enum.any?(entries, &(&1["operation_id"] == deleted["operation_id"]))
+    assert List.last(entries)["path"] == "other.bin"
+    assert {:ok, %{entries: inventory}} = Sync.request(peer, bundle, :baseline, %{})
+
+    assert Map.new(inventory, &{&1["path"], &1["sha256"]}) ==
+             %{"a.bin" => digest("replacement"), "other.bin" => digest("ok")}
+  end
+
+  test "an interrupted upload cannot publish and the ESS receipt survives losing PostgreSQL completion",
+       ctx do
+    bundle = ctx.source.id
+    scan(bundle)
+    assert {:ok, %{scope: scope, cursor: cursor}} = Sync.request(@actor, bundle, :baseline, %{})
+    request = staged(ctx, @actor, scope, "lost-sync-response", "new.md", "right")
+    stage = Map.take(request, ~w(scope request_id sha256 size))
+    assert {:ok, %{bucket: bucket, key: key}} = Sync.request(@actor, bundle, :stage, stage)
+    assert {:ok, _} = S3.put_object(ctx.client, bucket, key, "wrong")
+    assert {:error, :staging_mismatch} = Sync.request(@actor, bundle, :commit, request)
+    assert {:error, :not_found} = Files.download(bundle, "new.md")
+    assert {:ok, _} = S3.put_object(ctx.client, bucket, key, "right")
+
+    Repo.query!("""
+    CREATE FUNCTION lose_sync_receipt() RETURNS trigger AS $$
+    BEGIN
+      IF NEW.request_id = 'lost-sync-response' AND NEW.result IS NOT NULL THEN
+        RAISE EXCEPTION 'lost sync response';
+      END IF;
+      RETURN NEW;
+    END; $$ LANGUAGE plpgsql
+    """)
+
+    Repo.query!("""
+    CREATE TRIGGER lose_sync_receipt BEFORE UPDATE ON gao_knowledge_operations
+    FOR EACH ROW EXECUTE FUNCTION lose_sync_receipt()
+    """)
+
+    try do
+      assert_raise Postgrex.Error, ~r/lost sync response/, fn ->
+        Sync.request(@actor, bundle, :commit, request)
+      end
+    after
+      Repo.query!("DROP TRIGGER lose_sync_receipt ON gao_knowledge_operations")
+      Repo.query!("DROP FUNCTION lose_sync_receipt()")
+    end
+
+    assert {:ok, %{bytes: "right", head_revision: first}} = Files.download(bundle, "new.md")
+    assert {:ok, _} = S3.delete_object(ctx.client, bucket, key)
+    put(ctx, "new.md", "newer direct write")
+
+    assert {:ok, %{"committed" => true} = receipt} =
+             Sync.request(@actor, bundle, :receipt, Map.take(request, ~w(scope request_id)))
+
+    assert {:ok, ^receipt} = Sync.request(@actor, bundle, :commit, request)
+
+    assert {:ok, %{head_revision: latest, bytes: "newer direct write"}} =
+             Files.download(bundle, "new.md")
+
+    refute first == latest
+    scan(bundle)
+
+    assert {:ok, %{entries: [original, newer]}} =
+             Sync.request(@actor, bundle, :changes, %{"cursor" => cursor})
+
+    assert original["operation_id"] == receipt["operation_id"]
+    assert original["revision"] == receipt["revision"]
+    assert newer["sha256"] == digest("newer direct write")
+  end
+
+  test "deleting an unscanned S3 revision journals the exact receipt and a rewound journal rejects old cursors",
+       ctx do
+    bundle = ctx.source.id
+    put(ctx, "item.bin", "first")
+    scan(bundle)
+
+    assert {:ok, %{scope: scope, cursor: cursor, entries: [file]}} =
+             Sync.request(@actor, bundle, :baseline, %{})
+
+    put(ctx, "item.bin", "second")
+
+    stale = %{
+      "scope" => scope,
+      "action" => "delete",
+      "path" => "item.bin",
+      "expected_revision" => file["revision"],
+      "request_id" => "stale"
+    }
+
+    assert {:ok, %{"error" => "revision_conflict", "current" => %{"revision" => latest}}} =
+             Sync.request(@actor, bundle, :commit, stale)
+
+    fresh = %{stale | "expected_revision" => latest, "request_id" => "fresh"}
+    assert {:ok, %{"operation_id" => id}} = Sync.request(@actor, bundle, :commit, fresh)
+    scan(bundle)
+
+    assert {:ok, %{entries: [%{"kind" => "delete", "operation_id" => ^id}], cursor: done}} =
+             Sync.request(@actor, bundle, :changes, %{"cursor" => cursor})
+
+    assert {:ok, %{entries: []}} = Sync.request(@actor, bundle, :baseline, %{})
+
+    # Simulate restoring an earlier journal without changing the scan epoch.
+    Repo.query!("DELETE FROM gao_knowledge_changes WHERE bundle = $1 AND operation_id = $2", [
+      bundle,
+      id
+    ])
+
+    assert {:error, :cursor_expired} = Sync.request(@actor, bundle, :changes, %{"cursor" => done})
+  end
+
+  test "two authenticated replicas race a replacement and deletion while a signed S3 client is restricted to staging",
+       ctx do
+    bundle = ctx.source.id
+    bucket = ctx.source.bucket
+    put(ctx, "race.bin", "initial")
+    scan(bundle)
+    {:ok, _} = Application.ensure_all_started(:guardian)
+    {:ok, _} = Application.ensure_all_started(:phoenix)
+
+    [writer, remover] =
+      for name <- ["writer", "remover"] do
+        name = name <> "-" <> Ecto.UUID.generate()
+        user = GSMLG.AccountsFixtures.user_fixture(%{username: name, email: name <> "@test"})
+        claims = %{"gao_knowledge_bundles" => [bundle]}
+
+        {:ok, bearer, _} =
+          GSMLG.AdminWeb.Guardian.encode_and_sign(user, claims, token_type: "gao_knowledge_sync")
+
+        {200, %{"scope" => scope, "entries" => [%{"revision" => revision}]}} =
+          sync_http(bearer, bundle, :baseline, %{})
+
+        %{bearer: bearer, scope: scope, revision: revision}
+      end
+
+    assert writer.revision == remover.revision
+
+    stage = %{
+      "scope" => writer.scope,
+      "request_id" => "write",
+      "sha256" => digest("changed"),
+      "size" => 7
+    }
+
+    assert {200, %{"key" => key, "bucket" => ^bucket}} =
+             sync_http(writer.bearer, bundle, :stage, stage)
+
+    assert {403, _} = sync_http(writer.bearer, ctx.destination.id, :baseline, %{})
+    assert {409, %{"error" => "scope_changed"}} = sync_http(remover.bearer, bundle, :stage, stage)
+
+    assert {400, %{"error" => "invalid_input"}} =
+             sync_http(writer.bearer, bundle, :baseline, %{"limit" => 0})
+
+    {:ok, %{id: user}} = IAM.User.create_user("sync-writer")
+
+    statements = [
+      %{
+        effect: :allow,
+        actions: ["s3:GetObject", "s3:GetObjectVersion"],
+        resources: ["arn:aws:s3:::#{bucket}/docs/*"]
+      },
+      %{
+        effect: :allow,
+        actions: ["s3:PutObject"],
+        resources: ["arn:aws:s3:::#{bucket}/#{Path.dirname(key)}/*"]
+      }
+    ]
+
+    {:ok, %{id: policy}} = IAM.Policy.create_policy("sync-writer", statements)
+    :ok = IAM.Policy.attach_policy(user, policy)
+    {:ok, credentials} = IAM.AccessKey.create_access_key(user)
+
+    client = %{
+      ctx.client
+      | access_key_id: credentials.access_key_id,
+        secret_access_key: credentials.secret_access_key
+    }
+
+    assert {:error, %{http_status: 403}} =
+             S3.put_object(client, bucket, "docs/race.bin", "bypass")
+
+    assert {:ok, _} = S3.put_object(client, bucket, key, "changed")
+    read = %{"scope" => writer.scope, "path" => "race.bin", "revision" => writer.revision}
+
+    assert {200, %{"key" => object, "version_id" => version}} =
+             sync_http(writer.bearer, bundle, :download, read)
+
+    assert {:ok, %{body: "initial"}} =
+             S3.get_object(client, bucket, object, %{"VersionId" => version})
+
+    replace =
+      Map.merge(stage, %{
+        "action" => "replace",
+        "path" => "race.bin",
+        "expected_revision" => writer.revision
+      })
+
+    delete = %{
+      "action" => "delete",
+      "scope" => remover.scope,
+      "path" => "race.bin",
+      "expected_revision" => remover.revision,
+      "request_id" => "remove"
+    }
+
+    results =
+      for {replica, request} <- [{writer, replace}, {remover, delete}] do
+        Task.async(fn ->
+          result = sync_http(replica.bearer, bundle, :commit, request)
+
+          assert ^result =
+                   sync_http(
+                     replica.bearer,
+                     bundle,
+                     :receipt,
+                     Map.take(request, ~w(scope request_id))
+                   )
+
+          result
+        end)
+      end
+      |> Task.await_many(60_000)
+
+    assert [{200, %{"committed" => true} = winner}, {409, %{"error" => "revision_conflict"}}] =
+             Enum.sort(results)
+
+    if winner["deleted"] do
+      assert {:error, :not_found} = Files.download(bundle, "race.bin")
+    else
+      assert {:ok, %{bytes: "changed"}} = Files.download(bundle, "race.bin")
+    end
+  end
+
+  defp sync_http(bearer, bundle, action, params) do
+    conn =
+      Plug.Test.conn(:post, "/api/gao_knowledge/sync/v1/#{bundle}/#{action}", params)
+      |> Plug.Conn.put_req_header("authorization", "Bearer " <> bearer)
+      |> Plug.Conn.put_req_header("accept", "application/json")
+      |> Plug.Conn.put_private(:phoenix_endpoint, GSMLG.AdminWeb.Endpoint)
+      |> GSMLG.AdminWeb.Router.call([])
+
+    {conn.status, Jason.decode!(conn.resp_body)}
+  end
+
+  defp staged(ctx, actor, scope, id, path, bytes, expected \\ nil) do
+    stage = %{
+      "scope" => scope,
+      "request_id" => id,
+      "sha256" => digest(bytes),
+      "size" => byte_size(bytes)
+    }
+
+    assert {:ok, %{bucket: bucket, key: key}} = Sync.request(actor, ctx.source.id, :stage, stage)
+    assert {:ok, _} = S3.put_object(ctx.client, bucket, key, bytes)
+
+    if expected do
+      Map.merge(stage, %{"action" => "replace", "path" => path, "expected_revision" => expected})
+    else
+      Map.merge(stage, %{"action" => "create", "path" => path})
+    end
+  end
+
+  defp download(bundle, scope, entry) do
+    Sync.request(@actor, bundle, :download, %{
+      "scope" => scope,
+      "path" => entry["path"],
+      "revision" => entry["revision"]
+    })
+  end
+
+  defp digest(bytes), do: Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
 
   defp scan(bundle) do
     assert {:ok, _} = Reconciler.step(bundle, force: true)

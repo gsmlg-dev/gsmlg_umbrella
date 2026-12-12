@@ -71,6 +71,20 @@ defmodule GSMLG.GaoKnowledge.State do
     end
   end
 
+  defmodule Change do
+    use Ecto.Schema
+
+    schema "gao_knowledge_changes" do
+      field(:bundle, :string)
+      field(:path, :string)
+      field(:operation_id, :string)
+      field(:head_revision, :integer)
+      field(:version_id, :string)
+      field(:digest, :string)
+      field(:size, :integer)
+    end
+  end
+
   defmodule Scan do
     use Ecto.Schema
 
@@ -78,6 +92,7 @@ defmodule GSMLG.GaoKnowledge.State do
     schema "gao_knowledge_scans" do
       field(:identity, :string)
       field(:scan_id, Ecto.UUID)
+      field(:sync_epoch, Ecto.UUID)
       field(:cursor, :string)
       field(:phase, :string, default: "idle")
       field(:completed_at, :utc_datetime_usec)

@@ -2,6 +2,9 @@
 
 Gao Knowledge serves Open Knowledge Format (OKF) bundles from embedded ExStorageService (ESS). S3 keys and object bytes, including Markdown frontmatter, are authoritative. PostgreSQL stores searchable projections and durable state for operations, scans, and external indexing. Each bundle maps to one bucket and an exact key prefix.
 
+For offline replicas, see the [sync v1 client contract](sync.md) for scoped
+credentials, signed S3 transfers, cursors, conditional writes and recovery.
+
 ## Local development library
 
 Run `devenv up` from the repository root. The `dev-server` process runs SQL migrations, prepares a persistent development ESS key and root under `.devenv/state/gao-knowledge/`, starts the local ESS listener, and creates the configured dedicated bucket with an active namespace policy. The default development bundle is `library`, backed by `gao-knowledge-library` with an empty prefix. The signed S3 endpoint is `http://127.0.0.1:9030`.

@@ -69,6 +69,7 @@ defmodule GSMLG.GaoKnowledge.Reconciler do
         update_scan(scan, %{
           phase: "idle",
           scan_id: nil,
+          sync_epoch: nil,
           cursor: nil,
           completed_at: nil,
           error: nil
@@ -120,9 +121,13 @@ defmodule GSMLG.GaoKnowledge.Reconciler do
         DateTime.diff(DateTime.utc_now(), scan.completed_at, :millisecond) >=
           Map.get(Bundle.settings(), :scan_interval_ms, 30_000)
 
-    if scan.identity != identity or (scan.phase == "idle" and (due? or opts[:force])) do
+    reset? = scan.identity != identity or is_nil(scan.sync_epoch)
+
+    if reset? or (scan.phase == "idle" and (due? or opts[:force])) do
       update_scan(scan, %{
         identity: identity,
+        sync_epoch: if(reset?, do: Ecto.UUID.generate(), else: scan.sync_epoch),
+        completed_at: unless(reset?, do: scan.completed_at),
         scan_id: Ecto.UUID.generate(),
         phase: "listing",
         cursor: nil
@@ -137,9 +142,11 @@ defmodule GSMLG.GaoKnowledge.Reconciler do
   defp advance(bundle, generation, %{phase: "listing"} = scan) do
     limit = Map.get(Bundle.settings(), :scan_page_size, 100)
 
+    mode = if is_nil(scan.completed_at), do: :bootstrap, else: :listing
+
     with {:ok, page} <- EmbeddedESS.list_page(bundle.backend, bundle.prefix, scan.cursor, limit),
          true <- page.bucket_generation == generation,
-         :ok <- observe_keys(bundle, page.keys, generation, scan.scan_id, :listing),
+         :ok <- observe_keys(bundle, page.keys, generation, scan.scan_id, mode),
          {:ok, ^generation} <- EmbeddedESS.generation(bundle.backend) do
       attrs =
         if page.next_cursor,
@@ -194,7 +201,7 @@ defmodule GSMLG.GaoKnowledge.Reconciler do
 
     keys = refresh |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
 
-    with :ok <- observe_keys(bundle, keys, generation, nil, :listing) do
+    with :ok <- observe_keys(bundle, keys, generation, nil, :commit) do
       ids = Enum.map(refresh, &elem(&1, 0))
       Repo.update_all(from(op in Operation, where: op.id in ^ids), set: [refresh: false])
       :ok

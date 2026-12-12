@@ -1,6 +1,6 @@
 defmodule GSMLG.AdminWeb.Plugs.AdminBearerAuth do
   @moduledoc """
-  Authenticates admin JSON API requests with a Guardian Bearer access token.
+  Authenticates admin JSON API requests with the required Guardian bearer token type.
   """
 
   import Plug.Conn
@@ -9,18 +9,19 @@ defmodule GSMLG.AdminWeb.Plugs.AdminBearerAuth do
 
   def init(opts), do: opts
 
-  def call(conn, _opts) do
+  def call(conn, opts) do
     case bearer_token(conn) do
       nil -> unauthorized(conn, {:unauthorized, :no_resource})
-      token -> authenticate_bearer(conn, token)
+      token -> authenticate_bearer(conn, token, Keyword.get(opts, :token_type, "access"))
     end
   end
 
-  defp authenticate_bearer(conn, token) do
-    case GSMLG.AdminWeb.Guardian.resource_from_token(token, %{"typ" => "access"}, []) do
-      {:ok, user, _claims} ->
+  defp authenticate_bearer(conn, token, token_type) do
+    case GSMLG.AdminWeb.Guardian.resource_from_token(token, %{"typ" => token_type}, []) do
+      {:ok, user, claims} ->
         conn
         |> GSMLG.AdminWeb.Guardian.Plug.put_current_resource(user)
+        |> GSMLG.AdminWeb.Guardian.Plug.put_current_claims(claims)
         |> assign(:actor, user)
 
       {:error, reason} ->
