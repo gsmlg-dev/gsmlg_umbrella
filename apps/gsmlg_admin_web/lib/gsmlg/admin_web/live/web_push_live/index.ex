@@ -50,4 +50,10 @@ defmodule GSMLG.AdminWeb.WebPushLive.Index do
   end
 
   defp page_title(:index), do: "Listing Web PUsh Subscriptions"
+
+  defp subscription_dom_id(subscription, kind) do
+    endpoint = :erlang.term_to_binary(subscription[:endpoint])
+    digest = Base.url_encode64(:crypto.hash(:sha256, endpoint), padding: false)
+    "web-push-#{kind}-#{digest}"
+  end
 end

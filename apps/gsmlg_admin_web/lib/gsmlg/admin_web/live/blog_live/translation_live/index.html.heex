@@ -1,43 +1,49 @@
 <Layouts.app flash={@flash} page_title={@page_title} active_menu="blog_list">
-  <div class="flex flex-col gap-4 p-6 w-full">
-    <div class="flex items-center justify-between">
+  <div class="flex min-w-0 flex-col gap-4 p-6 w-full">
+    <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex items-center gap-3">
         <.dm_mdi name="translate" class="w-5 h-5 text-primary" />
         <h1 class="font-semibold text-base-content">Translations</h1>
       </div>
       <div>
-        <.link navigate={~p"/blogs/#{@blog.id}"}>
-          <.dm_btn size="sm" variant="ghost">
-            &larr; Back to {@blog.title}
-          </.dm_btn>
+        <.link navigate={~p"/blogs/#{@blog.id}"} class="btn btn-ghost btn-sm">
+          &larr; Back to {@blog.title}
         </.link>
       </div>
     </div>
 
-    <div class="flex flex-col gap-2">
-      <form
-        id="correct-source-locale-form"
-        phx-submit="correct_source_locale"
-        class="flex items-center gap-3"
-      >
-        <label class="text-sm text-base-content/60">Source locale:</label>
-        <select name="locale" id="source-locale-select" class="select select-sm select-bordered">
-          <%= for locale <- GSMLG.Locale.supported() do %>
-            <option value={locale} selected={locale == @blog.source_locale}>{locale}</option>
-          <% end %>
-        </select>
-        <.dm_btn type="submit" size="sm" variant="outline">Save</.dm_btn>
-      </form>
-      <p class="text-xs text-warning">
-        Changing source locale will mark all auto-generated translations as outdated
-      </p>
-    </div>
-
-    <.dm_table
+    <.data_grid
       id="translation-table"
-      class="table-bordered [&_thead]:bg-primary [&_thead]:text-primary-content"
+      label="Translations"
       data={Enum.map(@locales, fn locale -> {locale, Map.get(@translations, locale)} end)}
     >
+      <:toolbar>
+        <div class="flex flex-col gap-2">
+          <form
+            id="correct-source-locale-form"
+            phx-submit="correct_source_locale"
+            class="flex flex-wrap items-center gap-3"
+          >
+            <label for="source-locale-select" class="text-sm text-on-surface-variant">
+              Source locale
+            </label>
+            <select
+              name="locale"
+              id="source-locale-select"
+              class="select select-sm select-bordered"
+              aria-describedby="source-locale-note"
+            >
+              <%= for locale <- GSMLG.Locale.supported() do %>
+                <option value={locale} selected={locale == @blog.source_locale}>{locale}</option>
+              <% end %>
+            </select>
+            <.dm_btn type="submit" size="sm" variant="outline">Save</.dm_btn>
+          </form>
+          <p id="source-locale-note" class="text-xs text-warning">
+            Changing source locale will mark all auto-generated translations as outdated
+          </p>
+        </div>
+      </:toolbar>
       <:col :let={{locale, _t}} label="Locale">
         <span class="font-mono text-sm">{locale}</span>
       </:col>
@@ -92,7 +98,7 @@
           <% end %>
         </div>
       </:col>
-    </.dm_table>
+    </.data_grid>
 
     <%!-- Inline edit form — shown below the table when editing --%>
     <%= for {_locale, t} <- @translations, t != nil, @editing_translation_id == t.id do %>

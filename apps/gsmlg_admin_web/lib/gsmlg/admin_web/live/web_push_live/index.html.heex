@@ -1,88 +1,110 @@
 <Layouts.app flash={@flash} page_title={@page_title} active_menu={@active_menu}>
-  <div :if={@live_action == :index} class="flex flex-col gap-4 p-6 w-full">
-    <%!-- ── Header ─────────────────────────────────────────────── --%>
-    <div class="flex items-center justify-between">
-      <div class="flex items-center gap-3">
-        <.dm_mdi name="bell-outline" class="w-5 h-5 text-primary" />
-        <h1 class="font-semibold text-base-content">Web Push Subscriptions</h1>
-        <.dm_badge variant="ghost" size="sm" class="font-mono tabular-nums">
-          {length(@web_push)}
-        </.dm_badge>
-      </div>
-      <.dm_modal>
-        <:trigger :let={dialog_id}>
-          <.dm_btn
-            variant="primary"
-            size="sm"
-            onclick={"document.getElementById('#{dialog_id}').showModal()"}
-          >
-            <.dm_mdi name="broadcast" class="w-4 h-4" /> Broadcast
-          </.dm_btn>
-        </:trigger>
-        <:title>Broadcast Message</:title>
-        <:body>
-          <.dm_form :let={f} class="flex flex-col gap-4 w-full" phx-submit="web_push_broadcast">
-            <.dm_input
-              field={f[:title]}
-              label="Title"
-              placeholder="Enter your message title"
-              variant="bordered"
-              required
-            />
-            <.dm_input
-              field={f[:content]}
-              type="textarea"
-              label="Content"
-              placeholder="Enter your message content"
-              variant="bordered"
-              required
-            />
-            <.dm_btn variant="primary" type="submit">
-              <.dm_mdi name="send-outline" class="w-4 h-4" /> Send
-            </.dm_btn>
-          </.dm_form>
-        </:body>
-      </.dm_modal>
-    </div>
-
-    <%!-- ── Table ─────────────────────────────────────────────── --%>
-    <.dm_table
-      class="table-bordered [&_thead]:bg-primary [&_thead]:text-primary-content"
+  <div :if={@live_action == :index} class="flex min-w-0 flex-col gap-4 p-6 w-full">
+    <.data_grid
+      id="web-push-subscriptions"
+      label="Web Push Subscriptions"
       data={@web_push}
+      empty_message="No web push subscriptions."
     >
-      <:col :let={t} label="Endpoint">
-        <div class="tooltip">
-          <div class="tooltip-content max-w-fit">
-            <div class="whitespace-nowrap">{t[:endpoint]}</div>
-          </div>
-          <div class="whitespace-nowrap w-auto overflow-hidden max-w-84 text-ellipsis font-mono text-xs">
-            {t[:endpoint]}
-          </div>
+      <:toolbar>
+        <div class="flex items-center gap-3">
+          <.dm_mdi name="bell-outline" class="w-5 h-5 text-primary" />
+          <h1 class="font-semibold">Web Push Subscriptions</h1>
+          <.dm_badge variant="ghost" size="sm" class="font-mono tabular-nums">
+            {length(@web_push)}
+          </.dm_badge>
         </div>
+        <.dm_modal id="web-push-broadcast-dialog">
+          <:trigger :let={dialog_id}>
+            <.dm_btn
+              variant="primary"
+              size="sm"
+              onclick={"document.getElementById('#{dialog_id}').showModal()"}
+            >
+              <.dm_mdi name="broadcast" class="w-4 h-4" /> Broadcast
+            </.dm_btn>
+          </:trigger>
+          <:title>Broadcast Message</:title>
+          <:body>
+            <.dm_form
+              :let={f}
+              id="web-push-broadcast-form"
+              class="flex flex-col gap-4 w-full"
+              phx-submit="web_push_broadcast"
+            >
+              <.dm_input
+                field={f[:title]}
+                label="Title"
+                placeholder="Enter your message title"
+                variant="bordered"
+                required
+              />
+              <.dm_input
+                field={f[:content]}
+                type="textarea"
+                label="Content"
+                placeholder="Enter your message content"
+                variant="bordered"
+                required
+              />
+              <.dm_btn variant="primary" type="submit">
+                <.dm_mdi name="send-outline" class="w-4 h-4" /> Send
+              </.dm_btn>
+            </.dm_form>
+          </:body>
+        </.dm_modal>
+      </:toolbar>
+      <:col :let={t} label="Endpoint">
+        <.dm_popover
+          id={subscription_dom_id(t, "endpoint")}
+          placement="bottom-start"
+          class="max-w-[80vw] sm:max-w-lg"
+        >
+          <:trigger :let={attrs}>
+            <button
+              type="button"
+              class="link block max-w-48 truncate rounded text-left font-mono text-xs sm:max-w-84"
+              {attrs}
+            >
+              {t[:endpoint]}
+            </button>
+          </:trigger>
+          <span class="break-all font-mono text-xs">{t[:endpoint]}</span>
+        </.dm_popover>
       </:col>
       <:col :let={t} label="Auth">
         <span class="font-mono text-xs">{t[:keys][:auth]}</span>
       </:col>
       <:col :let={t} label="p256dh">
-        <div class="tooltip">
-          <div class="tooltip-content max-w-fit">
-            <div class="whitespace-nowrap">{t[:keys][:p256dh]}</div>
-          </div>
-          <div class="whitespace-nowrap w-auto overflow-hidden max-w-64 text-ellipsis font-mono text-xs">
-            {"••••••"}
-          </div>
-        </div>
+        <.dm_popover
+          id={subscription_dom_id(t, "key")}
+          placement="bottom-start"
+          class="max-w-[80vw] sm:max-w-lg"
+        >
+          <:trigger :let={attrs}>
+            <button
+              type="button"
+              class="link rounded font-mono text-xs"
+              aria-label="Show p256dh key"
+              {attrs}
+            >
+              ••••••
+            </button>
+          </:trigger>
+          <span class="break-all font-mono text-xs">{t[:keys][:p256dh]}</span>
+        </.dm_popover>
       </:col>
       <:col :let={t} label="Expiration">
         <span class="font-mono text-xs">{t[:expiration_time]}</span>
       </:col>
-      <:col :let={t} label="">
+      <:col :let={t} label="Actions">
         <div class="flex items-center gap-1.5">
-          <.dm_modal>
+          <.dm_modal id={subscription_dom_id(t, "message-dialog")}>
             <:trigger :let={dialog_id}>
               <.dm_btn
                 size="xs"
                 variant="ghost"
+                aria-label="Send push message"
                 onclick={"document.getElementById('#{dialog_id}').showModal()"}
               >
                 <.dm_mdi name="send-outline" class="w-3.5 h-3.5" />
@@ -92,6 +114,7 @@
             <:body>
               <.dm_form
                 :let={f}
+                id={subscription_dom_id(t, "message-form")}
                 class="flex flex-col gap-4 w-full"
                 phx-submit="web_push_to_endpoint"
               >
@@ -126,6 +149,7 @@
             confirm_class="btn-error btn-sm"
             cancel_class="btn-ghost btn-sm"
             confirm_title="Attention!"
+            aria-label={dgettext("webpush", "Delete subscription")}
           >
             <.dm_mdi name="trash-can-outline" class="w-3.5 h-3.5" />
             <:confirm_action>
@@ -141,6 +165,6 @@
           </.dm_btn>
         </div>
       </:col>
-    </.dm_table>
+    </.data_grid>
   </div>
 </Layouts.app>

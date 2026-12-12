@@ -168,13 +168,32 @@ defmodule GSMLG.AdminWeb.StorageLive.IndexTest do
   } do
     {:ok, view, _html} = live(conn, ~p"/storage")
     assert_receive {:s3_list, "/current-bucket"}, 2_000
-    assert eventually(fn -> has_element?(view, "#storage-objects", "outside.txt") end)
+
+    stream =
+      "#storage-objects-grid .data-grid-viewport[tabindex='0'] #storage-objects-stream-body[phx-update='stream']"
+
+    assert eventually(fn -> has_element?(view, stream <> " > tr[id]", "outside.txt") end)
     assert render(view) =~ "3.0 KB"
+
+    Agent.update(state, fn {pid, _} -> {pid, []} end)
+    view |> element("#refresh-storage") |> render_click()
+    assert_receive {:s3_list, "/current-bucket"}, 2_000
+
+    assert eventually(fn ->
+             has_element?(
+               view,
+               "#storage-objects-grid .data-grid-state",
+               "No files in this folder"
+             )
+           end)
+
+    assert has_element?(view, stream)
+    refute has_element?(view, stream <> " > tr")
 
     Agent.update(state, fn {pid, _} -> {pid, [{"external-new.txt", 4096}]} end)
     view |> element("#refresh-storage") |> render_click()
     assert_receive {:s3_list, "/current-bucket"}, 2_000
-    assert eventually(fn -> has_element?(view, "#storage-objects", "external-new.txt") end)
+    assert eventually(fn -> has_element?(view, stream <> " > tr[id]", "external-new.txt") end)
     refute has_element?(view, "#storage-objects", "outside.txt")
     assert render(view) =~ "4.0 KB"
   end

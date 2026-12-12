@@ -518,34 +518,27 @@ defmodule GSMLG.AdminWeb.BrowserLive.Index do
           Only non-sensitive profile metadata is retained centrally.
         </p>
       </div>
-      <.empty_state
-        :if={@profiles == []}
-        id="browser-profiles-empty"
-        message="No profiles have been synchronized."
-      />
-      <div :if={@profiles != []} class="overflow-x-auto rounded-xl border border-outline-variant">
-        <table class="w-full text-left text-sm">
-          <thead class="bg-surface-container text-on-surface-variant">
-            <tr>
-              <th>Name</th><th>Backend</th><th>Runtime</th><th>Lease</th><th>Locale</th><th>
-                Policy
-              </th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-outline-variant">
-            <tr :for={profile <- @profiles} id={"browser-profile-#{profile.id}"}>
-              <td class="font-medium">
-                {profile.name}<span :if={profile.is_default} class="ml-2 text-xs text-primary">default</span>
-              </td>
-              <td>{profile.backend}</td>
-              <td><.status_badge status={profile.runtime_status} /></td>
-              <td><.status_badge status={profile.automation_status} /></td>
-              <td>{profile.locale || "—"}</td>
-              <td><.profile_policy profile={profile} /></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <.data_grid
+        id="browser-profiles-table"
+        label="Browser profiles"
+        data={@profiles}
+        row_id={&"browser-profile-#{&1.id}"}
+      >
+        <:col :let={profile} label="Name" class="font-medium">
+          {profile.name}
+          <span :if={profile.is_default} class="ml-2 text-xs text-primary">default</span>
+        </:col>
+        <:col :let={profile} label="Backend">{profile.backend}</:col>
+        <:col :let={profile} label="Runtime"><.status_badge status={profile.runtime_status} /></:col>
+        <:col :let={profile} label="Lease"><.status_badge status={profile.automation_status} /></:col>
+        <:col :let={profile} label="Locale">{profile.locale || "—"}</:col>
+        <:col :let={profile} label="Policy"><.profile_policy profile={profile} /></:col>
+        <:state :if={@profiles == []}>
+          <p id="browser-profiles-empty" class="data-grid-state" role="status">
+            No profiles have been synchronized.
+          </p>
+        </:state>
+      </.data_grid>
     </section>
     """
   end
@@ -642,45 +635,45 @@ defmodule GSMLG.AdminWeb.BrowserLive.Index do
   defp jobs(assigns) do
     ~H"""
     <section id="browser-jobs" aria-labelledby="browser-jobs-heading" class="space-y-4">
-      <div class="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h2 id="browser-jobs-heading" class="text-2xl font-semibold">Workflow jobs</h2>
-          <p class="text-on-surface-variant">
-            Durable remote executions with resumable events and artifacts.
+      <div>
+        <h2 id="browser-jobs-heading" class="text-2xl font-semibold">Workflow jobs</h2>
+        <p class="text-on-surface-variant">
+          Durable remote executions with resumable events and artifacts.
+        </p>
+      </div>
+      <.data_grid
+        id="browser-jobs-table"
+        label="Workflow jobs"
+        data={@jobs}
+        row_id={&"browser-job-#{&1.id}"}
+      >
+        <:toolbar>
+          <div class="data-grid-toolbar-actions ml-auto">
+            <.link
+              id="browser-new-job"
+              navigate={~p"/browser/jobs/new"}
+              class="btn btn-primary btn-sm"
+            >
+              New job
+            </.link>
+          </div>
+        </:toolbar>
+        <:col :let={job} label="Workflow">
+          <.link
+            navigate={~p"/browser/jobs/#{job.id}"}
+            class="link font-medium"
+          >{job.workflow} v{job.workflow_version}</.link>
+        </:col>
+        <:col :let={job} label="Status"><.status_badge status={job.status} /></:col>
+        <:col :let={job} label="Phase">{job.phase || "—"}</:col>
+        <:col :let={job} label="Attempt">{job.attempt}</:col>
+        <:col :let={job} label="Updated">{format_datetime(job.updated_at)}</:col>
+        <:state :if={@jobs == []}>
+          <p id="browser-jobs-empty" class="data-grid-state" role="status">
+            No browser jobs for this account.
           </p>
-        </div>
-        <.link navigate={~p"/browser/jobs/new"}><.dm_btn id="browser-new-job" variant="primary">
-          New job
-        </.dm_btn></.link>
-      </div>
-      <.empty_state
-        :if={@jobs == []}
-        id="browser-jobs-empty"
-        message="No browser jobs for this account."
-      />
-      <div :if={@jobs != []} class="overflow-x-auto rounded-xl border border-outline-variant">
-        <table class="w-full text-left text-sm">
-          <thead class="bg-surface-container text-on-surface-variant">
-            <tr>
-              <th>Workflow</th><th>Status</th><th>Phase</th><th>Attempt</th><th>Updated</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-outline-variant">
-            <tr :for={job <- @jobs} id={"browser-job-#{job.id}"}>
-              <td>
-                <.link
-                  navigate={~p"/browser/jobs/#{job.id}"}
-                  class="font-medium text-primary hover:underline"
-                >{job.workflow} v{job.workflow_version}</.link>
-              </td>
-              <td><.status_badge status={job.status} /></td>
-              <td>{job.phase || "—"}</td>
-              <td>{job.attempt}</td>
-              <td>{format_datetime(job.updated_at)}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+        </:state>
+      </.data_grid>
     </section>
     """
   end

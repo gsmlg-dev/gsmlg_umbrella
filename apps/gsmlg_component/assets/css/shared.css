@@ -12,3 +12,17 @@
 
 @import "./github-markdown.css";
 @import "highlight.js/styles/github.css";
+
+.data-grid > .data-grid-viewport {
+  max-block-size: min(64dvh, 48rem);
+}
+
+.data-grid > .data-grid-viewport:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+/* LiveView streams keep their row count in the DOM between server patches. */
+.data-grid:has(> .data-grid-viewport tbody[phx-update="stream"] > tr) > .data-grid-stream-empty {
+  display: none;
+}

@@ -1,10 +1,14 @@
 <Layouts.app flash={@flash} page_title={@page_title} active_menu={@active_menu}>
-  <div :if={@live_action == :index} class="container flex flex-col gap-2 mt-4 w-full">
-    <div class="mx-4 my-2 flex flex-row justify-end"></div>
-    <.dm_table
-      class="table-bordered [&_thead]:bg-primary [&_thead]:text-primary-content"
+  <div :if={@live_action == :index} class="flex min-w-0 flex-col gap-4 p-6 w-full">
+    <.data_grid
+      id="user-tokens"
+      label={dgettext("user.token", "User Tokens")}
       data={@user_tokens}
+      empty_message={dgettext("user.token", "No user tokens found.")}
     >
+      <:toolbar>
+        <h1 class="font-semibold">{dgettext("user.token", "User Tokens")}</h1>
+      </:toolbar>
       <:col :let={t} label="Aud">
         {t.aud}
       </:col>
@@ -24,18 +28,18 @@
         {t.claims |> Map.get("nbf") |> DateTime.from_unix!() |> DateTime.to_iso8601()}
       </:col>
 
-      <:col :let={t} label="">
+      <:col :let={t} label={dgettext("user.token", "Actions")}>
         <div class="flex gap-2">
-          <.link class="btn btn-info" patch={~p"/user_tokens/#{t.jti}"}>
+          <.link class="btn btn-info btn-sm" patch={~p"/user_tokens/#{t.jti}"}>
             Show
           </.link>
-          <.link class="btn btn-warning" patch={~p"/user_tokens/#{t.jti}/edit"}>
+          <.link class="btn btn-warning btn-sm" patch={~p"/user_tokens/#{t.jti}/edit"}>
             Edit
           </.link>
           <.dm_btn
             id={"id-del-#{t.jti}"}
             confirm={dgettext("user.token", "Do you want to remove this token ?")}
-            class="btn-error"
+            class="btn-error btn-sm"
             confirm_class="btn-error btn-sm"
             cancel_class="btn-ghost btn-sm"
             confirm_title="Attention!"
@@ -54,7 +58,7 @@
           </.dm_btn>
         </div>
       </:col>
-    </.dm_table>
+    </.data_grid>
   </div>
 
   <div

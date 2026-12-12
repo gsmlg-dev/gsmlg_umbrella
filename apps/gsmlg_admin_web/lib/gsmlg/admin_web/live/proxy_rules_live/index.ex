@@ -488,13 +488,11 @@ defmodule GSMLG.AdminWeb.ProxyRulesLive.Index do
 
         <section class="space-y-4" aria-labelledby="proxy-rules-artifacts-heading">
           <h2 id="proxy-rules-artifacts-heading" class="text-2xl font-semibold">Artifacts</h2>
-          <.dm_card id="proxy-rules-artifacts" variant="bordered">
-            <.dm_table
-              :if={@state.artifacts != []}
+          <div id="proxy-rules-artifacts">
+            <.data_grid
               id="proxy-rules-artifacts-table"
+              label="Artifacts"
               data={@state.artifacts}
-              border
-              hover
             >
               <:col :let={artifact} label="List">{artifact.list_label}</:col>
               <:col :let={artifact} label="Format">{artifact.format_label}</:col>
@@ -514,21 +512,19 @@ defmodule GSMLG.AdminWeb.ProxyRulesLive.Index do
               <:col :let={artifact} label="Download">
                 <a
                   href={artifact.url}
-                  class="text-primary underline-offset-4 hover:underline"
+                  class="link"
                   aria-label={"Download #{artifact.list_label} #{artifact.format_label}"}
                 >
                   Download
                 </a>
               </:col>
-            </.dm_table>
-            <p
-              :if={@state.artifacts == []}
-              id="proxy-rules-artifacts-empty"
-              class="text-sm text-on-surface-variant"
-            >
-              No artifacts have been published.
-            </p>
-          </.dm_card>
+              <:state :if={@state.artifacts == []}>
+                <p id="proxy-rules-artifacts-empty" class="data-grid-state" role="status">
+                  No artifacts have been published.
+                </p>
+              </:state>
+            </.data_grid>
+          </div>
         </section>
 
         <section class="space-y-4" aria-labelledby="proxy-rules-diagnostics-heading">

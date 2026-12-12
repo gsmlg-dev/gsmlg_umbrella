@@ -26,7 +26,12 @@ defmodule GSMLG.AdminWeb.ComponentsLive.CommandResults do
   def render(assigns) do
     ~H"""
     <div>
-      <.dm_table class="table table-zebra" data={@command_results}>
+      <.data_grid
+        id="command-results"
+        label="Command results"
+        data={@command_results}
+        empty_message="No command results yet."
+      >
         <:col :let={t} label="Commander">
           {t.commander}
         </:col>
@@ -37,11 +42,9 @@ defmodule GSMLG.AdminWeb.ComponentsLive.CommandResults do
           {t.code}
         </:col>
         <:col :let={t} label="Output">
-          <pre class="bg-black text-white overflow-auto">
-            <%= t.output %>
-            </pre>
+          <pre class="whitespace-pre-wrap break-words">{t.output}</pre>
         </:col>
-      </.dm_table>
+      </.data_grid>
     </div>
     """
   end

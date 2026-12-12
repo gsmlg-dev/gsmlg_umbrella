@@ -243,41 +243,30 @@ defmodule GSMLG.AdminWeb.CaddyLive.MetricsLive do
             </div>
           </div>
 
-          <div
-            :if={map_size(@metrics.reverse_proxy_upstreams_healthy) > 0}
-            class="card bg-base-100 shadow mt-6"
-          >
-            <div class="card-body">
-              <h2 class="card-title">
-                <.dm_mdi name="server" class="size-5" /> Upstream Health
-              </h2>
-              <div class="overflow-x-auto">
-                <table class="table table-zebra">
-                  <thead>
-                    <tr>
-                      <th>Upstream</th>
-                      <th>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <%= for {labels, value} <- @metrics.reverse_proxy_upstreams_healthy do %>
-                      <tr>
-                        <td><code class="text-sm">{Map.get(labels, :upstream, "unknown")}</code></td>
-                        <td>
-                          <div class={[
-                            "badge",
-                            value == 1 && "badge-success",
-                            value == 0 && "badge-error"
-                          ]}>
-                            {if value == 1, do: "Healthy", else: "Unhealthy"}
-                          </div>
-                        </td>
-                      </tr>
-                    <% end %>
-                  </tbody>
-                </table>
-              </div>
-            </div>
+          <div :if={map_size(@metrics.reverse_proxy_upstreams_healthy) > 0} class="mt-6">
+            <.data_grid
+              id="caddy-upstream-health"
+              label="Upstream health"
+              data={Map.to_list(@metrics.reverse_proxy_upstreams_healthy)}
+            >
+              <:toolbar>
+                <h2 class="flex items-center gap-2 font-semibold">
+                  <.dm_mdi name="server" class="size-5" /> Upstream Health
+                </h2>
+              </:toolbar>
+              <:col :let={{labels, _value}} label="Upstream">
+                <code class="text-sm">{Map.get(labels, :upstream, "unknown")}</code>
+              </:col>
+              <:col :let={{_labels, value}} label="Status">
+                <span class={[
+                  "badge",
+                  value == 1 && "badge-success",
+                  value == 0 && "badge-error"
+                ]}>
+                  {if value == 1, do: "Healthy", else: "Unhealthy"}
+                </span>
+              </:col>
+            </.data_grid>
           </div>
 
           <div :if={@show_raw} class="card bg-base-100 shadow mt-6">

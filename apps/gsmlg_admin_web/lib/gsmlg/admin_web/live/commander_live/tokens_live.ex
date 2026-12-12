@@ -59,118 +59,74 @@ defmodule GSMLG.AdminWeb.CommanderLive.TokensLive do
           </p>
         </div>
 
-        <div class="mb-4">
-          <.link
-            patch={~p"/commander/tokens/new"}
-            class="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors"
-          >
-            <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M12 4v16m8-8H4"
-              />
-            </svg>
-            Generate New Token
-          </.link>
-        </div>
-
-        <div class="bg-white dark:bg-gray-800 shadow-md rounded-lg overflow-hidden">
-          <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-            <thead class="bg-gray-50 dark:bg-gray-700">
-              <tr>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
-                  Name
-                </th>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
-                  Created
-                </th>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
-                  Last Used
-                </th>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
-                  Status
-                </th>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
-                  Actions
-                </th>
-              </tr>
-            </thead>
-            <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
-              <%= for token <- @tokens do %>
-                <tr class="hover:bg-gray-50 dark:hover:bg-gray-700">
-                  <td class="px-6 py-4 whitespace-nowrap">
-                    <div class="flex items-center">
-                      <div>
-                        <div class="text-sm font-medium text-gray-900 dark:text-white">
-                          {token.name}
-                        </div>
-                        <div class="text-sm text-gray-500 dark:text-gray-400 font-mono">
-                          {token.token_prefix}...
-                        </div>
-                      </div>
-                    </div>
-                  </td>
-                  <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                    {format_date(token.created_at)}
-                  </td>
-                  <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                    {format_last_used(token.last_used_at)}
-                  </td>
-                  <td class="px-6 py-4 whitespace-nowrap">
-                    <.status_badge status={Token.status(token)} />
-                  </td>
-                  <td class="px-6 py-4 whitespace-nowrap text-sm">
-                    <div class="flex space-x-2">
-                      <button
-                        phx-click="view_token"
-                        phx-value-id={token.id}
-                        class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
-                      >
-                        View
-                      </button>
-                      <%= unless token.revoked do %>
-                        <button
-                          phx-click="regenerate_token"
-                          phx-value-id={token.id}
-                          class="text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300"
-                          data-confirm="Are you sure you want to regenerate this token? The old token value will be invalidated."
-                        >
-                          Regenerate
-                        </button>
-                        <button
-                          phx-click="revoke_token"
-                          phx-value-id={token.id}
-                          class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
-                          data-confirm="Are you sure you want to revoke this token? Connected agents will be disconnected."
-                        >
-                          Revoke
-                        </button>
-                      <% else %>
-                        <button
-                          phx-click="delete_token"
-                          phx-value-id={token.id}
-                          class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
-                          data-confirm="Are you sure you want to permanently delete this token?"
-                        >
-                          Delete
-                        </button>
-                      <% end %>
-                    </div>
-                  </td>
-                </tr>
+        <.data_grid
+          id="commander-tokens"
+          label="Agent tokens"
+          data={@tokens}
+          row_id={fn token -> "commander-token-#{token.id}" end}
+          empty_message="No tokens found. Generate a new token to get started."
+        >
+          <:toolbar>
+            <.link patch={~p"/commander/tokens/new"} class="btn btn-primary btn-sm">
+              <.dm_mdi name="plus" class="size-4" /> Generate New Token
+            </.link>
+          </:toolbar>
+          <:col :let={token} label="Name" class="whitespace-nowrap">
+            <div class="font-medium">{token.name}</div>
+            <div class="text-on-surface-variant font-mono">{token.token_prefix}...</div>
+          </:col>
+          <:col :let={token} label="Created" class="whitespace-nowrap text-on-surface-variant">
+            {format_date(token.created_at)}
+          </:col>
+          <:col :let={token} label="Last Used" class="whitespace-nowrap text-on-surface-variant">
+            {format_last_used(token.last_used_at)}
+          </:col>
+          <:col :let={token} label="Status">
+            <.status_badge status={Token.status(token)} />
+          </:col>
+          <:col :let={token} label="Actions">
+            <div class="flex gap-1 whitespace-nowrap">
+              <button
+                type="button"
+                phx-click="view_token"
+                phx-value-id={token.id}
+                class="btn btn-ghost btn-sm"
+              >
+                View
+              </button>
+              <%= unless token.revoked do %>
+                <button
+                  type="button"
+                  phx-click="regenerate_token"
+                  phx-value-id={token.id}
+                  class="btn btn-ghost btn-sm"
+                  data-confirm="Are you sure you want to regenerate this token? The old token value will be invalidated."
+                >
+                  Regenerate
+                </button>
+                <button
+                  type="button"
+                  phx-click="revoke_token"
+                  phx-value-id={token.id}
+                  class="btn btn-ghost btn-sm text-error"
+                  data-confirm="Are you sure you want to revoke this token? Connected agents will be disconnected."
+                >
+                  Revoke
+                </button>
+              <% else %>
+                <button
+                  type="button"
+                  phx-click="delete_token"
+                  phx-value-id={token.id}
+                  class="btn btn-ghost btn-sm text-error"
+                  data-confirm="Are you sure you want to permanently delete this token?"
+                >
+                  Delete
+                </button>
               <% end %>
-              <%= if Enum.empty?(@tokens) do %>
-                <tr>
-                  <td colspan="5" class="px-6 py-12 text-center text-gray-500 dark:text-gray-400">
-                    No tokens found. Generate a new token to get started.
-                  </td>
-                </tr>
-              <% end %>
-            </tbody>
-          </table>
-        </div>
+            </div>
+          </:col>
+        </.data_grid>
 
         <%= if @show_modal == :new do %>
           <.modal id="new-token-modal" show on_cancel={JS.patch(~p"/commander/tokens")}>

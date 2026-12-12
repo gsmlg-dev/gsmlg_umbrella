@@ -1,16 +1,17 @@
 <Layouts.app flash={@flash} page_title={@page_title} active_menu={@active_menu}>
-  <div :if={@live_action == :index} class="container flex flex-col gap-2 mt-4 w-full">
-    <div class="mx-4 my-2 flex flex-row justify-between items-center">
-      <h2 class="text-2xl text-primary">API Providers</h2>
-      <.link class="btn btn-primary" patch={~p"/api_providers/new"}>
-        New Provider
-      </.link>
-    </div>
-
-    <.dm_table
-      class="table-bordered [&_thead]:bg-primary [&_thead]:text-primary-content"
+  <div :if={@live_action == :index} class="flex min-w-0 flex-col gap-4 p-6 w-full">
+    <.data_grid
+      id="api-providers"
+      label="API Providers"
       data={@providers}
+      empty_message="No API providers configured."
     >
+      <:toolbar>
+        <h1 class="font-semibold">API Providers</h1>
+        <.link class="btn btn-primary btn-sm" patch={~p"/api_providers/new"}>
+          New Provider
+        </.link>
+      </:toolbar>
       <:col :let={p} label="Provider">{p.provider}</:col>
       <:col :let={p} label="Name">{p.name}</:col>
       <:col :let={p} label="Auth Type">{p.auth_type}</:col>
@@ -22,7 +23,7 @@
       <:col :let={p} label="Updated">
         {p.updated_at |> NaiveDateTime.to_string() |> String.slice(0, 19)}
       </:col>
-      <:col :let={p} label="">
+      <:col :let={p} label="Actions">
         <div class="flex gap-2">
           <.link class="btn btn-info btn-sm" patch={~p"/api_providers/#{p.id}"}>
             Show
@@ -52,7 +53,7 @@
           </.dm_btn>
         </div>
       </:col>
-    </.dm_table>
+    </.data_grid>
   </div>
 
   <div

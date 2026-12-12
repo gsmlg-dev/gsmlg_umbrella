@@ -6,6 +6,7 @@ defmodule GSMLG.Component do
   defmacro __using__([]) do
     quote do
       import GSMLG.Component.Admin
+      import GSMLG.Component.DataGrid
       import GSMLG.Component.Github
       import GSMLG.Component.Markdown
       import GSMLG.Component.Static.Logo

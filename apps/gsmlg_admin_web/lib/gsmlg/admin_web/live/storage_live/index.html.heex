@@ -40,41 +40,16 @@
             {@bucket || "S3"}/{@prefix}
           </p>
         </div>
-        <div class="flex w-full lg:w-auto flex-wrap items-center gap-2 min-w-0">
-          <form
-            id="storage-search"
-            phx-submit="search"
-            class="flex flex-1 basis-64 min-w-0 items-center gap-2"
-          >
-            <input
-              type="search"
-              name="search"
-              value={@search}
-              placeholder="Search object keys..."
-              class="input input-sm input-bordered min-w-0 flex-1"
-              aria-label="Search object keys"
-            />
-            <.dm_btn type="submit" size="sm" variant="ghost">Search</.dm_btn>
-          </form>
-          <.dm_btn
-            id="toggle-storage-upload"
-            size="sm"
-            variant="ghost"
-            phx-click="toggle_upload"
-            disabled={is_nil(@backend_id)}
-          >
-            Upload
-          </.dm_btn>
-          <.dm_btn
-            id="refresh-storage"
-            size="sm"
-            variant="primary"
-            phx-click="refresh"
-            disabled={@loading}
-          >
-            <.dm_mdi name="refresh" class="w-4 h-4" /> Refresh
-          </.dm_btn>
-        </div>
+        <.dm_btn
+          id="toggle-storage-upload"
+          type="button"
+          size="sm"
+          variant="ghost"
+          phx-click="toggle_upload"
+          disabled={is_nil(@backend_id)}
+        >
+          Upload
+        </.dm_btn>
       </div>
 
       <form
@@ -179,22 +154,50 @@
         Last refreshed: {Calendar.strftime(@refreshed_at, "%Y-%m-%d %H:%M:%S UTC")}
       </p>
 
-      <div class="overflow-x-auto shrink-0">
-        <.dm_table
+      <div class="shrink-0">
+        <.data_grid
           id="storage-objects"
+          label="Storage files"
           data={@streams.objects}
           stream
           compact
-          zebra
-          hover
-          class="w-full min-w-[48rem] [&_thead]:table-header-group"
+          class="min-w-[48rem]"
         >
+          <:toolbar>
+            <form
+              id="storage-search"
+              phx-submit="search"
+              class="data-grid-toolbar-query flex flex-1 basis-64 min-w-0 items-center gap-2"
+            >
+              <input
+                type="search"
+                name="search"
+                value={@search}
+                placeholder="Search object keys..."
+                class="input input-sm input-bordered min-w-0 flex-1"
+                aria-label="Search object keys"
+              />
+              <.dm_btn type="submit" size="sm" variant="ghost">Search</.dm_btn>
+            </form>
+            <div class="data-grid-toolbar-actions">
+              <.dm_btn
+                id="refresh-storage"
+                type="button"
+                size="sm"
+                variant="ghost"
+                phx-click="refresh"
+                disabled={@loading}
+              >
+                <.dm_mdi name="refresh" class="size-4" /> Refresh
+              </.dm_btn>
+            </div>
+          </:toolbar>
           <:col :let={object} label="Object Key" class="min-w-64 font-mono text-xs break-all">
             <.link
               navigate={
                 ~p"/storage/#{Inventory.encode_key(object.key)}?#{%{backend: @backend_id}}"
               }
-              class="text-primary hover:underline"
+              class="link"
             >
               {object.key}
             </.link>
@@ -234,29 +237,31 @@
               </:confirm_action>
             </.dm_btn>
           </:col>
-        </.dm_table>
-      </div>
-      <p
-        :if={@files_result && @files_result.total == 0 && !@loading && !@error}
-        class="text-sm text-base-content/50 py-8 text-center shrink-0"
-      >
-        No files in this folder
-      </p>
-      <div
-        :if={@files_result && @files_result.total_pages > 1}
-        class="flex shrink-0 flex-wrap justify-center items-center gap-3"
-      >
-        <.link
-          :if={@page > 1}
-          patch={~p"/storage?#{filter_params(assigns, page: @page - 1)}"}
-          class="btn btn-ghost btn-sm"
-        >Previous</.link>
-        <span class="text-sm">Page {@page} of {@files_result.total_pages}</span>
-        <.link
-          :if={@page < @files_result.total_pages}
-          patch={~p"/storage?#{filter_params(assigns, page: @page + 1)}"}
-          class="btn btn-ghost btn-sm"
-        >Next</.link>
+          <:state :if={@files_result && @files_result.total == 0 && !@loading && !@error}>
+            <p class="data-grid-state" role="status">No files in this folder</p>
+          </:state>
+          <:pagination :if={@files_result && @files_result.total_pages > 1}>
+            <span class="data-grid-pagination-summary">
+              Page {@page} of {@files_result.total_pages}
+            </span>
+            <nav aria-label="Storage pages" class="flex items-center gap-2">
+              <.link
+                :if={@page > 1}
+                patch={~p"/storage?#{filter_params(assigns, page: @page - 1)}"}
+                class="btn btn-ghost btn-sm"
+              >
+                Previous
+              </.link>
+              <.link
+                :if={@page < @files_result.total_pages}
+                patch={~p"/storage?#{filter_params(assigns, page: @page + 1)}"}
+                class="btn btn-ghost btn-sm"
+              >
+                Next
+              </.link>
+            </nav>
+          </:pagination>
+        </.data_grid>
       </div>
     </div>
   </div>
