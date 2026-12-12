@@ -90,9 +90,10 @@ defmodule Toml.Test.TransformTest do
     ]
 
     assert {:ok, result} = Toml.decode(input, keys: :atoms, transforms: transforms)
-    assert is_list(result[:servers])
-    assert [%Server{name: :alpha, ip: {192, 168, 1, 1}} | _] = result[:servers]
-    alpha = result[:servers] |> List.first()
-    assert [8080, 8081] = alpha.ports
+
+    assert Enum.sort_by(result[:servers], & &1.name) == [
+             %Server{name: :alpha, ip: {192, 168, 1, 1}, ports: [8080, 8081]},
+             %Server{name: :beta, ip: {192, 168, 1, 2}, ports: [8082, 8083]}
+           ]
   end
 end
