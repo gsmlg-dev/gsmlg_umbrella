@@ -10,6 +10,9 @@ defmodule GSMLG.Telemetry.Metrics do
   require Logger
   alias Telemetry.Metrics
 
+  @raw_history_limit 1_000
+  @recent_activity_window_ms 60_000
+
   defp default_metrics do
     [
       # Phoenix metrics
@@ -104,7 +107,14 @@ defmodule GSMLG.Telemetry.Metrics do
     ]
   end
 
-  defstruct [:metrics, :ets_table, :config]
+  defstruct [
+    :metrics,
+    :ets_table,
+    history: :queue.new(),
+    history_size: 0,
+    activity: :queue.new(),
+    activity_count: 0
+  ]
 
   @doc """
   Start the metrics collector.
@@ -124,17 +134,17 @@ defmodule GSMLG.Telemetry.Metrics do
   end
 
   @doc """
-  Get all current metrics.
+  Get cumulative metric values and up to the 1,000 most recent raw events.
   """
-  @spec get_metrics() :: [map()]
+  @spec get_metrics() :: [{tuple(), term()}]
   def get_metrics do
     GenServer.call(__MODULE__, :get_metrics)
   end
 
   @doc """
-  Get metrics for a specific event name.
+  Get retained raw events for a specific event name.
   """
-  @spec get_metrics([atom()]) :: [map()]
+  @spec get_metrics([atom()]) :: [[{[atom()], integer()} | map()]]
   def get_metrics(event_name) do
     GenServer.call(__MODULE__, {:get_metrics, event_name})
   end
@@ -170,40 +180,61 @@ defmodule GSMLG.Telemetry.Metrics do
     # Initialize metrics
     metrics = initialize_metrics(config)
 
-    {:ok, %__MODULE__{metrics: metrics, ets_table: ets_table, config: config}}
+    {:ok, %__MODULE__{metrics: metrics, ets_table: ets_table}}
   end
 
   @impl true
   def handle_cast({:record_event, event_name, measurements, metadata}, state) do
-    store_event_metrics(event_name, measurements, metadata, state)
+    timestamp = System.system_time(:millisecond)
+    recorded_at = System.monotonic_time(:millisecond)
+
+    event = %{
+      event_name: event_name,
+      measurements: measurements,
+      metadata: metadata,
+      timestamp: timestamp
+    }
+
+    update_aggregated_metrics(state.ets_table, event)
+
+    state =
+      state
+      |> store_raw_event(recorded_at, {{event_name, timestamp}, event})
+      |> record_activity(recorded_at)
+
     {:noreply, state}
   end
 
   @impl true
   def handle_cast(:reset_metrics, state) do
     :ets.delete_all_objects(state.ets_table)
-    {:noreply, state}
+
+    {:noreply,
+     %{state | history: :queue.new(), history_size: 0, activity: :queue.new(), activity_count: 0}}
   end
 
   @impl true
   def handle_call(:get_metrics, _from, state) do
-    metrics = :ets.tab2list(state.ets_table)
+    raw_events = Enum.map(:queue.to_list(state.history), fn {_recorded_at, event} -> event end)
+    metrics = :ets.tab2list(state.ets_table) ++ raw_events
     {:reply, metrics, state}
   end
 
   @impl true
   def handle_call({:get_metrics, event_name}, _from, state) do
-    pattern = {{event_name, :_}, :_}
-
     metrics =
-      :ets.select(state.ets_table, [{pattern, [], [[{:element, 1, :"$_"}, {:element, 2, :"$_"}]]}])
+      for {_recorded_at, {{^event_name, _timestamp} = key, event}} <-
+            :queue.to_list(state.history),
+          do: [key, event]
 
     {:reply, metrics, state}
   end
 
   @impl true
   def handle_call(:get_summary, _from, state) do
-    summary = calculate_summary(state)
+    cutoff = System.monotonic_time(:millisecond) - @recent_activity_window_ms
+    state = prune_activity(state, cutoff)
+    summary = calculate_summary(state, cutoff)
     {:reply, summary, state}
   end
 
@@ -263,29 +294,56 @@ defmodule GSMLG.Telemetry.Metrics do
     end
   end
 
-  defp store_event_metrics(event_name, measurements, metadata, state) do
-    timestamp = System.system_time(:millisecond)
-    event_key = {event_name, timestamp}
-
-    # Store raw event data
-    event_data = %{
-      event_name: event_name,
-      measurements: measurements,
-      metadata: metadata,
-      timestamp: timestamp
-    }
-
-    :ets.insert(state.ets_table, {event_key, event_data})
-
-    # Update aggregated metrics
-    update_aggregated_metrics(event_name, measurements, metadata, state)
+  defp store_raw_event(%{history_size: @raw_history_limit} = state, recorded_at, event) do
+    history = :queue.in({recorded_at, event}, :queue.drop(state.history))
+    %{state | history: history}
   end
 
-  defp update_aggregated_metrics(event_name, measurements, metadata, state) do
+  defp store_raw_event(state, recorded_at, event) do
+    history = :queue.in({recorded_at, event}, state.history)
+    %{state | history: history, history_size: state.history_size + 1}
+  end
+
+  defp record_activity(state, recorded_at) do
+    state = prune_activity(state, recorded_at - @recent_activity_window_ms)
+
+    # Count every event, coalescing timestamps independently of raw event retention.
+    activity =
+      case :queue.peek_r(state.activity) do
+        {:value, {^recorded_at, count}} ->
+          :queue.in({recorded_at, count + 1}, :queue.drop_r(state.activity))
+
+        _other ->
+          :queue.in({recorded_at, 1}, state.activity)
+      end
+
+    %{state | activity: activity, activity_count: state.activity_count + 1}
+  end
+
+  defp prune_activity(state, cutoff) do
+    case :queue.peek(state.activity) do
+      {:value, {recorded_at, count}} when recorded_at < cutoff ->
+        activity = :queue.drop(state.activity)
+
+        prune_activity(
+          %{state | activity: activity, activity_count: state.activity_count - count},
+          cutoff
+        )
+
+      _other ->
+        state
+    end
+  end
+
+  defp update_aggregated_metrics(table, %{
+         event_name: event_name,
+         measurements: measurements,
+         metadata: metadata,
+         timestamp: timestamp
+       }) do
     # Count events
     count_key = {:count, event_name}
-    current_count = :ets.lookup_element(state.ets_table, count_key, 2, 0)
-    :ets.insert(state.ets_table, {count_key, current_count + 1})
+    :ets.update_counter(table, count_key, 1, {count_key, 0})
 
     # Sum duration measurements
     Enum.each(measurements, fn
@@ -293,8 +351,8 @@ defmodule GSMLG.Telemetry.Metrics do
         if String.contains?(Atom.to_string(key), "duration") or
              String.contains?(Atom.to_string(key), "time") do
           sum_key = {:sum, event_name, key}
-          current_sum = :ets.lookup_element(state.ets_table, sum_key, 2, 0)
-          :ets.insert(state.ets_table, {sum_key, current_sum + value})
+          current_sum = :ets.lookup_element(table, sum_key, 2, 0)
+          :ets.insert(table, {sum_key, current_sum + value})
         end
 
       _ ->
@@ -305,125 +363,67 @@ defmodule GSMLG.Telemetry.Metrics do
     Enum.each(measurements, fn {key, value} ->
       last_key = {:last, event_name, key}
 
-      :ets.insert(
-        state.ets_table,
-        {last_key, %{value: value, timestamp: System.system_time(:millisecond)}}
-      )
+      :ets.insert(table, {last_key, %{value: value, timestamp: timestamp}})
     end)
 
     # Track error counts
     if metadata[:status] == :error or metadata[:kind] do
       error_key = {:error_count, event_name}
-      current_error_count = :ets.lookup_element(state.ets_table, error_key, 2, 0)
-      :ets.insert(state.ets_table, {error_key, current_error_count + 1})
+      :ets.update_counter(table, error_key, 1, {error_key, 0})
     end
   end
 
-  defp calculate_summary(state) do
-    %{
-      total_events: calculate_total_events(state),
-      top_events: calculate_top_events(state),
-      error_rates: calculate_error_rates(state),
-      average_durations: calculate_average_durations(state),
-      recent_activity: calculate_recent_activity(state)
-    }
-  end
+  defp calculate_summary(state, cutoff) do
+    {counts, errors, duration_sums} =
+      :ets.foldl(
+        fn
+          {{:count, event_name}, count}, {counts, errors, sums} ->
+            {Map.put(counts, event_name, count), errors, sums}
 
-  defp calculate_total_events(state) do
-    count_pattern = {{:count, :_}, :_}
-    counts = :ets.select(state.ets_table, [{count_pattern, [], [{:element, 2, :"$_"}]}])
-    Enum.sum(counts)
-  end
+          {{:error_count, event_name}, count}, {counts, errors, sums} ->
+            {counts, Map.put(errors, event_name, count), sums}
 
-  defp calculate_top_events(state) do
-    count_pattern = {{:count, :"$1"}, :"$2"}
-    top_events = :ets.select(state.ets_table, [{count_pattern, [], [{{:"$1", :"$2"}}]}])
+          {{:sum, event_name, measurement}, sum}, {counts, errors, sums} ->
+            sums = Map.update(sums, event_name, [{measurement, sum}], &[{measurement, sum} | &1])
+            {counts, errors, sums}
 
-    Enum.sort(top_events, fn {_, count1}, {_, count2} -> count1 >= count2 end)
-    |> Enum.take(10)
-  end
+          {{:last, _event_name, _measurement}, _value}, summary ->
+            summary
+        end,
+        {%{}, %{}, %{}},
+        state.ets_table
+      )
 
-  defp calculate_error_rates(state) do
-    # Calculate error rates for each event type
-    event_names = get_unique_event_names(state)
-
-    Enum.map(event_names, fn event_name ->
-      total_count = :ets.lookup_element(state.ets_table, {:count, event_name}, 2, 0)
-      error_count = :ets.lookup_element(state.ets_table, {:error_count, event_name}, 2, 0)
-
-      error_rate =
-        if total_count > 0 do
-          error_count / total_count * 100
-        else
-          0
-        end
-
-      {event_name, %{total_count: total_count, error_count: error_count, error_rate: error_rate}}
-    end)
-    |> Enum.sort(fn {_, %{error_rate: rate1}}, {_, %{error_rate: rate2}} -> rate1 >= rate2 end)
-  end
-
-  defp calculate_average_durations(state) do
-    # Calculate average durations for events with duration measurements
-    event_names = get_unique_event_names(state)
-
-    Enum.map(event_names, fn event_name ->
-      # Look for sum and count for duration measurements
-      duration_sum_pattern = {{:sum, event_name, :"$1"}, :"$2"}
-
-      duration_sums =
-        :ets.select(state.ets_table, [{duration_sum_pattern, [], [{{:"$1", :"$2"}}]}])
-
-      count = :ets.lookup_element(state.ets_table, {:count, event_name}, 2, 0)
-
-      avg_durations =
-        Enum.map(duration_sums, fn {measurement_name, sum} ->
-          average = if count > 0, do: sum / count, else: 0
-          {measurement_name, average}
-        end)
-
-      if length(avg_durations) > 0 do
-        {event_name, avg_durations}
+    error_rates =
+      for {event_name, total_count} <- counts do
+        error_count = Map.get(errors, event_name, 0)
+        rate = error_count / total_count * 100
+        {event_name, %{total_count: total_count, error_count: error_count, error_rate: rate}}
       end
-    end)
-    |> Enum.filter(& &1)
-  end
 
-  defp calculate_recent_activity(state) do
-    # Get recent events from the last minute
-    now = System.system_time(:millisecond)
-    one_minute_ago = now - 60_000
-
-    recent_pattern = {{:"$1", :"$2"}, :"$3"}
+    average_durations =
+      for {event_name, measurements} <- duration_sums do
+        count = Map.fetch!(counts, event_name)
+        averages = Enum.map(measurements, fn {measurement, sum} -> {measurement, sum / count} end)
+        {event_name, averages}
+      end
 
     recent_events =
-      :ets.select(state.ets_table, [
-        {
-          recent_pattern,
-          [{:andalso, {:is_tuple, :"$1"}, {:>=, :"$2", one_minute_ago}}],
-          [:"$_"]
-        }
-      ])
+      state.history
+      |> :queue.to_list()
+      |> Enum.take(-10)
+      |> Enum.flat_map(fn
+        {recorded_at, event} when recorded_at >= cutoff -> [event]
+        _older_event -> []
+      end)
 
     %{
-      count: length(recent_events),
-      events: Enum.take(recent_events, 10)
+      total_events: counts |> Map.values() |> Enum.sum(),
+      top_events: counts |> Enum.sort_by(&elem(&1, 1), :desc) |> Enum.take(10),
+      error_rates: Enum.sort_by(error_rates, fn {_event, rates} -> rates.error_rate end, :desc),
+      average_durations: average_durations,
+      recent_activity: %{count: state.activity_count, events: recent_events}
     }
-  end
-
-  defp get_unique_event_names(state) do
-    pattern = {{:"$1", :_}, :_}
-
-    :ets.select(state.ets_table, [{pattern, [], [{{:element, 1, :"$1"}}]}])
-    |> List.flatten()
-    |> Enum.uniq()
-    |> Enum.filter(fn
-      :count -> false
-      :sum -> false
-      :last -> false
-      :error_count -> false
-      _ -> true
-    end)
   end
 
   # Helper functions to create metrics

@@ -148,7 +148,7 @@ defmodule GSMLG.Telemetry.HandlerTest do
     sentinel = "LIVEVIEW-SENSITIVE-SENTINEL"
 
     socket = %Phoenix.LiveView.Socket{
-      view: GSMLG.AdminWeb.GaoNoteLive.Index,
+      view: GSMLG.AdminWeb.GaoKnowledgeLive.Index,
       assigns: %{__changed__: %{}, live_action: :index, token: sentinel}
     }
 
@@ -173,7 +173,7 @@ defmodule GSMLG.Telemetry.HandlerTest do
                reported_event(event_name)
 
       assert reported_metadata == %{
-               view: GSMLG.AdminWeb.GaoNoteLive.Index,
+               view: GSMLG.AdminWeb.GaoKnowledgeLive.Index,
                action: :index
              }
 
