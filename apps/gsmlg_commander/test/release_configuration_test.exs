@@ -9,6 +9,15 @@ defmodule GSMLG.Commander.ReleaseConfigurationTest do
     end
   end
 
+  test "Commander release loads configuration with the Formata-backed config provider" do
+    releases = GSMLG.Umbrella.MixProject.project()[:releases]
+
+    assert [{GSMLG.Config.Provider, opts}] =
+             get_in(releases, [:gsmlg_commander, :config_providers])
+
+    assert opts[:path] == {:system, "GSMLG_CONFIG_PATH", ""}
+  end
+
   test "remote and central Browser applications stay in their respective releases" do
     releases = GSMLG.Umbrella.MixProject.project()[:releases]
 

@@ -87,7 +87,7 @@ defmodule GSMLG.Config.SchemaTest do
           {"gsmlg.test.toml", false},
           {"gsmlg.prod.toml", true}
         ] do
-      assert {:ok, config} = Toml.decode_file(Path.join(config_dir, filename), keys: :atoms)
+      assert {:ok, config} = GSMLG.Config.TOML.decode_file(Path.join(config_dir, filename))
       assert config.admin_web.client_certificate_auth == expected
     end
   end
@@ -203,7 +203,7 @@ defmodule GSMLG.Config.SchemaTest do
 
   test "production Commander defaults do not enable an agent with a placeholder secret" do
     path = Path.expand("../../../priv/gsmlg.prod.toml", __DIR__)
-    assert {:ok, config} = Toml.decode_file(path, keys: :atoms)
+    assert {:ok, config} = GSMLG.Config.TOML.decode_file(path)
     refute config.commander.start
     refute Map.get(config.commander, :platform_key) == "CHANGE_ME_IN_PRODUCTION"
   end
@@ -212,7 +212,7 @@ defmodule GSMLG.Config.SchemaTest do
     config_dir = Path.expand("../../../priv", __DIR__)
 
     for filename <- ~w(gsmlg.toml gsmlg.dev.toml gsmlg.test.toml gsmlg.prod.toml) do
-      assert {:ok, config} = Toml.decode_file(Path.join(config_dir, filename), keys: :atoms)
+      assert {:ok, config} = GSMLG.Config.TOML.decode_file(Path.join(config_dir, filename))
       assert config.commander.tls.enabled == false
       assert config.commander.max_in_flight_rpcs == 2
     end
@@ -262,7 +262,7 @@ defmodule GSMLG.Config.SchemaTest do
     config_dir = Path.expand("../../../priv", __DIR__)
 
     for filename <- ~w(gsmlg.toml gsmlg.dev.toml gsmlg.test.toml gsmlg.prod.toml) do
-      assert {:ok, config} = Toml.decode_file(Path.join(config_dir, filename), keys: :atoms)
+      assert {:ok, config} = GSMLG.Config.TOML.decode_file(Path.join(config_dir, filename))
       assert config.browser_agent.enabled == false
       assert config.browser_agent.manager_token_env == "CLOAKBROWSER_MANAGER_TOKEN"
       assert config.browser_agent.journal_terminal_max_records == 10_000
@@ -278,7 +278,7 @@ defmodule GSMLG.Config.SchemaTest do
     config_dir = Path.expand("../../../priv", __DIR__)
 
     for filename <- ~w(gsmlg.toml gsmlg.test.toml gsmlg.prod.toml) do
-      assert {:ok, config} = Toml.decode_file(Path.join(config_dir, filename), keys: :atoms)
+      assert {:ok, config} = GSMLG.Config.TOML.decode_file(Path.join(config_dir, filename))
       assert config.proxy_rules == @expected
     end
   end
@@ -288,7 +288,7 @@ defmodule GSMLG.Config.SchemaTest do
     umbrella_root = Path.expand("../../../../..", __DIR__)
 
     assert {:ok, config} =
-             Toml.decode_file(Path.join(config_dir, "gsmlg.dev.toml"), keys: :atoms)
+             GSMLG.Config.TOML.decode_file(Path.join(config_dir, "gsmlg.dev.toml"))
 
     assert config.proxy_rules == %{
              @expected

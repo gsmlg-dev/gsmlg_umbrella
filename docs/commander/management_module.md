@@ -1,5 +1,9 @@
 # Commander Management Module - Design Document
 
+> This January 2026 design retains its original dependency references. Current
+> Commander configuration uses `GSMLG.Config.TOML` with Formata. See the
+> [configuration README](../../apps/gsmlg_config/README.md#toml-dependency).
+
 **Project:** gsmlg_commander within gsmlg_umbrella  
 **Version:** 1.1  
 **Date:** January 2026  

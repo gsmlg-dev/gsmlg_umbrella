@@ -335,7 +335,7 @@ defmodule GSMLG.Commander.Agent.Config do
   end
 
   defp parse_toml_file(path) do
-    case Toml.decode_file(path, keys: :atoms) do
+    case GSMLG.Config.TOML.decode_file(path) do
       {:ok, config} ->
         {:ok, config}
 

@@ -190,7 +190,7 @@ defmodule GSMLG.Config.Loader do
 
     cond do
       File.exists?(path) ->
-        case Toml.decode_file(path, keys: :atoms) do
+        case GSMLG.Config.TOML.decode_file(path) do
           {:ok, config} -> {:ok, config}
           {:error, reason} -> {:error, {:toml_decode_error, path, reason}}
         end
@@ -264,7 +264,7 @@ defmodule GSMLG.Config.Loader do
 
   defp inspect_component_flags(config_path, _opts)
        when is_binary(config_path) and config_path != "" do
-    Toml.decode_file(config_path, keys: :atoms)
+    GSMLG.Config.TOML.decode_file(config_path)
   end
 
   defp inspect_component_flags(_config_path, opts) do
@@ -273,7 +273,7 @@ defmodule GSMLG.Config.Loader do
     env_path = Path.join(config_dir, "gsmlg.#{env}.toml")
     fallback_path = Path.join(config_dir, "gsmlg.toml")
     path = if File.exists?(env_path), do: env_path, else: fallback_path
-    Toml.decode_file(path, keys: :atoms)
+    GSMLG.Config.TOML.decode_file(path)
   end
 
   defp runtime_component_enabled? do

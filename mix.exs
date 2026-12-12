@@ -24,7 +24,7 @@ defmodule GSMLG.Umbrella.MixProject do
             gsmlg_browser_agent: :permanent
           ],
           config_providers: [
-            {Toml.Provider,
+            {GSMLG.Config.Provider,
              [
                path: {:system, "GSMLG_CONFIG_PATH", ""},
                transforms: []

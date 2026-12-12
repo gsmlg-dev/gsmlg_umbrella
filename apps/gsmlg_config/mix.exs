@@ -29,7 +29,7 @@ defmodule GSMLG.Config.MixProject do
     [
       {:gsmlg_logger, in_umbrella: true},
       {:gsmlg_telemetry, in_umbrella: true},
-      {:gsmlg_toml, in_umbrella: true},
+      {:formata, "~> 0.4"},
       {:libcluster, "~> 3.5"},
       {:nimble_options, "~> 1.1"},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},

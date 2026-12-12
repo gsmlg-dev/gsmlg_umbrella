@@ -134,7 +134,7 @@ defmodule GSMLG.Config.BrowserControlConfigTest do
     for filename <- @toml_files do
       path = Path.join(config_dir, filename)
       source = File.read!(path)
-      assert {:ok, config} = Toml.decode_file(path, keys: :atoms)
+      assert {:ok, config} = GSMLG.Config.TOML.decode_file(path)
 
       assert config.browser.enabled == false
       assert config.browser.inline_artifact_max_bytes == 131_072
@@ -177,7 +177,7 @@ defmodule GSMLG.Config.BrowserControlConfigTest do
 
     for filename <- ~w(central-browser.toml remote-browser-agent.toml) do
       assert {:ok, config} =
-               Toml.decode_file(Path.join(examples, filename), keys: :atoms)
+               GSMLG.Config.TOML.decode_file(Path.join(examples, filename))
 
       assert {:ok, _validated} = Schema.validate(config)
     end

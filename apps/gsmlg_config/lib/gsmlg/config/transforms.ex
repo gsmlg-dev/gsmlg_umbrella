@@ -12,8 +12,6 @@ defmodule GSMLG.Config.Transforms do
     @moduledoc """
     Transform that coerces configuration values to appropriate types.
     """
-    use Toml.Transform
-
     @doc """
     Coerce port values to integers.
     """
@@ -51,8 +49,6 @@ defmodule GSMLG.Config.Transforms do
 
     Supports syntax: ${ENV_VAR} or ${ENV_VAR:default_value}
     """
-    use Toml.Transform
-
     @doc """
     Interpolate string values with ${VAR} syntax.
     """
@@ -75,8 +71,6 @@ defmodule GSMLG.Config.Transforms do
 
     Currently supports reading from files with the syntax: SECRET:file:/path/to/secret
     """
-    use Toml.Transform
-
     @doc """
     Resolve secret references.
     """
@@ -122,10 +116,10 @@ defmodule GSMLG.Config.Transforms do
 
   """
   def apply_pipeline(config, transforms) when is_list(transforms) do
-    # Note: Toml.Transform expects to work during decoding
-    # For post-processing, we need to walk the config tree
     walk_config(config, transforms)
   end
+
+  defp walk_config(%_{} = value, _transforms), do: value
 
   defp walk_config(config, transforms) when is_map(config) do
     Map.new(config, fn {key, value} ->
@@ -135,11 +129,16 @@ defmodule GSMLG.Config.Transforms do
     end)
   end
 
+  defp walk_config(values, transforms) when is_list(values) do
+    Enum.map(values, &walk_config(&1, transforms))
+  end
+
   defp walk_config(value, _transforms), do: value
 
   defp apply_transforms(key, value, transforms) do
     Enum.reduce(transforms, value, fn transform_module, acc ->
-      if function_exported?(transform_module, :transform, 2) do
+      if Code.ensure_loaded?(transform_module) and
+           function_exported?(transform_module, :transform, 2) do
         transform_module.transform(key, acc)
       else
         acc

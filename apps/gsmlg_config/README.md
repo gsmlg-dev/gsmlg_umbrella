@@ -4,17 +4,16 @@ Layered TOML configuration system for GSMLG applications with support for enviro
 
 ## TOML dependency
 
-TOML parsing is provided by the umbrella application
-[`apps/gsmlg_toml`](../gsmlg_toml), declared as
-`{:gsmlg_toml, in_umbrella: true}`. Its parser source and regression suite are
-maintained separately from this application's GSMLG-specific loader, schema,
-transforms and setup. The parser uses the shared umbrella build, dependency,
-configuration and root lockfile paths.
+TOML parsing is provided by [Formata](https://hex.pm/packages/formata), declared
+as `{:formata, "~> 0.4"}`. `GSMLG.Config.TOML.decode_file/1` reads configuration
+files through the public `Formata.decode/3` API and applies the atom-key
+conversion used by the configuration schema and Commander. Release startup
+loads configuration through `GSMLG.Config.Provider`.
 
-External applications that only need TOML parsing can use the independently
-Hex-buildable `gsmlg_toml` package with `{:gsmlg_toml, "~> 5.13.10"}`. It has no
-runtime dependencies. For scoped parser tests, run
-`cd apps/gsmlg_toml && mix test --no-start` from the repository root.
+The parser and its regression suite are maintained in
+[Formata](https://github.com/gsmlg-dev/formata). This application maintains the
+GSMLG-specific loader, schema, transforms and setup. Run configuration tests with
+`mix test apps/gsmlg_config/test/` from the repository root.
 
 ## Features
 

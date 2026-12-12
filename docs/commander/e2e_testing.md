@@ -1,5 +1,10 @@
 # Commander E2E Testing System - Design Document
 
+> This January 2026 design retains its original dependency references. Current
+> TOML decoding and encoding are provided by Formata. Commander loads its
+> configuration through `GSMLG.Config.TOML`. See the
+> [configuration README](../../apps/gsmlg_config/README.md#toml-dependency).
+
 **Project:** gsmlg_commander_test (standalone application in gsmlg_umbrella)  
 **Version:** 2.0  
 **Date:** January 2026  
