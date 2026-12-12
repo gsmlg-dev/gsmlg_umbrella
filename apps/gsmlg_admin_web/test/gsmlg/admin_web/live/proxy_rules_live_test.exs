@@ -6,6 +6,7 @@ defmodule GSMLG.AdminWeb.ProxyRulesLiveTest do
 
   alias GSMLG.ProxyRules.{
     Compiler,
+    Coordinator,
     Diagnostic,
     LocalDomainBatch,
     LocalSourceWriter,
@@ -18,6 +19,13 @@ defmodule GSMLG.AdminWeb.ProxyRulesLiveTest do
 
   @compiled_at ~U[2026-07-23 01:02:03Z]
   @secret_key_base String.duplicate("p", 64)
+
+  defmodule RemoteRefresh do
+    def refresh(test_pid) do
+      send(test_pid, :remote_refresh_requested)
+      {:ok, :accepted}
+    end
+  end
 
   setup %{conn: conn} do
     prior_store_state = :sys.get_state(Store)
@@ -614,10 +622,17 @@ defmodule GSMLG.AdminWeb.ProxyRulesLiveTest do
 
   test "accepted refresh immediately disables duplicate clicks", %{conn: conn} do
     snapshot = fixture_snapshot()
+    test_pid = self()
+
+    :sys.replace_state(Coordinator, fn state ->
+      %{state | remote_service: {RemoteRefresh, test_pid}}
+    end)
+
     replace_current(snapshot, :ready, nil)
     {:ok, view, _html} = live(conn, ~p"/proxy-rules")
 
     assert render_click(view, "refresh") =~ "Refreshing"
+    assert_received :remote_refresh_requested
     assert has_element?(view, "#proxy-rules-refresh[disabled][aria-disabled='true']")
     refute has_element?(view, "#proxy-rules-refresh[phx-click]")
   end
@@ -797,7 +812,9 @@ defmodule GSMLG.AdminWeb.ProxyRulesLiveTest do
         state
         | remote: sources.remote,
           local_proxy: sources.local_proxy,
-          local_direct: sources.local_direct
+          local_direct: sources.local_direct,
+          # A pending remote retry from another test must not replace these fixtures.
+          recovery_blocked: true
       }
     end)
   end
