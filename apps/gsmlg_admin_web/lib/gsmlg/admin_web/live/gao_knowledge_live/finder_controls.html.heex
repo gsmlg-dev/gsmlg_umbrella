@@ -1,0 +1,128 @@
+<section :if={@selection != []} class="knowledge-selection" aria-label={gettext("Selected items")}>
+  <div class="knowledge-actions">
+    <strong class="text-sm" role="status">
+      {if length(@selection) == 1,
+        do: Path.basename(hd(@selection)),
+        else: gettext("%{n} selected", n: length(@selection))}
+    </strong>
+    <button
+      :for={action <- ~w(rename move copy delete)}
+      :if={action != "rename" || length(@selection) == 1}
+      id={"knowledge-" <> action}
+      type="button"
+      class={["btn btn-sm btn-ghost", action == "delete" && "text-error"]}
+      phx-click="finder_action"
+      phx-value-action={action}
+      disabled={@busy}
+    >
+      {action_label(action)}
+    </button>
+    <button
+      :if={length(@selection) == 1 && hd(@selection) in @page.files}
+      id="knowledge-history"
+      type="button"
+      class="btn btn-ghost btn-sm"
+      phx-click="finder_action"
+      phx-value-action="history"
+      disabled={@busy}
+    >
+      <.dm_mdi name="history" class="size-4" />{gettext("Version history")}
+    </button>
+    <button
+      class="btn btn-ghost btn-sm ms-auto"
+      type="button"
+      phx-click="finder_cancel"
+      disabled={@busy}
+    >
+      {gettext("Clear selection")}
+    </button>
+  </div>
+  <form
+    :if={@operation in ["rename", "move", "copy", "delete"]}
+    id="knowledge-file-operation"
+    class="mt-3 grid gap-2"
+    phx-submit="finder_apply"
+  >
+    <p :if={@operation == "delete"} class="text-sm text-error">
+      {gettext(
+        "Delete the selected items and all visible files in selected folders? This cannot be undone here."
+      )}
+    </p>
+    <p :if={@operation != "delete"} class="text-sm text-on-surface-variant">
+      {gettext(
+        "Links are not rewritten. Select a supporting folder separately to include its files."
+      )}
+    </p>
+    <div class="knowledge-actions">
+      <.dm_input
+        :if={@operation != "delete"}
+        id={"knowledge-destination-" <> @operation}
+        name="destination"
+        label={
+          if @operation == "rename",
+            do: gettext("New name"),
+            else: gettext("Destination folder from root")
+        }
+        placeholder={if @operation != "rename", do: gettext("Leave blank for root")}
+        field_class="flex-1 min-w-0"
+        value={@destination}
+        required={@operation == "rename"}
+      />
+      <button
+        type="submit"
+        class={["btn btn-sm", if(@operation == "delete", do: "btn-error", else: "btn-primary")]}
+        disabled={@busy}
+      >
+        {action_label(@operation)}
+      </button>
+    </div>
+  </form>
+  <div :if={@history} class="mt-3 grid gap-3">
+    <div :if={@history.state != :enabled} class="knowledge-actions">
+      <p class="text-sm">
+        {gettext(
+          "Versioning is off. Enable it to retain future versions for this entire bucket. Storage use will grow."
+        )}
+      </p>
+      <button
+        id="knowledge-history-enable"
+        class="btn btn-outline btn-sm"
+        type="button"
+        phx-click="finder_enable_history"
+        data-confirm={
+          gettext(
+            "Enable versioning for the entire bucket? It can be suspended later, but the original unversioned state cannot be restored."
+          )
+        }
+      >
+        {gettext("Enable versioning")}
+      </button>
+    </div>
+    <.data_grid
+      id="knowledge-versions"
+      label={gettext("Version history")}
+      data={@history.versions}
+      compact
+    >
+      <:col :let={version} label={gettext("Modified")}>{version_date(version.modified_at)}</:col>
+      <:col :let={version} label={gettext("Size")}>{format_size(version.size)}</:col>
+      <:col :let={version} label={gettext("Version")}>
+        <code class="break-all">{version.version_id}</code>
+      </:col>
+      <:col :let={version} label={gettext("Restore")}>
+        <span :if={version.current?}>{gettext("Current")}</span>
+        <button
+          :if={!version.current? && @history.state == :enabled}
+          class="btn btn-outline btn-sm"
+          type="button"
+          disabled={@busy}
+          phx-click="finder_restore"
+          phx-value-token={version.token}
+          data-confirm={gettext("Restore this version as a new current version?")}
+        >
+          {gettext("Restore")}
+        </button>
+      </:col>
+    </.data_grid>
+  </div>
+</section>

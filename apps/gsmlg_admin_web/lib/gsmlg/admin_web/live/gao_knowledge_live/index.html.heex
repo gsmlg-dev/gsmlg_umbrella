@@ -1,5 +1,5 @@
 <Layouts.app flash={@flash} page_title={@page_title} active_menu="gao_knowledge_files">
-  <div class="knowledge-workspace">
+  <div class="knowledge-workspace" id="knowledge-finder-actions" phx-hook="KnowledgeFinder">
     <header class="knowledge-mast">
       <div class="knowledge-identity">
         <span class="knowledge-mark" aria-hidden="true"><.dm_mdi name="bookshelf" class="size-9" /></span>
@@ -9,19 +9,19 @@
         <nav :if={@bundle} class="knowledge-view-switch" aria-label={gettext("Knowledge view")}>
           <.link
             id="knowledge-view-documents"
-            patch={view_url(@bundle, @directory, @path, @page_size, @page, :documents)}
-            aria-current={if @view == :documents, do: "page"}
+            patch={split_url(@bundle, @directory, @path, @page_size)}
+            aria-current={if @view == :split, do: "page"}
           >
-            <.dm_mdi name="file-document-outline" class="size-4 shrink-0" />
-            {gettext("Documents")}
+            <.dm_mdi name="view-split-vertical" class="size-5 shrink-0" />
+            {gettext("Split view")}
           </.link>
           <.link
             id="knowledge-view-files"
-            patch={view_url(@bundle, @directory, @path, @page_size, @page, :files)}
-            aria-current={if @view == :files, do: "page"}
+            patch={directory_url(@bundle, @directory, @page_size, :icons)}
+            aria-current={if @view == :icons, do: "page"}
           >
-            <.dm_mdi name="format-list-bulleted" class="size-4 shrink-0" />
-            {gettext("Files")}
+            <.dm_mdi name="view-grid-outline" class="size-5 shrink-0" />
+            {gettext("Icon view")}
           </.link>
         </nav>
         <div
@@ -63,175 +63,61 @@
       </p>
       <code>[[gao_knowledge.bundles]]</code>
     </section>
-    <button
-      :if={@bundles != []}
-      id="knowledge-browser-toggle"
-      type="button"
-      class="knowledge-mobile-browser"
-      phx-click="toggle_browser"
-      aria-controls="knowledge-sidebar"
-      aria-expanded={to_string(@browser_open?)}
-    >
-      <.dm_mdi name="folder-search-outline" class="size-5" />
-      {if @view == :files, do: gettext("Libraries and search"), else: gettext("Browse and search")}
-      <.dm_mdi name={if @browser_open?, do: "chevron-up", else: "chevron-down"} class="size-4" />
-    </button>
-    <div :if={@bundles != []} class="knowledge-grid">
-      <aside
-        id="knowledge-sidebar"
-        data-open={to_string(@browser_open?)}
-        class="knowledge-sidebar"
-        aria-label={
-          if @view == :files,
-            do: gettext("Knowledge navigation"),
-            else: gettext("Knowledge directories")
-        }
+    <section :if={@bundles != []} class="knowledge-tools">
+      <nav
+        :if={length(@bundles) > 1 || !@bundle}
+        class="knowledge-libraries"
+        aria-label={gettext("Knowledge bundles")}
       >
-        <nav aria-label={gettext("Knowledge bundles")}>
-          <h2 class="knowledge-label">{gettext("Libraries")}</h2>
-          <ul class="flex flex-wrap gap-2">
-            <li :for={bundle <- @bundles} class="min-w-0">
-              <.link
-                patch={directory_url(bundle.id, "", @page_size, @view)}
-                aria-current={if @bundle == bundle.id, do: "true"}
-                class={[
-                  "block break-all rounded-md px-3 py-1.5 text-sm hover:underline",
-                  if(@bundle == bundle.id,
-                    do: "bg-primary-container text-on-primary-container font-semibold",
-                    else: "text-on-surface-variant"
-                  )
-                ]}
-              >
-                {bundle.id}
-              </.link>
-            </li>
-          </ul>
-        </nav>
-
-        <section :if={@bundle} class="knowledge-sidebar-section">
-          <form id="knowledge-search" phx-submit="search" class="knowledge-search">
-            <.dm_input
-              id="knowledge-search-query"
-              name="search"
-              type="search"
-              aria-label={gettext("Search documents")}
-              placeholder={gettext("Search documents…")}
-              value={@search}
-              field_class="min-w-0 flex-1"
-              maxlength="1024"
-            />
-            <button type="submit" class="knowledge-icon-btn" aria-label={gettext("Search")}><.dm_mdi
-              name="magnify"
-              class="size-5"
-            /></button>
-          </form>
-          <p
-            :if={match?({:error, _}, @search_results)}
-            class="mt-2 text-sm text-error"
-            role="status"
-          >
-            {gettext("Enter a valid search term.")}
-          </p>
-          <p
-            :if={@search_results == {:ok, []}}
-            class="mt-2 text-sm text-on-surface-variant"
-            role="status"
-          >
-            {gettext("No matches in the current search index.")}
-          </p>
-          <ul
-            :if={match?({:ok, _}, @search_results)}
-            class="knowledge-search-results mt-2 divide-y divide-outline-variant"
-          >
-            <li :for={result <- elem(@search_results, 1)} class="break-all py-2 text-sm">
-              <.link
-                patch={file_url(@bundle, result.path, @page_size)}
-                class="text-primary hover:underline"
-              >
-                {result.title || result.path}
-              </.link>
-              <span :if={result.title} class="ms-2 text-on-surface-variant">{result.path}</span>
-            </li>
-          </ul>
-        </section>
-        <section :if={@bundle && @view == :documents} class="knowledge-sidebar-section">
-          <div class="knowledge-sidebar-heading">
-            <h2 class="knowledge-label">{gettext("File browser")}</h2>
-            <button
-              type="button"
-              class="knowledge-icon-btn"
-              phx-click="refresh"
-              disabled={@panel == :edit}
-              aria-label={gettext("Refresh files")}
-            ><.dm_mdi name="refresh" class="size-4" /></button>
-          </div>
-          <nav aria-label={gettext("Current directory")}>
-            <ol class="mb-3 flex flex-wrap items-center gap-2 text-sm">
-              <li>
-                <.link
-                  patch={directory_url(@bundle, "", @page_size)}
-                  class="text-primary hover:underline"
-                >
-                  {gettext("Root")}
-                </.link>
-              </li>
-              <li :for={{name, path} <- breadcrumbs(@directory)} class="min-w-0 break-all">
-                <span aria-hidden="true" class="me-1 text-on-surface-variant">/</span>
-                <.link
-                  patch={directory_url(@bundle, path, @page_size)}
-                  class="text-primary hover:underline"
-                >
-                  {name}
-                </.link>
-              </li>
-            </ol>
-          </nav>
-
-          <div :if={match?({:error, _}, @listing)} class="text-sm text-error" role="status">
-            {error_message(elem(@listing, 1))}
-          </div>
-          <section :if={match?({:ok, _}, @listing)} id="knowledge-directory">
-            <% {:ok, page} = @listing %>
-            <ul class="divide-y divide-outline-variant">
-              <li :for={directory <- page.directories}>
-                <.link
-                  patch={directory_url(@bundle, directory, @page_size)}
-                  class="flex items-center gap-2 break-all rounded px-2 py-2 hover:bg-surface-container-high hover:text-on-surface"
-                >
-                  <.dm_mdi name="folder-outline" class="size-4 shrink-0 text-primary" />
-                  {Path.basename(directory)}/
-                </.link>
-              </li>
-              <li :for={path <- page.files}>
-                <.link
-                  patch={file_url(@bundle, path, @page_size, @page)}
-                  aria-current={if @path == path, do: "page"}
-                  class={[
-                    "flex items-center gap-2 break-all rounded px-2 py-2 hover:bg-surface-container-high hover:text-on-surface",
-                    @path == path &&
-                      "bg-primary-container font-semibold text-on-primary-container"
-                  ]}
-                >
-                  <.dm_mdi name="file-outline" class="size-4 shrink-0" />
-                  <span>{@titles[path] || Path.basename(path)}</span>
-                </.link>
-              </li>
-            </ul>
-            <p
-              :if={page.files == [] and page.directories == []}
-              class="knowledge-empty-folder"
-            >
-              {gettext("This folder is empty.")}
-            </p>
-          </section>
-          <.directory_pagination
-            listing={@listing}
-            page={@page}
-            page_size={@page_size}
-            page_sizes={@page_sizes}
-          />
-        </section>
-      </aside>
+        <.link
+          :for={bundle <- @bundles}
+          patch={directory_url(bundle.id, "", @page_size, @view)}
+          aria-current={if @bundle == bundle.id, do: "true"}
+          class="btn btn-sm btn-ghost"
+        >
+          {bundle.id}
+        </.link>
+      </nav>
+      <button
+        :if={@bundle && @view == :split}
+        id="knowledge-browser-toggle"
+        type="button"
+        class="knowledge-mobile-browser"
+        phx-click="toggle_browser"
+        aria-controls="knowledge-sidebar"
+        aria-expanded={to_string(@browser_open?)}
+      >
+        <.dm_mdi name="folder-outline" class="size-5" />
+        {gettext("Folders")}
+        <.dm_mdi name={if @browser_open?, do: "chevron-up", else: "chevron-down"} class="size-4" />
+      </button>
+      <.workspace_search
+        :if={@bundle}
+        bundle={@bundle}
+        view={@view}
+        search={@search}
+        search_results={@search_results}
+        search_size={@search_size}
+        page_size={@page_size}
+        page_sizes={@page_sizes}
+        path={@path}
+      />
+    </section>
+    <div
+      :if={@bundles != []}
+      id="knowledge-layout"
+      phx-hook="KnowledgeSplitPane"
+      class={["knowledge-grid", @bundle && @view == :split && "knowledge-split"]}
+    >
+      <.folder_sidebar
+        :if={@bundle && @view == :split}
+        browser_open?={@browser_open?}
+        bundle={@bundle}
+        directory={@directory}
+        listing={@folder_listing}
+        page_size={@page_size}
+        page_sizes={@page_sizes}
+      />
       <div class="knowledge-content">
         <p :if={@unknown_bundle?} role="status" class="knowledge-paper">
           {gettext("Choose a configured library.")}
@@ -239,189 +125,47 @@
         <p :if={@bundle && @file_error} role="status" class="knowledge-paper text-error">
           {error_message(@file_error)}
         </p>
-        <.data_grid
-          :if={@bundle && @view == :files && @panel == :browse}
-          id="knowledge-files"
-          grid_id="knowledge-finder"
-          grid_class="knowledge-finder"
-          class="knowledge-finder-table table-fixed"
-          label={gettext("Folder contents")}
-          data={finder_entries(@listing)}
-          compact={@compact_files?}
-        >
-          <:toolbar>
-            <div class="data-grid-toolbar-query">
-              <.link
-                :if={is_binary(@directory) && @directory != ""}
-                patch={directory_url(@bundle, parent_directory(@directory), @page_size, :files)}
-                class="knowledge-icon-btn"
-                aria-label={gettext("Parent folder")}
-                title={gettext("Parent folder")}
-              >
-                <.dm_mdi name="arrow-up" class="size-5" />
-              </.link>
-              <nav class="knowledge-finder-location" aria-label={gettext("Current directory")}>
-                <ol>
-                  <li>
-                    <.dm_mdi name="folder-outline" class="size-4 shrink-0" />
-                    <.link
-                      patch={directory_url(@bundle, "", @page_size, :files)}
-                      aria-current={if @directory == "", do: "location"}
-                    >
-                      {gettext("Root")}
-                    </.link>
-                  </li>
-                  <li :for={{name, path} <- breadcrumbs(@directory)}>
-                    <.dm_mdi name="chevron-right" class="size-4 shrink-0 text-on-surface-variant" />
-                    <.link
-                      patch={directory_url(@bundle, path, @page_size, :files)}
-                      aria-current={if path == @directory, do: "location"}
-                    >
-                      {name}
-                    </.link>
-                  </li>
-                </ol>
-              </nav>
-            </div>
-            <div class="data-grid-toolbar-actions">
-              <button
-                id="knowledge-finder-density"
-                type="button"
-                class="btn btn-ghost btn-sm"
-                phx-click="toggle_file_density"
-                aria-pressed={to_string(@compact_files?)}
-                title={gettext("Compact rows")}
-              >
-                <.dm_mdi name="format-line-spacing" class="size-4" />{gettext("Compact rows")}
-              </button>
-              <button
-                type="button"
-                class="btn btn-ghost btn-sm btn-square"
-                phx-click="refresh"
-                aria-label={gettext("Refresh files")}
-                title={gettext("Refresh files")}
-              >
-                <.dm_mdi name="refresh" class="size-5" />
-              </button>
-            </div>
-          </:toolbar>
-          <:state :if={match?({:error, _}, @listing)}>
-            <div class="data-grid-state data-grid-state-error" role="status">
-              <.dm_mdi name="alert-circle-outline" aria-hidden="true" />
-              <p>{error_message(elem(@listing, 1))}</p>
-            </div>
-          </:state>
-          <:state :if={match?({:ok, %{total_entries: 0}}, @listing)}>
-            <div class="data-grid-state" role="status">
-              <.dm_mdi name="folder-open-outline" aria-hidden="true" />
-              <p>{gettext("This folder is empty.")}</p>
-            </div>
-          </:state>
-          <:col :let={entry} label={gettext("Name")} class="knowledge-finder-name-cell">
-            <.link
-              patch={
-                if entry.folder?,
-                  do: directory_url(@bundle, entry.path, @page_size, :files),
-                  else: file_url(@bundle, entry.path, @page_size, @page)
-              }
-              class="knowledge-finder-entry"
-              aria-current={if !entry.folder? && @path == entry.path, do: "true"}
-            >
-              <span
-                class={["knowledge-finder-icon", entry.folder? && "knowledge-finder-folder"]}
-                aria-hidden="true"
-              >
-                <.dm_mdi
-                  name={if entry.folder?, do: "folder-outline", else: "file-outline"}
-                  class="size-5"
-                />
-              </span>
-              <span class="knowledge-finder-name">
-                {Path.basename(entry.path)}
-              </span>
-              <.dm_mdi
-                :if={entry.folder?}
-                name="chevron-right"
-                class="knowledge-finder-chevron size-4 shrink-0"
-              />
-            </.link>
-            <div class="knowledge-finder-inline-details">
-              <span class="knowledge-finder-inline-kind">{entry.kind}</span>
-              <span :if={entry.modified_at} class="knowledge-finder-inline-date">
-                {finder_modified(entry.modified_at)}
-              </span>
-            </div>
-          </:col>
-          <:col
-            :let={entry}
-            label={gettext("Kind")}
-            label_class="knowledge-finder-kind"
-            class="knowledge-finder-kind"
-          >
-            {entry.kind}
-          </:col>
-          <:col
-            :let={entry}
-            label={gettext("Size")}
-            label_class="knowledge-finder-size"
-            class="knowledge-finder-size"
-          >
-            {format_size(entry.size)}
-          </:col>
-          <:col
-            :let={entry}
-            label={gettext("Date Modified")}
-            label_class="knowledge-finder-date"
-            class="knowledge-finder-date"
-          >
-            {finder_modified(entry.modified_at)}
-          </:col>
-
-          <:pagination :if={match?({:ok, %{total_entries: n}} when n > 0, @listing)}>
-            <% {:ok, page} = @listing %>
-            <span
-              id="knowledge-entry-range"
-              class="data-grid-pagination-summary"
-              aria-live="polite"
-            >
-              {gettext("%{first}–%{last} of %{total}",
-                first: (@page - 1) * @page_size + 1,
-                last: min(@page * @page_size, page.total_entries),
-                total: page.total_entries
-              )}
-            </span>
-            <.dm_pagination_thin
-              id="knowledge-directory-pagination"
-              class="pagination-sm pagination-outlined"
-              page_num={@page}
-              page_size={@page_size}
-              total={page.total_entries}
-              update_event="change_directory_page"
-              pagination_label={gettext("Directory pages")}
-              prev_page_label={gettext("Previous page")}
-              next_page_label={gettext("Next page")}
-              show_size_changer
-              page_size_options={@page_sizes}
-              page_size_event="change_directory_page_size"
-              page_size_label={gettext("Per page")}
-              show_page_jumper={page.total_pages > 5}
-            />
-          </:pagination>
-        </.data_grid>
-        <section
-          :if={
-            @view == :documents && @bundle && !@path &&
-              (!@writable? || match?({:error, _}, @listing))
-          }
-          class="knowledge-paper"
-        >
-          <h2 class="knowledge-panel-title">{gettext("Library unavailable for writing")}</h2>
-          <p>
-            {gettext(
-              "Check the bucket and its filesystem namespace, then refresh the file browser."
-            )}
+        <div :if={@bundle && @panel == :browse} id="knowledge-browser">
+          <.backup_panel :if={@backup_open?} target={@backup_target} job={@backup_job} />
+          <Finder.finder_controls
+            :if={@writable? && match?({:ok, _}, @listing)}
+            selection={@selection}
+            operation={@operation}
+            destination={@destination}
+            history={@history}
+            page={elem(@listing, 1)}
+            busy={@file_busy?}
+          />
+          <.folder_browser
+            bundle={@bundle}
+            directory={@directory}
+            listing={@listing}
+            has_folders={match?({:ok, %{total_entries: n}} when n > 0, @folder_listing)}
+            view={@view}
+            page={@page}
+            page_size={@page_size}
+            page_sizes={@page_sizes}
+            writable?={@writable?}
+            selection={@selection}
+            titles={@titles}
+            file_busy?={@file_busy?}
+            compact_files?={@compact_files?}
+            backup_open?={@backup_open?}
+            backup_job={@backup_job}
+          />
+          <p :if={!@writable?} class="mt-3 text-sm text-on-surface-variant">
+            {gettext("Library unavailable for writing")}
           </p>
-        </section>
+        </div>
+        <.link
+          :if={@bundle && @path && @panel in [:read, :edit]}
+          id="knowledge-back-folder"
+          class="knowledge-back-folder"
+          patch={directory_url(@bundle, @directory, @page_size, @view, @page)}
+        >
+          <.dm_mdi name="arrow-left" class="size-4" />
+          {if @directory == "", do: gettext("Root"), else: Path.basename(@directory)}
+        </.link>
         <section
           :if={@panel in [:new, :upload] && @writable? && match?({:ok, _}, @listing)}
           class="knowledge-paper"
@@ -432,9 +176,12 @@
           <form
             :if={@panel == :new}
             id="knowledge-create"
+            phx-hook="KnowledgeDraft"
+            data-draft-key={draft_key(@current_user, @bundle, :new, @path, @directory)}
             phx-submit="create_document"
             class="knowledge-compose"
           >
+            <.draft_status id="knowledge-create-status" />
             <h2 class="knowledge-panel-title">{gettext("New document")}</h2>
             <label for="knowledge-filename">{gettext("File name")}</label>
             <input
@@ -455,7 +202,6 @@
             <div class="knowledge-actions">
               <.dm_btn type="submit" variant="primary">{gettext("Create document")}</.dm_btn>
               <.dm_btn
-                :if={@path || @view == :files}
                 type="button"
                 variant="ghost"
                 phx-click="read"
@@ -518,7 +264,7 @@
                 <.dm_btn type="submit" variant={if @path, do: "outline", else: "primary"}>
                   {gettext("Upload")}
                 </.dm_btn>
-                <.dm_btn :if={@view == :files} type="button" variant="ghost" phx-click="read">
+                <.dm_btn type="button" variant="ghost" phx-click="read">
                   {gettext("Cancel")}
                 </.dm_btn>
               </div>
@@ -571,50 +317,50 @@
             </div>
             <div :if={@panel == :read && match?({:ok, _}, @preview)}>
               <% {:ok, preview} = @preview %>
+              <p
+                :if={preview.truncated}
+                class="mb-2 text-sm text-on-surface-variant"
+                role="status"
+              >
+                {gettext("Partial preview. Download the file to see its full contents.")}
+              </p>
               <details
                 :if={@document && @document.frontmatter_status == :valid}
                 id="knowledge-frontmatter"
+                phx-hook="KnowledgeYaml"
               >
                 <summary>{gettext("YAML frontmatter")}</summary>
-                <pre class="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-surface-container-low p-3 text-sm">{@document.frontmatter_raw}</pre>
+                <el-dm-code-block language="yaml" class="knowledge-yaml-block">
+                  <pre><code class="language-yaml">{@document.frontmatter_raw}</code></pre>
+                </el-dm-code-block>
               </details>
-              <div :if={String.ends_with?(@path, ".md")} class="knowledge-reading">
+              <div :if={@document} class="knowledge-reading">
                 <.dm_markdown_body
                   source={@document.body || preview.text}
-                  plugins={[MDExGFM, markdown_urls(@bundle, @path, @links)]}
+                  plugins={[MDExGFM, markdown_urls(@bundle, @path, @links, @view, @page_size)]}
                   options={[
                     render: [unsafe: false, hardbreaks: false],
-                    sanitize: MDEx.Document.default_sanitize_options()
+                    extension: [header_id_prefix: "knowledge-", header_id_prefix_in_href: true],
+                    sanitize: markdown_sanitizer()
                   ]}
                 />
               </div>
-              <details open={!String.ends_with?(@path, ".md")}>
-                <summary>{gettext("Source and diagnostics")}</summary>
-                <div class="max-h-80 overflow-auto rounded-md bg-surface-container-high px-3 py-2 text-on-surface">
-                  <pre id="knowledge-source" class="whitespace-pre-wrap break-all text-sm">{preview.text}</pre>
-                </div>
-                <p :if={preview.truncated} class="mt-2 text-sm text-on-surface-variant">
-                  {gettext("Partial preview. Download the file to see its full contents.")}
-                </p>
-                <ul
-                  :if={preview.diagnostics != []}
-                  id="knowledge-parse-diagnostics"
-                  class="mt-2 list-disc ps-5 text-sm text-error"
-                >
-                  <li :for={diagnostic <- preview.diagnostics}>
-                    {diagnostic.code}
-                    <span :if={diagnostic[:message]}>· {diagnostic.message}</span>
-                  </li>
-                </ul>
-              </details>
+              <pre
+                :if={!@document}
+                id="knowledge-source"
+                class="max-h-[65vh] overflow-auto whitespace-pre-wrap break-all rounded-md bg-surface-container-high p-3 text-sm text-on-surface"
+              >{preview.text}</pre>
             </div>
 
             <form
               :if={@panel == :edit && !@pending_edit}
               id="knowledge-editor"
+              phx-hook="KnowledgeDraft"
+              data-draft-key={draft_key(@current_user, @bundle, :edit, @path, @directory)}
               phx-submit="save_document"
               class="knowledge-compose"
             >
+              <.draft_status id="knowledge-editor-status" />
               <input type="hidden" name="revision" value={elem(@preview, 1).revision} />
               <.document_inputs
                 :if={@document}
@@ -638,146 +384,10 @@
                 </.dm_btn>
               </div>
             </form>
-            <details :if={
-              @panel == :read && @writable? && @pending_edit == nil && match?({:ok, _}, @preview)
-            }>
-              <summary>{gettext("Replace exact text")}</summary>
-              <form
-                id="knowledge-replace"
-                phx-submit="replace"
-                class="grid gap-3 border-t border-outline-variant pt-4 sm:grid-cols-2"
-              >
-                <% {:ok, preview} = @preview %>
-                <input type="hidden" name="revision" value={preview.revision} />
-                <p class="text-sm text-on-surface-variant sm:col-span-2">
-                  {gettext(
-                    "Enter original text that occurs exactly once. For files with CRLF line endings, replace text within a line to preserve its line ending."
-                  )}
-                </p>
-                <.dm_input
-                  id="knowledge-old-text"
-                  name="old_text"
-                  type="textarea"
-                  label={gettext("Original text")}
-                  value={@replacement["old_text"]}
-                  rows="4"
-                />
-                <.dm_input
-                  id="knowledge-new-text"
-                  name="new_text"
-                  type="textarea"
-                  label={gettext("Replacement text")}
-                  value={@replacement["new_text"]}
-                  rows="4"
-                />
-                <div class="sm:col-span-2">
-                  <.dm_btn type="submit" variant="primary">{gettext("Save edit")}</.dm_btn>
-                </div>
-              </form>
-            </details>
             <div :if={@pending_edit}>
               <.dm_btn variant="outline" phx-click="retry_edit">
                 {gettext("Check pending edit")}
               </.dm_btn>
-            </div>
-
-            <details
-              :if={@projection}
-              class="flex flex-col gap-2 border-t border-outline-variant pt-4"
-            >
-              <summary>{gettext("File metadata")}</summary>
-              <p :if={@projection.title} class="break-all text-sm">{@projection.title}</p>
-              <p class="text-sm text-on-surface-variant">
-                {@projection.kind} · {@projection.size} {gettext("bytes")}
-              </p>
-              <div :if={@external_index} class="text-sm text-on-surface-variant">
-                {gettext("Semantic index for projected revision")}
-                <strong>{@external_index.status}</strong>
-                <span :if={@external_index[:error]} class="text-error">{@external_index.error}</span>
-                <dl :if={@external_index[:desired_revision]} class="mt-1 break-all">
-                  <dt>{gettext("Desired revision")}</dt>
-                  <dd class="font-mono">{@external_index.desired_revision}</dd>
-                  <dt>{gettext("Indexed revision")}</dt>
-                  <dd class="font-mono">
-                    {@external_index[:indexed_revision] || gettext("Pending")}
-                  </dd>
-                </dl>
-              </div>
-              <div :if={@projection.diagnostics != []} class="text-sm text-error">
-                <p>{gettext("Projection diagnostics")}</p>
-                <ul class="list-disc ps-5">
-                  <li :for={diagnostic <- @projection.diagnostics}>{diagnostic["code"]}</li>
-                </ul>
-              </div>
-            </details>
-
-            <div class="grid gap-4 border-t border-outline-variant pt-4 sm:grid-cols-2">
-              <section :if={@support} id="knowledge-supporting-files">
-                <% {directory, contents} = @support %>
-                <h3 class="font-semibold">{gettext("Supporting directory")}</h3>
-                <.link
-                  patch={directory_url(@bundle, directory, @page_size)}
-                  class="break-all text-sm text-primary hover:underline"
-                >
-                  {directory}/
-                </.link>
-                <ul :if={match?({:ok, _}, contents)} class="mt-2 space-y-1 text-sm">
-                  <% {:ok, page} = contents %>
-                  <li :for={folder <- page.directories} class="break-all">
-                    <.link
-                      patch={directory_url(@bundle, folder, @page_size)}
-                      class="text-primary hover:underline"
-                    >
-                      {Path.basename(folder)}/
-                    </.link>
-                  </li>
-                  <li :for={file <- page.files} class="break-all">
-                    <.link
-                      patch={file_url(@bundle, file, @page_size)}
-                      class="text-primary hover:underline"
-                    >
-                      {Path.basename(file)}
-                    </.link>
-                  </li>
-                  <li
-                    :if={page.files == [] && page.directories == []}
-                    class="text-on-surface-variant"
-                  >
-                    {gettext("No files in the supporting directory.")}
-                  </li>
-                  <li :if={page.next_cursor}>
-                    <.link
-                      patch={directory_url(@bundle, directory, @page_size)}
-                      class="text-primary hover:underline"
-                    >
-                      {gettext("Browse folder")}
-                    </.link>
-                  </li>
-                </ul>
-                <p :if={match?({:error, _}, contents)} class="mt-2 text-sm text-error">
-                  {error_message(elem(contents, 1))}
-                </p>
-              </section>
-              <section id="knowledge-references">
-                <h3 class="font-semibold">{gettext("References")}</h3>
-                <p :if={@links == []} class="mt-2 text-sm text-on-surface-variant">
-                  {if @projection,
-                    do: gettext("No projected references."),
-                    else: gettext("Waiting for the file projection.")}
-                </p>
-                <ul :if={@links != []} class="mt-2 space-y-1 text-sm">
-                  <li :for={reference <- @links} class="break-all">
-                    <% url = reference_url(@bundle, reference) %>
-                    <.link :if={url} patch={url} class="text-primary hover:underline">
-                      {reference["raw_target"]}
-                    </.link>
-                    <span :if={!url}>{reference["raw_target"]}</span>
-                    <span :if={reference["diagnostic"]} class="text-error">
-                      {reference["diagnostic"]}
-                    </span>
-                  </li>
-                </ul>
-              </section>
             </div>
           </section>
         </section>

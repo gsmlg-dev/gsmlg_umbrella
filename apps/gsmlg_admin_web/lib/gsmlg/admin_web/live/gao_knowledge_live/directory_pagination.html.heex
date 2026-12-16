@@ -4,39 +4,38 @@
 >
   <% {:ok, page} = @listing %>
   <div class="knowledge-page-settings">
-    <span id="knowledge-entry-range" aria-live="polite">
+    <span id="knowledge-folder-range" aria-live="polite">
       {gettext("%{first}–%{last} of %{total}",
-        first: (@page - 1) * @page_size + 1,
-        last: min(@page * @page_size, page.total_entries),
+        first: (page.page - 1) * page.page_size + 1,
+        last: min(page.page * page.page_size, page.total_entries),
         total: page.total_entries
       )}
     </span>
     <form
       id="knowledge-page-size-form"
-      phx-change="change_directory_page_size"
-      phx-submit="change_directory_page_size"
+      phx-change="change_folder_page_size"
+      phx-submit="change_folder_page_size"
     >
       <.dm_select
         id="knowledge-page-size"
         name="page_size"
         label={gettext("Per page")}
-        value={@page_size}
+        value={page.page_size}
         options={Enum.map(@page_sizes, &{&1, to_string(&1)})}
         size="sm"
-        horizontal
         label_class="whitespace-nowrap text-xs"
       />
     </form>
   </div>
   <.dm_pagination_thin
     :if={page.total_pages > 1}
-    id="knowledge-directory-pagination"
+    id="knowledge-folder-pagination"
     class="pagination-sm flex-wrap"
-    page_num={@page}
-    page_size={@page_size}
+    page_num={page.page}
+    page_size={page.page_size}
     total={page.total_entries}
-    update_event="change_directory_page"
-    pagination_label={gettext("Directory pages")}
+    update_event="change_folder_page"
+    pagination_label={gettext("Folder pages")}
     prev_page_label={gettext("Previous page")}
     next_page_label={gettext("Next page")}
     show_page_jumper={page.total_pages > 5}

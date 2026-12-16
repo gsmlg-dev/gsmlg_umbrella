@@ -1,0 +1,73 @@
+<section
+  id="knowledge-backup-panel"
+  class="knowledge-selection grid gap-3"
+  aria-label={gettext("S3 backup")}
+>
+  <div class="knowledge-actions">
+    <strong>{gettext("S3 backup")}</strong>
+    <code :if={match?({:ok, _}, @target)} class="break-all text-sm">s3://{elem(@target, 1)}</code>
+    <button type="button" class="btn btn-ghost btn-sm ms-auto" phx-click="toggle_backup">{gettext(
+      "Close"
+    )}</button>
+  </div>
+  <p :if={@target == {:error, :backup_not_configured}} class="text-sm">
+    {gettext(
+      "Configure a separate backup_bucket and backup credentials in the Gao Knowledge settings to enable S3 backups."
+    )}
+  </p>
+  <p :if={@target == {:error, :invalid_backup_credentials}} class="text-sm text-error">
+    {gettext("The dedicated S3 backup credentials are missing or invalid.")}
+  </p>
+  <div :if={match?({:ok, _}, @target)} class="grid gap-3">
+    <p
+      id="knowledge-backup-status"
+      class={["text-sm", @job.state == :failed && "text-error"]}
+      role="status"
+    >
+      {backup_message(@job)}
+    </p>
+    <progress
+      :if={@job.state == :running && @job.total && @job.total > 0}
+      class="progress progress-primary w-full"
+      value={@job.done}
+      max={@job.total}
+      aria-label={
+        if @job.action == :verify, do: gettext("Files verified"), else: gettext("Files backed up")
+      }
+    />
+    <div :if={@job.report} class="grid gap-1 text-sm">
+      <span>{gettext("Last backup · %{time} · %{files} files · %{size}",
+        time: @job.report.created_at,
+        files: @job.report.files,
+        size: format_size(@job.report.bytes)
+      )}</span>
+      <code class="break-all select-all" id="knowledge-backup-id">{@job.report.id}</code>
+    </div>
+    <div class="knowledge-actions">
+      <button
+        id="knowledge-backup-start"
+        class="btn btn-sm btn-primary"
+        type="button"
+        phx-click="backup"
+        phx-value-action="export"
+        disabled={@job.state == :running}
+      >
+        {gettext("Back up to S3")}
+      </button>
+      <button
+        :if={@job.report}
+        id="knowledge-backup-verify"
+        class="btn btn-sm btn-outline"
+        type="button"
+        phx-click="backup"
+        phx-value-action="verify"
+        disabled={@job.state == :running}
+      >
+        {gettext("Verify backup")}
+      </button>
+      <span class="text-xs text-on-surface-variant">{gettext(
+        "The task continues if you close this page."
+      )}</span>
+    </div>
+  </div>
+</section>

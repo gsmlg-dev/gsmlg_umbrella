@@ -1,0 +1,184 @@
+<.data_grid
+  :if={@view == :split}
+  id="knowledge-files"
+  grid_id="knowledge-file-list"
+  grid_class="knowledge-finder"
+  class="knowledge-finder-table table-fixed"
+  label={gettext("Files in this folder")}
+  data={finder_entries(@listing)}
+  compact={@compact_files?}
+>
+  <:toolbar>
+    <.browser_toolbar
+      bundle={@bundle}
+      view={@view}
+      directory={@directory}
+      page_size={@page_size}
+      listing={@listing}
+      writable?={@writable?}
+      file_busy?={@file_busy?}
+      compact_files?={@compact_files?}
+      backup_open?={@backup_open?}
+      backup_job={@backup_job}
+    />
+  </:toolbar>
+  <:state :if={match?({:error, _}, @listing)}>
+    <div class="data-grid-state data-grid-state-error" role="status">
+      <.dm_mdi name="alert-circle-outline" aria-hidden="true" />
+      <p>{error_message(elem(@listing, 1))}</p>
+    </div>
+  </:state>
+  <:state :if={match?({:ok, %{total_entries: 0}}, @listing)}>
+    <div class="data-grid-state" role="status">
+      <.dm_mdi name="folder-open-outline" aria-hidden="true" />
+      <p>
+        {if @has_folders,
+          do: gettext("Choose a folder to view its files."),
+          else: gettext("This folder is empty.")}
+      </p>
+    </div>
+  </:state>
+  <:col :let={entry} label={gettext("Name")} class="knowledge-finder-name-cell">
+    <div class="knowledge-finder-row">
+      <.entry_checkbox
+        writable?={@writable?}
+        path={entry.path}
+        selection={@selection}
+        file_busy?={@file_busy?}
+      />
+      <.link
+        data-drag-path={if @writable? && !@file_busy?, do: entry.path}
+        draggable={to_string(@writable? && !@file_busy?)}
+        patch={file_url(@bundle, entry.path, @page_size, @view, @page)}
+        class="knowledge-finder-entry"
+      >
+        <span class="knowledge-finder-icon" aria-hidden="true">
+          <.dm_mdi name={file_icon(entry.path)} class="size-5" />
+        </span>
+        <span class="knowledge-finder-name">
+          {Path.basename(entry.path)}
+          <small :if={@titles[entry.path] && @titles[entry.path] != Path.basename(entry.path)}>
+            {@titles[entry.path]}
+          </small>
+        </span>
+      </.link>
+    </div>
+    <div class="knowledge-finder-inline-details">
+      <span class="knowledge-finder-inline-kind">{entry.kind}</span>
+      <span :if={entry.modified_at} class="knowledge-finder-inline-date">
+        {finder_modified(entry.modified_at)}
+      </span>
+    </div>
+  </:col>
+  <:col
+    :let={entry}
+    label={gettext("Kind")}
+    label_class="knowledge-finder-kind"
+    class="knowledge-finder-kind"
+  >
+    {entry.kind}
+  </:col>
+  <:col
+    :let={entry}
+    label={gettext("Size")}
+    label_class="knowledge-finder-size"
+    class="knowledge-finder-size"
+  >
+    {format_size(entry.size)}
+  </:col>
+  <:col
+    :let={entry}
+    label={gettext("Date Modified")}
+    label_class="knowledge-finder-date"
+    class="knowledge-finder-date"
+  >
+    {finder_modified(entry.modified_at)}
+  </:col>
+
+  <:pagination :if={match?({:ok, %{total_entries: n}} when n > 0, @listing)}>
+    <.browser_pagination
+      listing={@listing}
+      page={@page}
+      page_size={@page_size}
+      page_sizes={@page_sizes}
+    />
+  </:pagination>
+</.data_grid>
+<section
+  :if={@view == :icons}
+  id="knowledge-finder"
+  class="knowledge-finder knowledge-icon-browser"
+  aria-label={gettext("Folder contents")}
+>
+  <div class="knowledge-icon-toolbar">
+    <.browser_toolbar
+      bundle={@bundle}
+      view={@view}
+      directory={@directory}
+      page_size={@page_size}
+      listing={@listing}
+      writable?={@writable?}
+      file_busy?={@file_busy?}
+      compact_files?={@compact_files?}
+      backup_open?={@backup_open?}
+      backup_job={@backup_job}
+    />
+  </div>
+  <div :if={match?({:error, _}, @listing)} class="knowledge-empty-folder text-error" role="status">
+    {error_message(elem(@listing, 1))}
+  </div>
+  <p
+    :if={match?({:ok, %{total_entries: 0}}, @listing)}
+    class="knowledge-empty-folder"
+    role="status"
+  >
+    {gettext("This folder is empty.")}
+  </p>
+  <ul id="knowledge-files" class="knowledge-icons" role="list">
+    <li
+      :for={entry <- finder_entries(@listing)}
+      class={["knowledge-tile", entry.path in @selection && "is-selected"]}
+      data-drop-path={if entry.folder?, do: entry.path}
+    >
+      <.link
+        data-drag-path={if @writable? && !@file_busy?, do: entry.path}
+        draggable={to_string(@writable? && !@file_busy?)}
+        patch={
+          if entry.folder?,
+            do: directory_url(@bundle, entry.path, @page_size, @view),
+            else: file_url(@bundle, entry.path, @page_size, @view, @page)
+        }
+        title={Path.basename(entry.path)}
+        class="knowledge-tile-link"
+      >
+        <span class="knowledge-icon-stage" aria-hidden="true">
+          <span :if={entry.folder?} class="knowledge-folder-icon"></span>
+          <span :if={!entry.folder?} class="knowledge-file-icon" data-type={file_icon(entry.path)}>
+            <.dm_mdi name={file_icon(entry.path)} class="size-8" />
+          </span>
+        </span>
+        <span class="knowledge-tile-name">{Path.basename(entry.path)}</span>
+        <span class="knowledge-tile-kind">{if entry.folder?,
+          do: entry.kind,
+          else: format_size(entry.size)}</span>
+      </.link>
+      <.entry_checkbox
+        writable?={@writable?}
+        path={entry.path}
+        selection={@selection}
+        file_busy?={@file_busy?}
+      />
+    </li>
+  </ul>
+  <footer
+    :if={match?({:ok, %{total_entries: n}} when n > 0, @listing)}
+    class="knowledge-icon-pagination"
+  >
+    <.browser_pagination
+      listing={@listing}
+      page={@page}
+      page_size={@page_size}
+      page_sizes={@page_sizes}
+    />
+  </footer>
+</section>

@@ -1,0 +1,62 @@
+<aside
+  id="knowledge-sidebar"
+  class="knowledge-sidebar"
+  aria-label={gettext("Folders")}
+  data-open={to_string(@browser_open?)}
+>
+  <h2 class="knowledge-sidebar-heading">{gettext("Folders")}</h2>
+  <% trail = [{gettext("Root"), ""} | breadcrumbs(@directory)] %>
+  <nav aria-label={gettext("Folder path")}>
+    <.link
+      :for={
+        {{name, path}, level} <-
+          Enum.with_index(trail)
+      }
+      patch={directory_url(@bundle, path, @page_size, :split)}
+      data-drop-path={path}
+      aria-current={if path == @directory, do: "location"}
+      style={"--level: #{min(level, 5)}"}
+      title={name}
+    >
+      <.dm_mdi name="folder-open-outline" class="size-5 shrink-0" />
+      <span>{name}</span>
+    </.link>
+  </nav>
+  <section id="knowledge-directory" aria-label={gettext("Subfolders")}>
+    <%= case @listing do %>
+      <% {:ok, page} -> %>
+        <ul style={"--level: #{min(length(trail), 5)}"}>
+          <li :for={path <- page.directories}>
+            <.link
+              data-drop-path={path}
+              patch={directory_url(@bundle, path, @page_size, :split)}
+              title={Path.basename(path)}
+            >
+              <.dm_mdi name="folder" class="size-5 shrink-0" />
+              <span>{Path.basename(path)}</span>
+            </.link>
+          </li>
+        </ul>
+        <p :if={page.total_entries == 0} class="p-3 text-sm text-on-surface-variant">
+          {gettext("No subfolders")}
+        </p>
+      <% {:error, reason} -> %>
+        <p class="p-3 text-sm text-error" role="status">{error_message(reason)}</p>
+    <% end %>
+  </section>
+  <.directory_pagination listing={@listing} page_sizes={@page_sizes} />
+</aside>
+<div
+  id="knowledge-splitter"
+  class="knowledge-splitter"
+  data-knowledge-splitter
+  role="separator"
+  tabindex="0"
+  aria-label={gettext("Resize folders")}
+  aria-orientation="vertical"
+  aria-controls="knowledge-sidebar"
+  aria-valuemin="200"
+  aria-valuenow="272"
+  title={gettext("Drag to resize. Double-click to reset.")}
+>
+</div>

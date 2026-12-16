@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
 
-import StorageSplitPane from "./storage_split_pane.js";
+import StorageSplitPane, { KnowledgeSplitPane } from "./storage_split_pane.js";
 
 let originals;
 let media;
@@ -201,13 +201,78 @@ describe("storage split pane hook", () => {
   });
 });
 
-function setup() {
-  const splitter = createSplitter();
+describe("Knowledge split pane hook", () => {
+  test("keeps the adjusted width through icon view, reload and temporary narrowing", () => {
+    const saved = new Map();
+    window.localStorage = {
+      getItem: (key) => saved.get(key) ?? null,
+      setItem: (key, value) => saved.set(key, value),
+      removeItem: (key) => saved.delete(key),
+    };
+    const { hook, root, width } = setup({ splitPane: KnowledgeSplitPane, withSplitter: false });
+    assert.strictEqual(width(), undefined);
+
+    const splitter = createSplitter();
+    root.splitter = splitter;
+    hook.updated();
+    assert.strictEqual(width(), "272px");
+    assert.strictEqual(splitter.attributes["aria-valuemin"], "200");
+    assert.strictEqual(splitter.attributes["aria-valuemax"], "868");
+
+    splitter.dispatch("pointerdown", event());
+    splitter.dispatch("pointermove", event({ clientX: 480 }));
+    assert.strictEqual(width(), "352px");
+    assert.strictEqual(saved.size, 0);
+    splitter.dispatch("pointerup", event());
+    assert.deepStrictEqual([...saved.values()], ["352"]);
+
+    root.splitter = null;
+    hook.updated();
+    assert.strictEqual(width(), undefined);
+    assert.strictEqual(splitter.listenerCount(), 0);
+    root.splitter = createSplitter();
+    hook.updated();
+    assert.strictEqual(width(), "352px");
+
+    const reopened = setup({ splitPane: KnowledgeSplitPane });
+    assert.strictEqual(reopened.width(), "352px");
+    reopened.root.width = 640;
+    observers.at(-1).callback();
+    assert.strictEqual(reopened.width(), "308px");
+    reopened.root.width = 1200;
+    observers.at(-1).callback();
+    assert.strictEqual(reopened.width(), "352px");
+
+    reopened.splitter.dispatch("dblclick", event());
+    assert.strictEqual(reopened.width(), "272px");
+    assert.strictEqual(saved.size, 0);
+  });
+
+  test("keyboard resizing remains usable when browser storage is unavailable", () => {
+    Object.defineProperty(window, "localStorage", {
+      get() { throw new DOMException("Blocked by browser", "SecurityError"); },
+    });
+    const { root, splitter, width } = setup({ splitPane: KnowledgeSplitPane });
+    root.defaultWidth = undefined;
+    observers[0].callback();
+    assert.strictEqual(width(), "272px");
+    splitter.dispatch("keydown", event({ key: "ArrowRight" }));
+    assert.strictEqual(width(), "288px");
+    assert.strictEqual(splitter.attributes["aria-valuenow"], "288");
+    splitter.dispatch("keydown", event({ key: "Home" }));
+    assert.strictEqual(width(), "200px");
+    splitter.dispatch("dblclick", event());
+    assert.strictEqual(width(), "272px");
+  });
+});
+
+function setup({ splitPane = StorageSplitPane, withSplitter = true } = {}) {
+  const splitter = withSplitter ? createSplitter() : null;
   const styles = new Map();
   const classes = new Set();
   const root = {
     width: 1200,
-    defaultWidth: 320,
+    defaultWidth: splitPane.defaultWidth,
     splitter,
     style: {
       setProperty: (name, value) => styles.set(name, value),
@@ -218,13 +283,13 @@ function setup() {
       remove: (name) => classes.delete(name),
       contains: (name) => classes.has(name),
     },
-    querySelector: (selector) => selector === "[data-storage-splitter]" ? root.splitter : {},
+    querySelector: (selector) => selector === `[data-${splitPane.pane}-splitter]` ? root.splitter : {},
     getBoundingClientRect: () => ({ width: root.width }),
   };
-  const hook = { ...StorageSplitPane, el: root };
+  const hook = { ...splitPane, el: root };
   hook.mounted();
   mounted.push(hook);
-  return { hook, root, splitter, width: () => styles.get("--storage-tree-width") };
+  return { hook, root, splitter, width: () => styles.get(`--${splitPane.pane}-tree-width`) };
 }
 
 function createSplitter() {

@@ -1,0 +1,88 @@
+<form id="knowledge-search" phx-submit="search" class="knowledge-search">
+  <.dm_input
+    id="knowledge-search-query"
+    name="search"
+    type="search"
+    aria-label={gettext("Search documents")}
+    placeholder={gettext("Search documents…")}
+    value={@search.term}
+    field_class="min-w-0 flex-1"
+    maxlength="1024"
+  />
+  <button type="submit" class="knowledge-icon-btn" aria-label={gettext("Search")}><.dm_mdi
+    name="magnify"
+    class="size-5"
+  /></button>
+  <details class="knowledge-filters" open={@search.type != "" || @search.tag != ""}>
+    <summary title={gettext("Filter by tag or type")}>
+      <.dm_mdi name="filter-variant" class="size-5" />
+      {gettext("Filters")}
+    </summary>
+    <div class="knowledge-filter-inputs">
+      <.dm_input
+        id="knowledge-search-tag"
+        name="tag"
+        label={gettext("Tag")}
+        value={@search.tag}
+        field_class="min-w-0"
+        maxlength="1024"
+      />
+      <.dm_input
+        id="knowledge-search-type"
+        name="type"
+        label={gettext("Type")}
+        value={@search.type}
+        field_class="min-w-0"
+        maxlength="1024"
+      />
+      <button type="submit" class="btn btn-primary btn-sm">{gettext("Apply")}</button>
+    </div>
+  </details>
+</form>
+<p
+  :if={match?({:error, _}, @search_results)}
+  class="mt-2 text-sm text-error"
+  role="status"
+>
+  {gettext("Enter a valid search term.")}
+</p>
+<div :if={match?({:ok, _}, @search_results)} class="knowledge-results">
+  <% {:ok, results} = @search_results %>
+  <div class="knowledge-page-settings">
+    <span id="knowledge-search-total" role="status">{gettext("%{total} results",
+      total: results.total
+    )}</span>
+    <button type="button" class="btn btn-ghost btn-sm" phx-click="clear_search">{gettext("Clear")}</button>
+  </div>
+  <p :if={results.total == 0} class="mt-2 text-sm text-on-surface-variant">
+    {gettext("No matches in the current search index.")}
+  </p>
+  <ul class="knowledge-search-results mt-2 divide-y divide-outline-variant">
+    <li :for={result <- results.results} class="break-all py-2 text-sm">
+      <.link
+        patch={file_url(@bundle, result.path, @page_size, @view)}
+        class="text-primary hover:underline"
+        aria-current={if result.path == @path, do: "page"}
+      >
+        {result.title || result.path}
+      </.link>
+      <span :if={result.title} class="ms-2 text-on-surface-variant">{result.path}</span>
+    </li>
+  </ul>
+  <.dm_pagination_thin
+    :if={results.total > 0}
+    id="knowledge-search-pagination"
+    class="pagination-sm flex-wrap"
+    page_num={results.page}
+    page_size={@search_size}
+    total={results.total}
+    update_event="change_search_page"
+    pagination_label={gettext("Search pages")}
+    prev_page_label={gettext("Previous page")}
+    next_page_label={gettext("Next page")}
+    show_size_changer
+    page_size_options={@page_sizes}
+    page_size_event="change_search_size"
+    page_size_label={gettext("Per page")}
+  />
+</div>

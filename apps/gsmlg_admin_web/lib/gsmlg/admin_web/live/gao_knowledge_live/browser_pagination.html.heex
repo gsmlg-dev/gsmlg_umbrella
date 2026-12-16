@@ -1,0 +1,28 @@
+<% {:ok, page} = @listing %>
+<span
+  id="knowledge-entry-range"
+  class="data-grid-pagination-summary"
+  aria-live="polite"
+>
+  {gettext("%{first}–%{last} of %{total}",
+    first: (@page - 1) * @page_size + 1,
+    last: min(@page * @page_size, page.total_entries),
+    total: page.total_entries
+  )}
+</span>
+<.dm_pagination_thin
+  id="knowledge-directory-pagination"
+  class="pagination-sm pagination-outlined"
+  page_num={@page}
+  page_size={@page_size}
+  total={page.total_entries}
+  update_event="change_directory_page"
+  pagination_label={gettext("Directory pages")}
+  prev_page_label={gettext("Previous page")}
+  next_page_label={gettext("Next page")}
+  show_size_changer
+  page_size_options={@page_sizes}
+  page_size_event="change_directory_page_size"
+  page_size_label={gettext("Per page")}
+  show_page_jumper={page.total_pages > 5}
+/>

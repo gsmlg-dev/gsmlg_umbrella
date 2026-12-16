@@ -3,6 +3,7 @@
   "version": "5.13.12",
   "type": "module",
   "dependencies": {
+    "@duskmoon-dev/code-engine": "2.6.0",
     "@duskmoon-dev/el-markdown": "2.6.0",
     "@duskmoon-dev/el-markdown-input": "2.6.0",
     "@duskmoon-dev/elements": "2.6.0",

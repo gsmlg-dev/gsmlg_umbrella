@@ -1,8 +1,11 @@
+import KnowledgeFinder from "./hooks/knowledge_finder";
+import KnowledgeDraft, { clearSavedDraft } from "./hooks/knowledge_draft";
+import KnowledgeYaml from "./hooks/knowledge_yaml";
 import TerminalHook from "./hooks/terminal_hook";
 import ClipboardHook from "./hooks/clipboard_hook";
 import AccessibleDialog, { closeDialogAndFocus } from "./hooks/accessible_dialog";
 import ProxyRulesSourceViewer from "./hooks/proxy_rules_source_viewer";
-import StorageSplitPane from "./hooks/storage_split_pane";
+import StorageSplitPane, { KnowledgeSplitPane } from "./hooks/storage_split_pane";
 import StorageFolderActions from "./hooks/storage_folder_actions";
 import "./custom_elements/json_viewer";
 import { ThemeSwitcher as UpstreamThemeSwitcher, PageHeader, Spotlight, DuskmoonPopover, DuskmoonLeftMenu } from "duskmoon_phoenix/hooks";
@@ -66,12 +69,19 @@ const ThemeSwitcher = {
   },
 };
 
+// LiveView delivers this after the form hook may already have been removed.
+window.addEventListener("phx:knowledge-draft-saved", ({ detail }) => clearSavedDraft(window, detail.key));
+
 export const hooks = {
+  KnowledgeDraft,
+  KnowledgeFinder,
+  KnowledgeYaml,
   Terminal: TerminalHook,
   Clipboard: ClipboardHook,
   AccessibleDialog,
   ProxyRulesSourceViewer,
   StorageSplitPane,
+  KnowledgeSplitPane,
   StorageFolderActions,
   WebComponentHook,
   FormElementHook,

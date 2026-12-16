@@ -1,0 +1,87 @@
+<div class="data-grid-toolbar-query">
+  <.link
+    :if={is_binary(@directory) && @directory != ""}
+    patch={directory_url(@bundle, parent_directory(@directory), @page_size, @view)}
+    class="knowledge-icon-btn"
+    data-drop-path={parent_directory(@directory)}
+    aria-label={gettext("Parent folder")}
+    title={gettext("Parent folder")}
+  >
+    <.dm_mdi name="arrow-up" class="size-5" />
+  </.link>
+  <nav class="knowledge-finder-location" aria-label={gettext("Current directory")}>
+    <ol>
+      <li>
+        <.dm_mdi name="folder-outline" class="size-4 shrink-0" />
+        <.link
+          patch={directory_url(@bundle, "", @page_size, @view)}
+          data-drop-path=""
+          aria-current={if @directory == "", do: "location"}
+        >
+          {gettext("Root")}
+        </.link>
+      </li>
+      <li :for={{name, path} <- breadcrumbs(@directory)}>
+        <.dm_mdi
+          name="chevron-right"
+          class="size-4 shrink-0 text-on-surface-variant"
+        />
+        <.link
+          patch={directory_url(@bundle, path, @page_size, @view)}
+          data-drop-path={path}
+          aria-current={if path == @directory, do: "location"}
+        >
+          {name}
+        </.link>
+      </li>
+    </ol>
+  </nav>
+</div>
+<div class="data-grid-toolbar-actions">
+  <button
+    id="knowledge-backups"
+    class="btn btn-ghost btn-sm"
+    type="button"
+    phx-click="toggle_backup"
+    aria-expanded={to_string(@backup_open?)}
+    aria-controls="knowledge-backup-panel"
+  >
+    <.dm_mdi name="cloud-upload-outline" class="size-4" />
+    {if @backup_job.state == :running,
+      do: gettext("Backup in progress"),
+      else: gettext("S3 backup")}
+  </button>
+  <button
+    :if={@writable? && match?({:ok, %{total_entries: n}} when n > 0, @listing)}
+    id="knowledge-select-page"
+    type="button"
+    class="btn btn-ghost btn-sm"
+    phx-click="finder_select_page"
+    disabled={@file_busy?}
+  >
+    {gettext("Select page")}
+  </button>
+  <button
+    :if={@view == :split}
+    id="knowledge-finder-density"
+    type="button"
+    class="btn btn-ghost btn-sm"
+    phx-click="toggle_file_density"
+    aria-pressed={to_string(@compact_files?)}
+    aria-label={gettext("Compact rows")}
+    title={gettext("Compact rows")}
+  >
+    <.dm_mdi name="format-line-spacing" class="size-4" /><span class="knowledge-density-label">{gettext(
+      "Compact rows"
+    )}</span>
+  </button>
+  <button
+    type="button"
+    class="btn btn-ghost btn-sm btn-square"
+    phx-click="refresh"
+    aria-label={gettext("Refresh files")}
+    title={gettext("Refresh files")}
+  >
+    <.dm_mdi name="refresh" class="size-5" />
+  </button>
+</div>

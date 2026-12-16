@@ -39,15 +39,7 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
 
   @tag :external
   test "browses and manages real bundle files with revision-checked edits", %{conn: conn} do
-    assert %{enabled: true} = settings = Bundle.settings()
-
-    :ok = :sys.suspend(Reconciler)
-    on_exit(fn -> :sys.resume(Reconciler) end)
-
-    id = "admin-test-#{Ecto.UUID.generate()}"
-    :ok = ExStorageService.Metadata.create_bucket(id)
-    assert :ok = ExStorageService.Metadata.FilesystemNamespace.enable(id, directories: ["files"])
-    configure_bundles(Map.put(settings, :bundles, [%{id: id, bucket: id, prefix: "files/"}]))
+    id = configure_real_bundle()
 
     path = "projects/one % 中.md"
     directory = "projects/one % 中"
@@ -68,26 +60,41 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     assert has_element?(view, "#knowledge-file h2", "Example")
     assert has_element?(view, ".knowledge-file-path", path)
     assert has_element?(view, "#knowledge-file", "Current in local search")
-    assert has_element?(view, "#knowledge-supporting-files", "diagram.png")
-    assert has_element?(view, "#knowledge-references", "missing.svg")
-    refute has_element?(view, "#knowledge-references", "diagram.png")
-    assert has_element?(view, "#knowledge-references", "broken_link")
+    assert has_element?(view, ".knowledge-reading a", "Missing")
+
+    assert [%{"raw_target" => "missing.svg", "diagnostic" => "broken_link"}] =
+             Projections.links(Projections.file(id, path))
+
+    refute has_element?(view, "#knowledge-source")
+    refute has_element?(view, "#knowledge-replace")
+    refute has_element?(view, "#knowledge-supporting-files")
+    refute has_element?(view, "#knowledge-references")
+
+    for title <- [
+          "Source and diagnostics",
+          "Replace exact text",
+          "File metadata",
+          "Supporting directory",
+          "References"
+        ] do
+      refute has_element?(view, "#knowledge-file summary, #knowledge-file h3", title)
+    end
+
     refute has_element?(view, "#knowledge-copy")
     refute has_element?(view, ~s(button[phx-click="delete"]))
     refute has_element?(view, "summary", "Copy or delete file")
 
+    for editor <- [view, other], do: editor |> element("#knowledge-edit") |> render_click()
+
     result =
       view
-      |> form("#knowledge-replace", %{old_text: "Original", new_text: "Replacement"})
-      |> render_submit()
+      |> form("#knowledge-editor")
+      |> render_submit(%{body: "Replacement\n[Missing](missing.svg)\n"})
 
     assert result =~ "Edit saved."
     assert has_element?(view, "#knowledge-file", "Projection is behind the current revision")
 
-    conflict =
-      other
-      |> form("#knowledge-replace", %{old_text: "Original", new_text: "Stale edit"})
-      |> render_submit()
+    conflict = other |> form("#knowledge-editor") |> render_submit(%{body: "Stale edit"})
 
     assert conflict =~ "The file changed."
 
@@ -116,7 +123,15 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     assert view |> form("#knowledge-upload") |> render_submit() =~ "File uploaded."
     assert {:ok, %{bytes: "upload bytes"}} = Files.download(id, "projects/manual.txt")
 
-    render_click(view, "read")
+    render_patch(view, ~p"/gao_knowledge?#{%{bundle: id, path: "projects/manual.txt"}}")
+    assert has_element?(view, "pre#knowledge-source", "upload bytes")
+    refute has_element?(view, ".knowledge-reading")
+    view |> element("#knowledge-edit") |> render_click()
+    assert has_element?(view, "#knowledge-editor textarea[name=body]", "upload bytes")
+    refute has_element?(view, "#knowledge-editor [name=frontmatter]")
+    view |> form("#knowledge-editor", body: "edited bytes") |> render_submit()
+    assert has_element?(view, "pre#knowledge-source", "edited bytes")
+    assert {:ok, %{bytes: "edited bytes"}} = Files.download(id, "projects/manual.txt")
 
     assert :ok = Files.copy(id, path, "projects/copy.md")
     assert {:ok, %{bytes: ^expected}} = Files.download(id, "projects/copy.md")
@@ -134,7 +149,10 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     conn = authenticate(conn)
     {:ok, view, _} = live(conn, "/gao_knowledge")
 
-    assert has_element?(view, "#knowledge-directory", "This folder is empty.")
+    assert has_element?(view, "#knowledge-directory", "No subfolders")
+    assert has_element?(view, "#knowledge-file-list", "This folder is empty.")
+    refute has_element?(view, "#knowledge-create")
+    view |> element("#knowledge-new-action") |> render_click()
     refute has_element?(view, "#knowledge-page-size-form")
     refute has_element?(view, "#knowledge-directory-pagination")
     assert has_element?(view, "#knowledge-browser-toggle[aria-expanded=false]")
@@ -142,10 +160,7 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     assert has_element?(view, "#knowledge-sidebar[data-open=true]")
     body = "# Meeting log\n\n[Agenda](agenda.md)"
 
-    assert has_element?(
-             view,
-             "#knowledge-create textarea[name=frontmatter][placeholder='type: Note']"
-           )
+    assert_yaml_input(view, "knowledge-create", "")
 
     assert_markdown_input(view, "knowledge-create", "knowledge-draft", "")
 
@@ -196,7 +211,8 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
   end
 
   @tag :external
-  test "switches between the OKF document and filesystem views", %{conn: conn} do
+  test "switches between folder-only split navigation and Finder icons, then opens and closes files",
+       %{conn: conn} do
     id = configure_real_bundle()
     filename = "one % 中.md"
     path = "docs/" <> filename
@@ -212,8 +228,26 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     {:ok, view, _} = live(conn, ~p"/gao_knowledge?#{%{bundle: id}}")
 
     assert has_element?(view, "#knowledge-file .markdown-body h1", "Library index")
+    assert has_element?(view, "#knowledge-layout[phx-hook=KnowledgeSplitPane]")
+
+    assert has_element?(
+             view,
+             "#knowledge-splitter[role=separator][aria-orientation=vertical][tabindex='0']"
+           )
+
+    assert has_element?(view, "#knowledge-sidebar a", "docs")
+    refute has_element?(view, "#knowledge-sidebar a", "index.md")
+    refute has_element?(view, "#knowledge-sidebar #knowledge-search")
     view |> element("#knowledge-view-files") |> render_click()
-    assert_directory_patch(view, %{view: "files"})
+    assert_directory_patch(view, %{view: "files", directory: "", path: nil})
+
+    refute has_element?(
+             view,
+             "#knowledge-sidebar, #knowledge-splitter, #knowledge-browser-toggle"
+           )
+
+    assert has_element?(view, "#knowledge-finder .knowledge-folder-icon")
+    assert has_element?(view, "#knowledge-finder .knowledge-file-icon")
     assert has_element?(view, "#knowledge-finder a", "index.md")
     refute has_element?(view, "#knowledge-file")
     refute has_element?(view, "#knowledge-create")
@@ -224,7 +258,9 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     refute has_element?(view, "#knowledge-finder a", "Concept title")
 
     view |> element("#knowledge-finder a", filename) |> render_click()
-    assert_directory_patch(view, %{view: nil, path: path})
+    assert_directory_patch(view, %{view: "files", path: path})
+    assert has_element?(view, "#knowledge-view-files[aria-current=page]")
+    refute has_element?(view, "#knowledge-sidebar")
     assert has_element?(view, "#knowledge-file h2", "Concept title")
     assert has_element?(view, "#knowledge-file .markdown-body h1", "Example body")
     refute has_element?(view, "#knowledge-finder")
@@ -233,8 +269,8 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     assert has_element?(view, "#knowledge-file a[href='#{download_url}']", "Download")
     assert conn |> get(download_url) |> response(200) == source
 
-    view |> element("#knowledge-view-files") |> render_click()
-    assert_directory_patch(view, %{view: "files"})
+    view |> element("#knowledge-back-folder") |> render_click()
+    assert_directory_patch(view, %{view: "files", directory: "docs", path: nil})
     assert has_element?(view, "#knowledge-finder a", filename)
 
     attachment_directory = "docs/one % 中"
@@ -259,9 +295,22 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     assert has_element?(view, "#knowledge-finder a", "index.md")
 
     view |> element("#knowledge-view-documents") |> render_click()
-    assert_directory_patch(view, %{view: nil})
+    assert_directory_patch(view, %{view: nil, directory: ""})
     assert has_element?(view, "#knowledge-directory")
+    assert has_element?(view, "#knowledge-files a", "index.md")
+    refute has_element?(view, "#knowledge-files a", "docs")
+    render_hook(view, "finder_drop", %{source: "index.md", destination: "docs"})
+    assert has_element?(view, "#knowledge-file-operation input[value='docs']")
+    view |> element("[phx-click=finder_cancel]") |> render_click()
     refute has_element?(view, "#knowledge-finder")
+    view |> element("#knowledge-directory a", "docs") |> render_click()
+    assert has_element?(view, "#knowledge-file-list a", filename)
+    refute has_element?(view, "#knowledge-create")
+    view |> element("#knowledge-files a", filename) |> render_click()
+    assert has_element?(view, "#knowledge-file h2", "Concept title")
+    assert has_element?(view, "#knowledge-sidebar")
+    view |> element("#knowledge-back-folder") |> render_click()
+    assert has_element?(view, "#knowledge-files a", filename)
   end
 
   @tag :external
@@ -276,10 +325,8 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     refute has_element?(view, "#knowledge-file")
     refute has_element?(view, "#knowledge-create")
 
-    assert has_element?(view, "#knowledge-finder.table-compact .data-grid-viewport[tabindex='0']")
-    view |> element("#knowledge-finder-density[aria-pressed='true']") |> render_click()
-    assert has_element?(view, "#knowledge-finder-density[aria-pressed='false']")
-    refute has_element?(view, "#knowledge-finder.table-compact")
+    assert has_element?(view, "#knowledge-finder ul#knowledge-files.knowledge-icons")
+    refute has_element?(view, "#knowledge-finder table, #knowledge-finder-density")
 
     view |> element("#knowledge-finder a", "docs") |> render_click()
     assert_directory_patch(view, %{view: "files", directory: "docs"})
@@ -293,26 +340,52 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     view |> element("#knowledge-directory-pagination .pagination-next") |> render_click()
     assert_directory_patch(view, %{view: "files", directory: "docs", page: "2", page_size: "10"})
     assert_directory_range(view, 11, 12, 12)
-    assert has_element?(view, "#knowledge-finder-density[aria-pressed='false']")
     assert has_element?(view, "#knowledge-finder a", "entry-11.md")
     assert has_element?(view, "#knowledge-finder a", "entry-12.md")
     refute has_element?(view, "#knowledge-finder a", "entry-10.md")
+
+    view |> element("#knowledge-files a", "entry-11.md") |> render_click()
+
+    assert_directory_patch(view, %{
+      view: "files",
+      path: "docs/entry-11.md",
+      page: "2",
+      page_size: "10"
+    })
+
+    assert has_element?(view, "#knowledge-file")
+    view |> element("#knowledge-back-folder") |> render_click()
+    assert_directory_patch(view, %{view: "files", directory: "docs", page: "2", page_size: "10"})
+    assert_directory_range(view, 11, 12, 12)
+
+    view |> element("#knowledge-new-action") |> render_click()
+
+    view
+    |> form("#knowledge-create", filename: "named")
+    |> render_submit(%{body: "[Other](entry-12.md)"})
+
+    assert_directory_patch(view, %{view: "files", path: "docs/named.md", page_size: "10"})
+    assert has_element?(view, "#knowledge-view-files[aria-current=page]")
+
+    target =
+      ~p"/gao_knowledge?#{%{bundle: id, path: "docs/entry-12.md", view: "files", page_size: 10}}"
+
+    assert has_element?(view, ~s(#knowledge-file .markdown-body a[href="#{target}"]), "Other")
   end
 
   @tag :external
-  test "paginates real sidebar entries with an adjustable visible page size", %{conn: conn} do
+  test "split mode paginates folders and files independently", %{conn: conn} do
     id = configure_real_bundle()
     upload_numbered_documents(id, "", 26)
+    upload_folders(id, 23)
     scan(id)
-    {:ok, view, _} = conn |> authenticate() |> live(~p"/gao_knowledge?#{%{bundle: id}}")
+
+    {:ok, view, _} =
+      conn |> authenticate() |> live(~p"/gao_knowledge?#{%{bundle: id, directory: ""}}")
 
     assert has_element?(view, "#knowledge-page-size-form label")
-    assert has_element?(view, "#knowledge-page-size-form[phx-change=change_directory_page_size]")
-
-    assert has_element?(
-             view,
-             "#knowledge-page-size-form select[name=page_size] option[value='50'][selected]"
-           )
+    assert has_element?(view, "#knowledge-page-size-form[phx-change=change_folder_page_size]")
+    assert has_element?(view, "#knowledge-page-size-form option[value='50'][selected]")
 
     assert view
            |> render()
@@ -320,49 +393,41 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
            |> Floki.find("#knowledge-page-size-form select[name=page_size] option")
            |> Floki.attribute("value") == ["10", "25", "50", "100", "200"]
 
-    assert directory_entry_count(view) == 26
+    assert directory_entry_count(view) == 23
     assert_directory_range(view, 1, 26, 26)
-    refute has_element?(view, "#knowledge-directory-pagination")
-    refute has_element?(view, "#knowledge-sidebar #knowledge-index")
-
-    view |> form("#knowledge-page-size-form", page_size: "10") |> render_change()
-    assert_directory_patch(view, %{page: "1", page_size: "10"})
-    assert directory_entry_count(view) == 10
-    assert has_element?(view, "#knowledge-directory", "entry-01.md")
-    assert has_element?(view, "#knowledge-directory", "entry-10.md")
-    refute has_element?(view, "#knowledge-directory", "entry-11.md")
-    assert_directory_range(view, 1, 10, 26)
+    refute has_element?(view, "#knowledge-folder-pagination")
+    refute has_element?(view, "#knowledge-sidebar a", ".md")
 
     assert has_element?(
              view,
-             "#knowledge-directory-pagination.pagination .pagination-prev[disabled]"
+             "#knowledge-file-list.table-compact .data-grid-viewport[tabindex='0']"
            )
 
-    view
-    |> element(
-      "#knowledge-directory-pagination .pagination-next[phx-click=change_directory_page][phx-value-current='2']"
-    )
-    |> render_click()
-
-    assert_directory_patch(view, %{page: "2", page_size: "10"})
+    view |> element("#knowledge-finder-density[aria-pressed='true']") |> render_click()
+    assert has_element?(view, "#knowledge-finder-density[aria-pressed='false']")
+    refute has_element?(view, "#knowledge-file-list.table-compact")
+    view |> form("#knowledge-page-size-form", page_size: "10") |> render_change()
     assert directory_entry_count(view) == 10
-    refute has_element?(view, "#knowledge-directory", "entry-10.md")
-    assert has_element?(view, "#knowledge-directory", "entry-11.md")
-    assert has_element?(view, "#knowledge-directory", "entry-20.md")
-    refute has_element?(view, "#knowledge-directory", "entry-21.md")
-    assert_directory_range(view, 11, 20, 26)
-
-    view |> element("#knowledge-directory-pagination .pagination-next") |> render_click()
-    assert_directory_patch(view, %{page: "3", page_size: "10"})
-    assert directory_entry_count(view) == 6
-    assert_directory_range(view, 21, 26, 26)
-    assert has_element?(view, "#knowledge-directory-pagination .pagination-next[disabled]")
-
-    view |> form("#knowledge-page-size-form", page_size: "50") |> render_change()
-    assert_directory_patch(view, %{page: "1", page_size: "50"})
-    assert directory_entry_count(view) == 26
+    assert has_element?(view, "#knowledge-directory", "folder-01")
+    refute has_element?(view, "#knowledge-directory", "folder-11")
+    assert has_element?(view, "#knowledge-folder-pagination .pagination-prev[disabled]")
+    view |> element("#knowledge-folder-pagination .pagination-next") |> render_click()
+    assert has_element?(view, "#knowledge-directory", "folder-11")
+    assert has_element?(view, "#knowledge-folder-range", "11–20 of 23")
     assert_directory_range(view, 1, 26, 26)
-    refute has_element?(view, "#knowledge-directory-pagination")
+    view |> form("#knowledge-directory-pagination-size", page_size: "10") |> render_change()
+    assert_directory_patch(view, %{page: "1", page_size: "10"})
+    view |> element("#knowledge-directory-pagination .pagination-next") |> render_click()
+    assert_directory_patch(view, %{page: "2", page_size: "10"})
+    assert_directory_range(view, 11, 20, 26)
+    assert has_element?(view, "#knowledge-folder-range", "11–20 of 23")
+    view |> element("#knowledge-folder-pagination .pagination-next") |> render_click()
+    assert directory_entry_count(view) == 3
+    assert has_element?(view, "#knowledge-folder-pagination .pagination-next[disabled]")
+    assert_directory_range(view, 11, 20, 26)
+    view |> form("#knowledge-page-size-form", page_size: "50") |> render_change()
+    assert directory_entry_count(view) == 23
+    refute has_element?(view, "#knowledge-folder-pagination")
   end
 
   @tag :external
@@ -374,23 +439,23 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     url = ~p"/gao_knowledge?#{%{bundle: id, directory: "docs", page: 2, page_size: 10}}"
     {:ok, view, _} = conn |> authenticate() |> live(url)
 
-    assert directory_entry_count(view) == 2
-    assert has_element?(view, "#knowledge-directory", "entry-11.md")
-    assert has_element?(view, "#knowledge-directory", "entry-12.md")
-    refute has_element?(view, "#knowledge-directory", "entry-01.md")
+    assert has_element?(view, "#knowledge-files tbody tr:nth-child(2)")
+    assert has_element?(view, "#knowledge-files", "entry-11.md")
+    assert has_element?(view, "#knowledge-files", "entry-12.md")
+    refute has_element?(view, "#knowledge-files", "entry-01.md")
     assert_directory_range(view, 11, 12, 12)
-    assert has_element?(view, "#knowledge-page-size-form option[value='10'][selected]")
+    assert has_element?(view, "#knowledge-directory-pagination-size option[value='10'][selected]")
 
     view |> element("#knowledge-sidebar nav a", "Root") |> render_click()
     assert_directory_patch(view, %{directory: "", page: "1", page_size: "10"})
-    assert has_element?(view, "#knowledge-directory", "docs/")
+    assert has_element?(view, "#knowledge-directory", "docs")
     refute has_element?(view, "#knowledge-directory-pagination")
 
-    view |> element("#knowledge-directory a", "docs/") |> render_click()
+    view |> element("#knowledge-directory a", "docs") |> render_click()
     assert_directory_patch(view, %{directory: "docs", page: "1", page_size: "10"})
-    assert directory_entry_count(view) == 10
-    assert has_element?(view, "#knowledge-directory", "entry-01.md")
-    refute has_element?(view, "#knowledge-directory", "entry-11.md")
+    assert has_element?(view, "#knowledge-files tbody tr:nth-child(10)")
+    assert has_element?(view, "#knowledge-files", "entry-01.md")
+    refute has_element?(view, "#knowledge-files", "entry-11.md")
     assert_directory_range(view, 1, 10, 12)
   end
 
@@ -400,7 +465,8 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
          conn: conn
        } do
     id = configure_real_bundle()
-    upload_numbered_documents(id, "", 26)
+    upload_numbered_documents(id, "", 1)
+    upload_folders(id, 26)
     scan(id)
     conn = authenticate(conn)
     path = "entry-01.md"
@@ -422,19 +488,19 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
 
     view |> element("#knowledge-browser-toggle") |> render_click()
     assert has_element?(view, "#knowledge-sidebar[data-open=true]")
-    view |> element("#knowledge-directory-pagination .pagination-next") |> render_click()
-    assert_directory_patch(view, %{path: path, page: "2", page_size: "10"})
+    view |> element("#knowledge-folder-pagination .pagination-next") |> render_click()
+    assert has_element?(view, "#knowledge-folder-range", "11–20 of 26")
     assert has_element?(view, ".knowledge-file-path", path)
     assert_markdown_input(view, "knowledge-editor", "knowledge-editor-body", draft)
-    assert has_element?(view, "#knowledge-editor textarea[name=frontmatter]", "x-draft: keep me")
+    assert_yaml_input(view, "knowledge-editor", draft_yaml)
     assert has_element?(view, "#knowledge-sidebar[data-open=true]")
     assert has_element?(view, "#knowledge-browser-toggle[aria-expanded=true]")
 
     view |> form("#knowledge-page-size-form", page_size: "25") |> render_change()
-    assert_directory_patch(view, %{path: path, page: "1", page_size: "25"})
+    assert has_element?(view, "#knowledge-folder-range", "1–25 of 26")
     assert has_element?(view, ".knowledge-file-path", path)
     assert_markdown_input(view, "knowledge-editor", "knowledge-editor-body", draft)
-    assert has_element?(view, "#knowledge-editor textarea[name=frontmatter]", "x-draft: keep me")
+    assert_yaml_input(view, "knowledge-editor", draft_yaml)
     assert has_element?(view, "#knowledge-sidebar[data-open=true]")
     assert {:ok, %{bytes: "Saved elsewhere"}} = Files.download(id, path)
   end
@@ -446,7 +512,7 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     id = configure_real_bundle()
 
     yaml =
-      "type: Note\r\ntitle: \"Authored title\"\r\nx-extra:\r\n  owner: \"Ada\"\r\n# author comment\r\n"
+      "type: Note\r\ntitle: \"Authored title\"\r\nx-extra:\r\n  owner: \"Ada: <b>中文</b>\"\r\n# author comment\r\n"
 
     source = "---\r\n" <> yaml <> "---\r\nOriginal\r\n"
     upload(id, "authored.md", source)
@@ -455,9 +521,10 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     {:ok, view, _} =
       conn |> authenticate() |> live(~p"/gao_knowledge?#{%{bundle: id, path: "authored.md"}}")
 
+    assert_yaml_block(view, yaml)
+    refute has_element?(view, "#knowledge-frontmatter b")
     view |> element("#knowledge-edit") |> render_click()
-    assert has_element?(view, "#knowledge-editor textarea[name=frontmatter]", "x-extra:")
-    assert has_element?(view, "#knowledge-editor textarea[name=frontmatter]", "# author comment")
+    assert_yaml_input(view, "knowledge-editor", yaml)
     assert_markdown_input(view, "knowledge-editor", "knowledge-editor-body", "Original\r\n")
 
     view
@@ -479,6 +546,7 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     expected = String.replace(expected, "Authored title", "New title")
     assert {:ok, %{bytes: ^expected}} = Files.download(id, "authored.md")
     assert has_element?(view, "#knowledge-file h2", "New title")
+    assert_yaml_block(view, revised_yaml)
   end
 
   @tag :external
@@ -487,13 +555,14 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     conn = authenticate(conn)
     {:ok, view, _} = live(conn, ~p"/gao_knowledge?#{%{bundle: id}}")
     invalid_yaml = "type: [unterminated"
+    view |> element("#knowledge-new-action") |> render_click()
 
     view
     |> form("#knowledge-create", filename: "invalid")
     |> render_submit(%{frontmatter: invalid_yaml, body: "Unsaved new document"})
 
     assert {:error, :not_found} = Files.download(id, "invalid.md")
-    assert has_element?(view, "#knowledge-create textarea[name=frontmatter]", invalid_yaml)
+    assert_yaml_input(view, "knowledge-create", invalid_yaml)
     assert_markdown_input(view, "knowledge-create", "knowledge-draft", "Unsaved new document")
 
     upload(id, "existing.md", "Existing bytes")
@@ -506,7 +575,7 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     |> render_submit(%{frontmatter: invalid_yaml, body: "Unsaved edit"})
 
     assert {:ok, %{bytes: "Existing bytes"}} = Files.download(id, "existing.md")
-    assert has_element?(view, "#knowledge-editor textarea[name=frontmatter]", invalid_yaml)
+    assert_yaml_input(view, "knowledge-editor", invalid_yaml)
     assert_markdown_input(view, "knowledge-editor", "knowledge-editor-body", "Unsaved edit")
   end
 
@@ -522,6 +591,7 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
 
     for path <- paths do
       {:ok, view, _} = live(conn, ~p"/gao_knowledge?#{%{bundle: id, path: path}}")
+      refute has_element?(view, "#knowledge-frontmatter")
       view |> element("#knowledge-edit") |> render_click()
       assert_markdown_input(view, "knowledge-editor", "knowledge-editor-body", "Original\n")
       view |> form("#knowledge-editor") |> render_submit(%{frontmatter: "", body: "Revised\n"})
@@ -594,12 +664,11 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     {:ok, view, _html} = live(conn, ~p"/gao_knowledge?#{%{bundle: id, path: "note.md"}}")
     directory_url = ~p"/gao_knowledge?#{%{bundle: id, directory: "docs"}}"
 
-    for label <- ["docs", "docs/", "/docs"] do
-      assert has_element?(view, "#knowledge-references a[href='#{directory_url}']", label)
+    for label <- ["Docs", "Slash", "Root"] do
+      assert has_element?(view, ".knowledge-reading a[href='#{directory_url}']", label)
     end
 
-    view |> element("#knowledge-references a", "docs/") |> render_click()
-    assert_patch(view, directory_url)
+    render_patch(view, directory_url)
     assert has_element?(view, "a", "a.md")
 
     assert :ok = Files.delete(id, "docs/a.md")
@@ -624,9 +693,10 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
   end
 
   @tag :external
-  test "reserved Markdown shows its stem directory and deletion preserves shared files", %{
-    conn: conn
-  } do
+  test "reserved Markdown renders shared images inline and deletion preserves the supporting directory",
+       %{
+         conn: conn
+       } do
     id = configure_real_bundle()
     upload(id, "index.md", "---\nlicense: Apache-2.0\n---\n![Image](index/image.png)")
     upload(id, "index/image.png", <<0, 1, 2>>)
@@ -636,9 +706,15 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     conn = authenticate(conn)
     {:ok, view, _html} = live(conn, "/gao_knowledge")
     assert has_element?(view, ".knowledge-file-path", "index.md")
-    assert has_element?(view, "#knowledge-supporting-files", "index/")
-    assert has_element?(view, "#knowledge-supporting-files", "image.png")
-    refute has_element?(view, "#knowledge-references", "broken_link")
+    image_url = ~p"/gao_knowledge/download?#{%{bundle: id, path: "index/image.png"}}"
+    assert has_element?(view, ".knowledge-reading img[src='#{image_url}']")
+    refute has_element?(view, "#knowledge-supporting-files")
+    refute has_element?(view, "#knowledge-references")
+
+    assert [
+             %{"origin" => "image", "kind" => "file", "target_path" => "index/image.png"},
+             %{"origin" => ["license"], "kind" => "descriptor", "raw_target" => "Apache-2.0"}
+           ] = Projections.links(Projections.file(id, "index.md"))
 
     refute has_element?(view, "#knowledge-copy")
     refute has_element?(view, ~s(button[phx-click="delete"]))
@@ -650,6 +726,105 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
 
     assert [%{"kind" => "file", "target_path" => "index/image.png"}] =
              Projections.links(Projections.file(id, "other.md"))
+  end
+
+  @tag :external
+  test "oversized notes warn before the partial body without exposing source or editing", %{
+    conn: conn
+  } do
+    id = configure_real_bundle()
+    source = "# Large note\n\n" <> String.duplicate("a line of text\n", 280_000) <> "last line"
+    upload(id, "large.md", source)
+
+    {:ok, view, _} =
+      conn |> authenticate() |> live(~p"/gao_knowledge?#{%{bundle: id, path: "large.md"}}")
+
+    assert has_element?(view, "#knowledge-file [role=status]", "Partial preview")
+    assert has_element?(view, "[role=status] + .knowledge-reading h1", "Large note")
+    refute has_element?(view, ".knowledge-reading", "last line")
+    refute has_element?(view, "#knowledge-edit, #knowledge-source, #knowledge-replace")
+    assert has_element?(view, "#knowledge-file a", "Download")
+  end
+
+  @tag :external
+  test "long documents use a complete CAS editor, retain drafts and preserve heading fragments",
+       %{conn: conn} do
+    id = configure_real_bundle()
+
+    body =
+      "## Part\n\n[Here](#part) [Other](other.md#%E4%B8%AD%E6%96%87)\n\n" <>
+        String.duplicate("The quick brown fox jumps over the lazy dog.\r\n", 10_200) <>
+        "final line"
+
+    yaml = "---\ntype: Note\ntitle: Original\n---\n"
+    upload(id, "long.md", yaml <> body)
+    upload(id, "other.md", "## 中文\n")
+    scan(id)
+    url = ~p"/gao_knowledge?#{%{bundle: id, path: "long.md"}}"
+    {:ok, view, _} = live(authenticate(conn), url)
+    assert has_element?(view, ".knowledge-reading h2#knowledge-part")
+    assert has_element?(view, ".knowledge-reading a[href='#knowledge-part']", "Here")
+
+    assert has_element?(
+             view,
+             ".knowledge-reading a[href*='other.md#knowledge-%E4%B8%AD%E6%96%87']",
+             "Other"
+           )
+
+    assert has_element?(view, ".knowledge-reading", "final line")
+    refute has_element?(view, "#knowledge-source")
+    view |> element("#knowledge-edit") |> render_click()
+    assert has_element?(view, "#knowledge-editor[phx-hook=KnowledgeDraft][data-draft-key]")
+    assert_markdown_input(view, "knowledge-editor", "knowledge-editor-body", body)
+
+    view
+    |> form("#knowledge-editor")
+    |> render_submit(%{
+      body: String.replace(body, "\r\n", "\n") <> " edited",
+      frontmatter: "type: Note\ntitle: Edited\n"
+    })
+
+    assert {:ok, %{bytes: content}} = Files.download(id, "long.md")
+    assert content == String.replace(yaml, "Original", "Edited") <> body <> " edited"
+  end
+
+  @tag :external
+  test "search has its own totals, page size, OKF tag and type filters", %{conn: conn} do
+    id = configure_real_bundle()
+    upload_numbered_documents(id, "", 11)
+    upload(id, "tagged.md", "---\ntype: Guide\ntags: [linux, os]\n---\nDocument 12")
+
+    upload(
+      id,
+      "imported.md",
+      "---\ntype: Note\nx-gsmlg-labels: [{key: subject, value: linux}]\n---\nDocument 13"
+    )
+
+    scan(id)
+
+    {:ok, view, _} =
+      live(authenticate(conn), ~p"/gao_knowledge?#{%{bundle: id, path: "tagged.md"}}")
+
+    view |> form("#knowledge-search", search: "Document") |> render_submit()
+    assert has_element?(view, "#knowledge-search-total", "13")
+    view |> form("#knowledge-search-pagination-size", page_size: "10") |> render_change()
+
+    assert length(Floki.find(Floki.parse_document!(render(view)), ".knowledge-search-results li")) ==
+             10
+
+    view |> element("#knowledge-search-pagination .pagination-next") |> render_click()
+    assert has_element?(view, ".knowledge-search-results", "tagged.md")
+    view |> form("#knowledge-search", search: "", tag: "linux", type: "") |> render_submit()
+    assert has_element?(view, "#knowledge-search-total", "2")
+
+    view
+    |> form("#knowledge-search", search: "Document", tag: "linux", type: "Guide")
+    |> render_submit()
+
+    assert has_element?(view, "#knowledge-search-total", "1")
+    refute has_element?(view, ".knowledge-search-results", "imported.md")
+    view |> element(".knowledge-search-results a") |> render_click()
+    assert has_element?(view, "#knowledge-search-total", "1")
   end
 
   @tag :external
@@ -704,6 +879,140 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     assert get_resp_header(invalid, "content-range") == ["bytes */0"]
   end
 
+  @tag :external
+  test "Finder selects rows, confirms a drag move, renames and reports stale batches", %{
+    conn: conn
+  } do
+    id = configure_real_bundle()
+    upload(id, "one.md", "one")
+    upload(id, "two.md", "two")
+    upload(id, "docs/start.md", "start")
+    {:ok, view, _} = live(authenticate(conn), ~p"/gao_knowledge?#{%{bundle: id, view: "files"}}")
+    assert has_element?(view, "#knowledge-finder-actions[phx-hook=KnowledgeFinder]")
+    refute has_element?(view, "#knowledge-backup-start")
+    view |> element("[phx-click=finder_select][phx-value-path='one.md']") |> render_click()
+    view |> element("#knowledge-rename") |> render_click()
+    view |> form("#knowledge-file-operation", destination: "new.md") |> render_submit()
+    render_async(view, 5_000)
+    assert has_element?(view, "#knowledge-files a", "new.md")
+    refute has_element?(view, "#knowledge-files a", "one.md")
+
+    for path <- ["new.md", "two.md"] do
+      view |> element("[phx-click=finder_select][phx-value-path='#{path}']") |> render_click()
+    end
+
+    render_hook(view, "finder_drop", %{source: "two.md", destination: "docs"})
+    assert has_element?(view, "#knowledge-file-operation input[value='docs']")
+    assert {:ok, %{bytes: "two"}} = Files.download(id, "two.md")
+    view |> form("#knowledge-file-operation") |> render_submit()
+    render_async(view, 5_000)
+    assert {:ok, %{bytes: "one"}} = Files.download(id, "docs/new.md")
+    assert {:ok, %{bytes: "two"}} = Files.download(id, "docs/two.md")
+    view |> element("[phx-click=finder_select][phx-value-path='docs']") |> render_click()
+    view |> element("#knowledge-delete") |> render_click()
+    upload(id, "docs/unseen.md", "remain")
+    view |> form("#knowledge-file-operation") |> render_submit()
+    assert render_async(view, 5_000) =~ "directory changed"
+    assert {:ok, %{bytes: "remain"}} = Files.download(id, "docs/unseen.md")
+    assert {:ok, %{bytes: "one"}} = Files.download(id, "docs/new.md")
+  end
+
+  @tag :external
+  test "Finder explicitly enables versioning and restores a retained version", %{conn: conn} do
+    id = configure_real_bundle()
+    upload(id, "one.md", "before")
+    {:ok, view, _} = live(authenticate(conn), ~p"/gao_knowledge?#{%{bundle: id, view: "files"}}")
+    view |> element("[phx-click=finder_select]") |> render_click()
+    view |> element("#knowledge-history") |> render_click()
+    view |> element("#knowledge-history-enable[data-confirm]") |> render_click()
+    refute has_element?(view, "#knowledge-history-enable")
+    actor = %{id: "writer"}
+    assert {:ok, %{revision: token}} = GSMLG.GaoKnowledge.read_document(actor, id, "one.md")
+    assert {:ok, _} = GSMLG.GaoKnowledge.save_document(actor, id, "one.md", token, "after")
+    render_click(view, "refresh")
+    view |> element("[phx-click=finder_select]") |> render_click()
+    view |> element("#knowledge-history") |> render_click()
+
+    view
+    |> element("#knowledge-versions [phx-click=finder_restore][data-confirm]")
+    |> render_click()
+
+    render_async(view, 5_000)
+    assert {:ok, %{bytes: "before"}} = Files.download(id, "one.md")
+  end
+
+  @tag :external
+  test "the Files view runs an explicitly configured S3 backup independently of the browser", %{
+    conn: conn
+  } do
+    alias ExStorageService.IAM
+    alias GSMLG.GaoKnowledge.Backup.Job
+
+    id = configure_real_bundle()
+    upload(id, "index.md", "backup test")
+    settings = Bundle.settings()
+    bucket = "backup-" <> Ecto.UUID.generate()
+    :ok = ExStorageService.Metadata.create_bucket(bucket)
+    {:ok, %{id: user}} = IAM.User.create_user(bucket)
+    {:ok, %{id: policy}} = IAM.Policy.create_policy(bucket, IAM.Policy.full_access_statements())
+    :ok = IAM.Policy.attach_policy(user, policy)
+    {:ok, key} = IAM.AccessKey.create_access_key(user)
+
+    for {name, value} <- [
+          {"GAO_KNOWLEDGE_BACKUP_ACCESS_KEY_ID", key.access_key_id},
+          {"GAO_KNOWLEDGE_BACKUP_SECRET_ACCESS_KEY", key.secret_access_key},
+          {"GAO_KNOWLEDGE_BACKUP_SESSION_TOKEN", nil}
+        ] do
+      previous = System.get_env(name)
+
+      on_exit(fn ->
+        if previous, do: System.put_env(name, previous), else: System.delete_env(name)
+      end)
+
+      if value, do: System.put_env(name, value), else: System.delete_env(name)
+    end
+
+    configure_bundles(
+      Map.merge(settings, %{
+        backup_bucket: bucket,
+        backup_prefix: "private",
+        backup_region: "us-east-1",
+        backup_endpoint: "http://127.0.0.1:#{settings.listener_port}"
+      })
+    )
+
+    conn = authenticate(conn)
+    url = ~p"/gao_knowledge?#{%{bundle: id, view: "files"}}"
+    {:ok, view, _} = live(conn, url)
+    view |> element("#knowledge-backups") |> render_click()
+    view |> element("#knowledge-backup-start") |> render_click()
+    GenServer.stop(view.pid)
+    assert %{state: :completed, report: %{id: manifest, files: 1}} = await_backup(id)
+    {:ok, next, _} = live(conn, url)
+    next |> element("#knowledge-backups") |> render_click()
+    assert has_element?(next, "#knowledge-backup-id", manifest)
+    next |> element("#knowledge-backup-verify") |> render_click()
+    assert %{state: :verified, report: %{id: ^manifest}} = await_backup(id)
+    assert has_element?(next, "#knowledge-backup-status", "Verified")
+    assert {:ok, [^manifest]} = GSMLG.GaoKnowledge.Operator.run(["backup-list"])
+    refute render(next) =~ key.secret_access_key
+    refute render(next) =~ key.access_key_id
+    assert %{state: :idle} = Job.status("another-bundle")
+  end
+
+  defp await_backup(id) do
+    Enum.reduce_while(1..500, nil, fn _, _ ->
+      case GSMLG.GaoKnowledge.Backup.Job.status(id) do
+        %{state: :running} ->
+          Process.sleep(20)
+          {:cont, nil}
+
+        result ->
+          {:halt, result}
+      end
+    end)
+  end
+
   defp configure_real_bundle do
     assert %{enabled: true} = settings = Bundle.settings()
     :ok = :sys.suspend(Reconciler)
@@ -726,6 +1035,13 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     end
   end
 
+  defp upload_folders(id, count) do
+    for n <- 1..count do
+      name = "folder-" <> String.pad_leading(Integer.to_string(n), 2, "0")
+      upload(id, name <> "/file.md", "File")
+    end
+  end
+
   defp directory_entry_count(view) do
     view
     |> render()
@@ -743,6 +1059,32 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     params = Map.merge(%{"page" => "1", "page_size" => "50"}, URI.decode_query(query || ""))
 
     for {key, value} <- expected, do: assert(params[to_string(key)] == value)
+  end
+
+  defp assert_yaml_input(view, form_id, yaml) do
+    selector =
+      "##{form_id} el-dm-code-engine[name=frontmatter][language=yaml][theme=duskmoon][wrap]"
+
+    assert has_element?(view, selector)
+    refute has_element?(view, "##{form_id} textarea[name=frontmatter]")
+
+    [value] =
+      view
+      |> render()
+      |> Floki.parse_document!()
+      |> Floki.find(selector)
+      |> Floki.attribute("value")
+
+    assert String.replace(value, "\r\n", "\n") == String.replace(yaml, "\r\n", "\n")
+  end
+
+  defp assert_yaml_block(view, yaml) do
+    selector =
+      "#knowledge-frontmatter[phx-hook=KnowledgeYaml] el-dm-code-block[language=yaml] pre code.language-yaml"
+
+    assert has_element?(view, selector)
+    text = view |> render() |> Floki.parse_document!() |> Floki.find(selector) |> Floki.text()
+    assert String.replace(text, "\r\n", "\n") == String.replace(yaml, "\r\n", "\n")
   end
 
   defp assert_markdown_input(view, form_id, input_id, body) do
