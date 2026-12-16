@@ -67,28 +67,90 @@ defmodule GSMLG.GaoKnowledge.Projections do
   def search(bundle, term, limit)
       when is_binary(term) and byte_size(term) in 1..1_024 and is_integer(limit) and
              limit in 1..100 do
-    with true <- String.valid?(term) and not String.contains?(term, <<0>>),
-         backend_id when is_binary(backend_id) <- Bundle.backend_identity(bundle) do
-      pattern = "%" <> escape(term) <> "%"
+    with {:ok, query} <- search_query(bundle, term, "", "") do
+      {:ok, search_rows(query, limit, 0)}
+    end
+  end
 
-      {:ok,
-       Repo.all(
-         from(f in File,
-           where: f.bundle == ^bundle and f.backend_id == ^backend_id and not f.deleted,
-           where: f.kind in ["concept", "markdown"],
-           where: ilike(f.path, ^pattern) or ilike(f.title, ^pattern) or ilike(f.body, ^pattern),
-           select: %{path: f.path, title: f.title, kind: f.kind, revision: f.revision},
-           order_by: [asc: f.path],
-           limit: ^limit
-         )
-       )}
+  def search(_bundle, _term, _limit), do: {:error, :invalid_query}
+
+  def search_page(bundle, %{term: term, type: type, tag: tag}, page, size)
+      when is_integer(page) and page >= 1 and size in [10, 25, 50, 100, 200] do
+    with {:ok, query} <- search_query(bundle, term, type, tag) do
+      total = Repo.aggregate(query, :count)
+      current = min(page, max(1, div(total + size - 1, size)))
+      rows = search_rows(query, size, (current - 1) * size)
+      {:ok, %{total: total, page: current, results: rows}}
+    end
+  end
+
+  def search_page(_, _, _, _), do: {:error, :invalid_query}
+
+  defp search_query(bundle, term, type, tag) do
+    with true <- Enum.all?([term, type, tag], &valid_filter?/1),
+         true <- term != "" or type != "" or tag != "",
+         backend_id when is_binary(backend_id) <- Bundle.backend_identity(bundle) do
+      query =
+        from(f in File,
+          where: f.bundle == ^bundle and f.backend_id == ^backend_id and not f.deleted,
+          where: f.kind in ["concept", "markdown"]
+        )
+        |> filter_text(term)
+        |> filter_type(type)
+        |> filter_tag(tag)
+
+      {:ok, query}
     else
       nil -> {:error, :forbidden}
       false -> {:error, :invalid_query}
     end
   end
 
-  def search(_bundle, _term, _limit), do: {:error, :invalid_query}
+  defp valid_filter?(value) do
+    is_binary(value) and byte_size(value) <= 1_024 and String.valid?(value) and
+      not String.contains?(value, <<0>>)
+  end
+
+  defp filter_text(query, ""), do: query
+
+  defp filter_text(query, term) do
+    pattern = "%" <> escape(term) <> "%"
+
+    where(
+      query,
+      [f],
+      ilike(f.path, ^pattern) or ilike(f.title, ^pattern) or ilike(f.body, ^pattern)
+    )
+  end
+
+  defp filter_type(query, ""), do: query
+  defp filter_type(query, type), do: where(query, [f], f.metadata["type"] == ^type)
+
+  defp filter_tag(query, ""), do: query
+
+  defp filter_tag(query, tag) do
+    tags = %{"tags" => [tag]}
+    labels = %{"x-gsmlg-labels" => [%{"value" => tag}]}
+
+    where(
+      query,
+      [f],
+      f.metadata["tags"] == ^tag or
+        fragment("? @> ?", f.metadata, type(^tags, :map)) or
+        fragment("? @> ?", f.metadata, type(^labels, :map))
+    )
+  end
+
+  defp search_rows(query, size, start) do
+    Repo.all(
+      from(f in query,
+        select: %{path: f.path, title: f.title, kind: f.kind, revision: f.revision},
+        order_by: [asc: f.path, asc: f.id],
+        limit: ^size,
+        offset: ^start
+      )
+    )
+  end
 
   def observe(bundle, key, generation, scan_id, mode) do
     with {:ok, path} <- Bundle.relative_path(bundle, key) do

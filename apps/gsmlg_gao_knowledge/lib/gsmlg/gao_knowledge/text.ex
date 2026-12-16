@@ -22,6 +22,21 @@ defmodule GSMLG.GaoKnowledge.Text do
 
   def edit(_source, _edits), do: {:error, :invalid_edit}
 
+  @doc "A complete admin document within the editing limit, or a bounded preview."
+  def document(source) when is_binary(source) and byte_size(source) <= @max_source do
+    with :ok <- validate_text(source), do: {:ok, page(source, 0, 1, byte_size(source))}
+  end
+
+  def document(source), do: read(source, {:line, 1}, 10_000, @max_read)
+
+  def replace_document(source, text)
+      when is_binary(source) and byte_size(source) <= @max_source and
+             is_binary(text) and byte_size(text) <= @max_source do
+    with :ok <- validate_text(source), :ok <- validate_text(text), do: {:ok, text}
+  end
+
+  def replace_document(_source, _text), do: {:error, :limit_exceeded}
+
   def read(source, selection, line_count, max_bytes)
       when is_binary(source) and is_integer(line_count) and line_count in 1..10_000 and
              is_integer(max_bytes) and max_bytes in 1..@max_read do

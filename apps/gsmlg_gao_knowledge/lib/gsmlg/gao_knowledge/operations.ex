@@ -19,15 +19,7 @@ defmodule GSMLG.GaoKnowledge.Operations do
              byte_size(token) <= 8_192 and is_list(edits) and length(edits) in 1..100 do
     with true <- String.valid?(id) and not String.contains?(id, <<0>>),
          {:ok, edits} <- validate_fingerprint_edits(edits) do
-      params = %{bundle: bundle.id, actor: actor, request_id: id, object_key: key}
-      fingerprint = Bundle.identity({key, token, edits})
-
-      prepare = fn -> prepare(bundle, params, fingerprint, token, edits) end
-
-      with {:ok, operation} <- find_or_prepare(params, fingerprint, prepare),
-           {:ok, result} <- process(bundle, operation.id) do
-        present(bundle, key, result)
-      end
+      execute(bundle, key, actor, id, token, edits)
     else
       false -> {:error, :invalid_input}
       error -> error
@@ -35,6 +27,26 @@ defmodule GSMLG.GaoKnowledge.Operations do
   end
 
   def edit(_bundle, _key, _actor, _params), do: {:error, :invalid_input}
+
+  def replace_document(bundle, key, actor, token, text)
+      when is_binary(token) and byte_size(token) <= 8_192 and is_binary(text) and
+             byte_size(text) <= @max_size do
+    id = Bundle.identity({:document, bundle.id, key, token, text})
+    execute(bundle, key, actor, id, token, {:document, text})
+  end
+
+  def replace_document(_, _, _, _, _), do: {:error, :limit_exceeded}
+
+  defp execute(bundle, key, actor, id, token, change) do
+    params = %{bundle: bundle.id, actor: actor, request_id: id, object_key: key}
+    fingerprint = Bundle.identity({key, token, change})
+    prepare = fn -> prepare(bundle, params, fingerprint, token, change) end
+
+    with {:ok, operation} <- find_or_prepare(params, fingerprint, prepare),
+         {:ok, result} <- process(bundle, operation.id) do
+      present(bundle, key, result)
+    end
+  end
 
   def process(bundle, id) do
     Repo.transaction(
@@ -105,12 +117,15 @@ defmodule GSMLG.GaoKnowledge.Operations do
     end
   end
 
-  defp prepare(bundle, params, fingerprint, token, edits) do
+  defp update_text(bytes, {:document, text}), do: Text.replace_document(bytes, text)
+  defp update_text(bytes, edits), do: Text.edit(bytes, edits)
+
+  defp prepare(bundle, params, fingerprint, token, change) do
     with {:ok, {bundle_id, revision}} <- Token.verify(:revision, token),
          true <- bundle_id == bundle.id and revision.key == params.object_key,
          {:ok, source} <- EmbeddedESS.read(bundle.backend, params.object_key, nil, @max_size),
          true <- Bundle.revision(source) == revision,
-         {:ok, updated} <- Text.edit(source.bytes, edits) do
+         {:ok, updated} <- update_text(source.bytes, change) do
       id = Ecto.UUID.generate()
       {:ok, path} = Bundle.relative_path(bundle, params.object_key)
       diagnostics = Okf.parse(path, updated).diagnostics |> Enum.take(30)
@@ -118,7 +133,7 @@ defmodule GSMLG.GaoKnowledge.Operations do
       details = %{
         "before_bytes" => byte_size(source.bytes),
         "after_bytes" => byte_size(updated),
-        "replacement_count" => length(edits),
+        "replacement_count" => if(is_list(change), do: length(change), else: 1),
         "diagnostics" => diagnostics
       }
 

@@ -169,12 +169,49 @@ defmodule GSMLG.GaoKnowledge.DocumentSource do
     if String.ends_with?(value, ["\n", "\r"]), do: value, else: value <> separator
   end
 
-  defp restore_newlines(value, original, fallback) do
-    if normalize_newlines(value, "\n") == normalize_newlines(original, "\n") do
-      original
-    else
-      normalize_newlines(value, newline(original, fallback))
+  @doc "Reapply the authored line endings after an HTML textarea normalizes them."
+  def restore_newlines(value, original, fallback \\ "\n") do
+    previous = normalize_newlines(original, "\n")
+    edited = normalize_newlines(value, "\n")
+    default = newline(original, fallback)
+
+    cond do
+      edited == previous -> original
+      String.replace(previous, "\n", default) == original -> String.replace(edited, "\n", default)
+      true -> restore_mixed(edited, previous, original, default)
     end
+  end
+
+  # Keep the original separator for each line. Inserted lines inherit the
+  # adjacent style, and unchanged trailing lines keep their own separators
+  # even when earlier lines were inserted or removed.
+  defp restore_mixed(edited, previous, original, default) do
+    endings =
+      for {offset, size} <- :binary.matches(original, ["\r\n", "\r", "\n"]),
+          do: binary_part(original, offset, size)
+
+    lines = :binary.split(edited, "\n", [:global])
+    count = length(lines) - 1
+    delta = count - length(endings)
+
+    endings =
+      if delta == 0 do
+        endings
+      else
+        prefix = :binary.longest_common_prefix([edited, previous])
+
+        remaining =
+          for text <- [edited, previous], do: binary_part(text, prefix, byte_size(text) - prefix)
+
+        common = :binary.longest_common_suffix(remaining)
+        tail = binary_part(edited, byte_size(edited) - common, common)
+        trailing = length(:binary.matches(tail, "\n"))
+        {left, right} = Enum.split(endings, min(count, length(endings)) - trailing)
+        added = List.duplicate(List.last(left) || List.first(right) || default, max(delta, 0))
+        left ++ added ++ Enum.drop(right, max(-delta, 0))
+      end
+
+    Enum.zip_with(lines, endings ++ [""], &[&1, &2]) |> IO.iodata_to_binary()
   end
 
   defp normalize_newlines(value, separator),

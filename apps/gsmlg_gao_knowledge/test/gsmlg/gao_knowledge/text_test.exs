@@ -47,5 +47,18 @@ defmodule GSMLG.GaoKnowledge.TextTest do
     assert {:ok, %{text: "", next: nil}} = Text.read("", {:line, 1}, 1, 4)
   end
 
+  test "only the admin document path reads and replaces up to four MiB" do
+    full = :binary.copy("a", 4_194_304)
+    assert {:ok, %{text: ^full, truncated: false}} = Text.document(full)
+    assert {:ok, %{truncated: true}} = Text.document(full <> "x")
+    assert {:ok, ^full} = Text.replace_document("x", full)
+    assert {:error, :limit_exceeded} = Text.replace_document("x", full <> "x")
+    assert {:error, :limit_exceeded} = Text.replace_document(full <> "x", "x")
+    assert {:error, :unsupported_media} = Text.replace_document("x", "bad\0")
+    assert {:error, :invalid_range} = Text.read(full, {:line, 1}, 10_001, 262_144)
+    assert {:error, :invalid_range} = Text.read(full, {:line, 1}, 1, 262_145)
+    assert {:error, :limit_exceeded} = Text.edit("x", [edit("x", full)])
+  end
+
   defp edit(old, new), do: %{"old_text" => old, "new_text" => new}
 end

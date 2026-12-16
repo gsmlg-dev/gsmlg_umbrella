@@ -19,6 +19,25 @@ defmodule GSMLG.GaoKnowledge do
 
   def read(_actor, _params), do: {:error, :invalid_input}
 
+  @doc "Admin editor read. MCP continues to use the bounded read/2 interface."
+  def read_document(actor, id, path) do
+    with {:ok, _actor_id} <- actor_id(actor),
+         {:ok, bundle} <- Bundle.capture(id),
+         {:ok, key} <- Bundle.key(bundle, path),
+         {:ok, source} <- EmbeddedESS.read(bundle.backend, key, nil, @read_limit),
+         {:ok, page} <- Text.document(source.bytes) do
+      read_result(bundle, path, source, page, 10_000, 262_144)
+    end
+  end
+
+  def save_document(actor, id, path, token, text) do
+    with {:ok, actor_id} <- actor_id(actor),
+         {:ok, bundle} <- Bundle.capture(id),
+         {:ok, key} <- Bundle.key(bundle, path) do
+      Operations.replace_document(bundle, key, actor_id, token, text)
+    end
+  end
+
   def edit(actor, %{"bundle" => bundle, "path" => path} = params) do
     with {:ok, actor_id} <- actor_id(actor),
          {:ok, bundle} <- Bundle.capture(bundle),

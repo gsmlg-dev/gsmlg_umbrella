@@ -144,6 +144,22 @@ defmodule GSMLG.GaoKnowledge.DocumentSourceTest do
     assert {:ok, "# Body\n"} = DocumentSource.edit("note.md", "# Body\n", "", "# Body\n")
   end
 
+  test "browser editing mixed LF and CRLF preserves the unmodified lines and EOF" do
+    original = "---\ntype: Note\n---\nTitle\nFirst\r\nSecond\r\nFooter\nTail"
+    yaml = "type: Note\n"
+
+    for {body, expected} <- [
+          {"Title\nFirst\nSecond\nFooter\nTail", original},
+          {"Updated\nFirst\nSecond\nFooter\nTail!",
+           String.replace(original, "Title", "Updated") <> "!"},
+          {"Title\nFirst\nAdded\nSecond\nFooter\nTail",
+           String.replace(original, "Second", "Added\r\nSecond")},
+          {"Title\nSecond\nFooter\nTail", String.replace(original, "First\r\n", "")}
+        ] do
+      assert {:ok, ^expected} = DocumentSource.edit("note.md", original, yaml, body)
+    end
+  end
+
   test "root bundle metadata remains authored during body edits" do
     yaml = "okf_version: '0.3'\ntitle: Library\nx-bundle: {custom: value}\n"
     original = "---\n" <> yaml <> "---\nOld"
