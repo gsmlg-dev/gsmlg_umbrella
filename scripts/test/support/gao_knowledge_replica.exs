@@ -146,8 +146,13 @@ defmodule GSMLG.GaoKnowledge.TestReplica do
     receipt["operation_id"]
   end
 
-  def contents(replica),
-    do: Map.new(replica.entries, fn {path, _} -> {path, File.read!(local(replica, path))} end)
+  def contents(replica) do
+    for file <- Path.wildcard(Path.join(replica.root, "**/*"), match_dot: true),
+        File.regular?(file),
+        into: %{} do
+      {Path.relative_to(file, replica.root), File.read!(file)}
+    end
+  end
 
   defp local(replica, path) do
     {:ok, ^path} = Bundle.key(%{prefix: ""}, path)

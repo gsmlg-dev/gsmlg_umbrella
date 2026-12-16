@@ -178,13 +178,14 @@ rebaseline clients when rotating it.
 ## Reproduce the two-client check
 
 Follow the [staging setup](operator-runbook.md#staging-checks) with an isolated,
-migrated PostgreSQL database. Run `MIX_ENV=test mix run --no-start scripts/test/gao_knowledge_flow.exs`.
+migrated PostgreSQL database. Run `MIX_ENV=test SKIP_SANDBOX_POOL=true mix run --no-start scripts/test/gao_knowledge_flow.exs`.
 The test starts a loopback HTTP server for the admin routes and a separate
 signed S3 listener. Two test replicas use independent accounts, scoped S3
 identities, local directories and cursors. They pull one entry per page,
-stage offline edits, replay requests, resolve a stale write, exchange binary
-files and delete a supporting file. The final check compares both replicas
-and a fresh baseline. Separate failure tests abort PostgreSQL completion
+stage offline edits, retry an interrupted pull from its saved cursor, resolve
+a stale write, exchange binary files and delete a supporting file. A fresh
+client downloads the final baseline. The test compares both replicas' inventories
+and every file on disk with that baseline. Separate failure tests abort PostgreSQL completion
 after an ESS commit and let a second writer commit before the first receipt
 is recovered. Both changes must appear exactly once and in order, including
 when a deleted file is recreated with identical bytes.

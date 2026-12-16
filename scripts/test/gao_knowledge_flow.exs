@@ -834,6 +834,19 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     assert b.cursor == old
     assert TestReplica.contents(b)["index.md"] == "start"
     TestReplica.push(b, TestReplica.prepare(b, "from-b.md", "independent"))
+
+    # Drop a partial pull, then retry from the last durable checkpoint.
+    pull = %{"cursor" => old, "limit" => 1}
+
+    assert {200, %{"complete" => false, "entries" => [first]}} =
+             TestReplica.post(b, :changes, pull)
+
+    assert {200, %{"complete" => false, "entries" => [^first]}} =
+             TestReplica.post(b, :changes, pull)
+
+    assert first["path"] == "index.md"
+    assert TestReplica.contents(b)["index/第一张.bin"] == <<0, 1, 255>>
+
     [a, b] = pull_both(a, b)
     assert TestReplica.contents(a)["index.md"] == "A's edit"
     assert TestReplica.contents(a)["from-b.md"] == "independent"
@@ -852,7 +865,12 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     refute File.exists?(Path.join(b.root, "index/第一张.bin"))
     scan(ctx.source.id)
 
+    baseline = ctx |> TestReplica.new(port) |> TestReplica.pull()
+
     for replica <- [a, b] do
+      assert replica.entries == baseline.entries
+      assert TestReplica.contents(replica) == TestReplica.contents(baseline)
+
       assert {200, %{"complete" => true, "entries" => []}} =
                TestReplica.post(replica, :changes, %{"cursor" => replica.cursor})
     end
