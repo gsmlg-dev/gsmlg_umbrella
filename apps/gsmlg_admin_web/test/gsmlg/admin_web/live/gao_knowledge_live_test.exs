@@ -652,6 +652,58 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
              Projections.links(Projections.file(id, "other.md"))
   end
 
+  @tag :external
+  @tag timeout: 120_000
+  test "the browser can download and resume an attachment larger than 32 MiB", %{conn: conn} do
+    id = configure_real_bundle()
+    {:ok, bundle} = Bundle.capture(id)
+    {:ok, generation} = GSMLG.Storage.EmbeddedESS.generation(bundle.backend)
+    bytes = :binary.copy(<<0, 1, 2, 3>>, 8_388_608) <> "tail"
+
+    op =
+      GSMLG.Storage.EmbeddedESS.prepare_create(
+        bundle.backend,
+        generation,
+        "files/large.bin",
+        bytes,
+        "application/octet-stream",
+        Ecto.UUID.generate()
+      )
+
+    assert {:ok, _} = GSMLG.Storage.EmbeddedESS.commit(bundle.backend, op)
+    path = ~p"/gao_knowledge/download?#{%{bundle: id, path: "large.bin"}}"
+    conn = authenticate(conn)
+    assert conn |> get(path) |> response(200) == bytes
+    partial = conn |> put_req_header("range", "bytes=-4") |> get(path)
+    assert response(partial, 206) == "tail"
+    assert get_resp_header(partial, "content-range") == ["bytes 33554432-33554435/33554436"]
+    assert conn |> put_req_header("range", "bytes=33554436-") |> get(path) |> response(416) == ""
+  end
+
+  @tag :external
+  test "resume requires a matching ETag and empty files have no satisfiable range", %{conn: conn} do
+    id = configure_real_bundle()
+    upload(id, "resume.txt", "first")
+    upload(id, "empty.txt", "")
+    path = ~p"/gao_knowledge/download?#{%{bundle: id, path: "resume.txt"}}"
+    empty = ~p"/gao_knowledge/download?#{%{bundle: id, path: "empty.txt"}}"
+    conn = authenticate(conn)
+    [etag] = get_resp_header(get(conn, path), "etag")
+
+    resume = conn |> put_req_header("range", "bytes=1-3") |> put_req_header("if-range", etag)
+    assert resume |> get(path) |> response(206) == "irs"
+    assert :ok = Files.delete(id, "resume.txt")
+    upload(id, "resume.txt", "other")
+    full = get(resume, path)
+    assert response(full, 200) == "other"
+    assert get_resp_header(full, "content-range") == []
+    refute get_resp_header(full, "etag") == [etag]
+    assert conn |> get(empty) |> response(200) == ""
+    invalid = conn |> put_req_header("range", "bytes=0-") |> get(empty)
+    assert response(invalid, 416) == ""
+    assert get_resp_header(invalid, "content-range") == ["bytes */0"]
+  end
+
   defp configure_real_bundle do
     assert %{enabled: true} = settings = Bundle.settings()
     :ok = :sys.suspend(Reconciler)
