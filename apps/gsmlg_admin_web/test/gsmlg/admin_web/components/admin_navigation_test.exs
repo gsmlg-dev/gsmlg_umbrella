@@ -155,6 +155,12 @@ defmodule GSMLG.AdminWeb.Components.AdminNavigationTest do
 
       document = Floki.parse_fragment!(html)
       assert [desktop] = Floki.find(document, "#admin-sidebar")
+      assert [bootstrap] = Floki.find(document, "script[data-sidebar-key]")
+
+      assert Floki.attribute(bootstrap, "data-sidebar-key") ==
+               Floki.attribute(desktop, "data-storage-key")
+
+      assert [_desktop] = Floki.find(document, "script[data-sidebar-key] + #admin-sidebar")
       assert [_toggle] = Floki.find(desktop, "[data-left-menu-toggle]")
       assert [mobile] = Floki.find(document, "#admin-mobile-menu")
       assert Floki.find(mobile, "[data-left-menu-toggle]") == []

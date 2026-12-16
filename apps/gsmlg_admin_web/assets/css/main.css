@@ -3,6 +3,11 @@ body > .phx-connected {
   @apply min-h-screen flex flex-col;
 }
 
+/* Show every icon without changing the group state DuskmoonLeftMenu saves on mount. */
+.admin-left-menu[data-collapsed="true"] details:not([open])::details-content {
+  content-visibility: visible;
+}
+
 .storage-browser {
   --storage-tree-default-width: 320px;
 }
