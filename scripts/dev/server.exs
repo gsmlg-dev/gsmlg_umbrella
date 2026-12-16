@@ -16,6 +16,18 @@ end
 
 Application.put_env(:gsmlg, :node_lifecycle_locked, true)
 
+# A request-time purge can unload the ESS adapter in the middle of a scan.
+# Restart this process for store changes. Keep both web apps hot-reloadable.
+reloadable = Map.keys(Mix.Project.apps_paths()) -- [:gsmlg_storage, :gsmlg_gao_knowledge]
+
+for {app, endpoint} <- [
+      {:gsmlg_web, GSMLG.Web.Endpoint},
+      {:gsmlg_admin_web, GSMLG.AdminWeb.Endpoint}
+    ] do
+  config = Application.fetch_env!(app, endpoint)
+  Application.put_env(app, endpoint, Keyword.put(config, :reloadable_apps, reloadable))
+end
+
 case System.get_env("GSMLG_DEV_STORAGE_CLEANUP_ENABLED", "true") do
   "true" -> :ok
   "false" -> Application.put_env(:gsmlg_storage, :cleanup_enabled, false)

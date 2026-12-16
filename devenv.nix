@@ -37,13 +37,13 @@ in
   env.AWS_REGION = "us-east-1";
 
   processes.gsmlg-umbrella = {
-    exec = "dev-server";
+    exec = "exec dev-server";
     after = [ "devenv:processes:postgres" ];
     ready = {
       exec = ''
         for url in \
-          "http://127.0.0.1:''${GSMLG_WEB__PORT:-4110}/sw.js" \
-          "http://127.0.0.1:''${GSMLG_ADMIN_WEB__PORT:-4111}/sw.js" \
+          "http://127.0.0.1:''${GSMLG_WEB__PORT:-4110}/" \
+          "http://127.0.0.1:''${GSMLG_ADMIN_WEB__PORT:-4111}/sign_in" \
           "http://127.0.0.1:''${GSMLG_GAO_KNOWLEDGE__LISTENER_PORT:-9030}/health/ready"
         do
           ${pkgs-stable.curl}/bin/curl --noproxy '*' --fail --silent --max-time 5 --output /dev/null "$url" || exit 1
