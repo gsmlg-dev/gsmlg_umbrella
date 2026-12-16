@@ -2,14 +2,14 @@ defmodule GSMLG.GaoKnowledge.Application do
   @moduledoc false
   use Application
 
-  alias GSMLG.GaoKnowledge.{Bundle, Reconciler}
+  alias GSMLG.GaoKnowledge.{Bundle, DirectoryIndex, Reconciler}
 
   @impl true
   def start(_type, _args) do
     storage =
       case Bundle.settings() do
         %{enabled: true} = settings ->
-          [{GSMLG.Storage.EmbeddedESS.Host, settings}, Reconciler]
+          [{GSMLG.Storage.EmbeddedESS.Host, settings}, DirectoryIndex, Reconciler]
 
         _ ->
           []

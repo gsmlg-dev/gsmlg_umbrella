@@ -45,6 +45,7 @@ defmodule GSMLG.GaoKnowledge.DirectoryPageTest do
       File.rm_rf!(root)
     end)
 
+    start_supervised!(GSMLG.GaoKnowledge.DirectoryIndex)
     host = start_supervised!({Host, %{listener_ip: "127.0.0.1", listener_port: 0}})
     {_, listener, _, _} = List.keyfind(Supervisor.which_children(host), {Gaoxy.HTTP, :http}, 0)
     %{local: {:ok, {_, port}}} = Gaoxy.info(listener, :http)
@@ -195,8 +196,101 @@ defmodule GSMLG.GaoKnowledge.DirectoryPageTest do
     assert DateTime.compare(modified, s3_modified) == :eq
   end
 
+  test "paginates files and directories independently before choosing the page", %{
+    files: files,
+    directories: directories
+  } do
+    assert {:ok,
+            %{
+              directories: [],
+              files: file_page,
+              file_details: details,
+              total_entries: 24,
+              total_pages: 3,
+              page: 2,
+              snapshot: snapshot
+            }} =
+             Files.directory_page("directory", "", kind: :files, page: 2, page_size: 10)
+
+    assert file_page == Enum.slice(files, 10, 10)
+    assert Enum.sort(Map.keys(details)) == file_page
+
+    assert {:ok,
+            %{
+              directories: folder_page,
+              files: [],
+              file_details: folder_details,
+              total_entries: 253,
+              total_pages: 26,
+              page: 26,
+              snapshot: ^snapshot
+            }} =
+             Files.directory_page("directory", "", kind: :directories, page: 999, page_size: 10)
+
+    assert folder_page == Enum.drop(directories, 250)
+    assert folder_details == %{}
+
+    for {directory, kind} <- [{"Zebra", :files}, {"big", :directories}] do
+      assert {:ok,
+              %{
+                files: [],
+                directories: [],
+                file_details: empty_details,
+                page: 1,
+                total_entries: 0,
+                total_pages: 1
+              }} = Files.directory_page("directory", directory, kind: kind, page: 999)
+
+      assert empty_details == %{}
+    end
+  end
+
+  test "turning pages reuses the ordered index until a signed S3 write changes the bucket", ctx do
+    handler = make_ref()
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:gsmlg, :gao_knowledge, :directory_built],
+        fn _, _, _, pid -> send(pid, :built) end,
+        self()
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+    path = "probe/one.md"
+    assert {:ok, _} = S3.put_object(ctx.client, ctx.bucket, "bundle/" <> path, "a")
+
+    try do
+      assert {:ok, %{directories: [], files: [], total_entries: 0, snapshot: snapshot}} =
+               Files.directory_page("directory", "probe", kind: :directories)
+
+      assert_received :built
+
+      for kind <- [:all, :files] do
+        assert {:ok, %{files: [^path], snapshot: ^snapshot}} =
+                 Files.directory_page("directory", "probe", kind: kind, page: 2, page_size: 10)
+      end
+
+      refute_received :built
+      assert {:ok, _} = S3.put_object(ctx.client, ctx.bucket, "bundle/" <> path, "b")
+
+      assert {:ok, %{files: [^path], snapshot: next}} =
+               Files.directory_page("directory", "probe", kind: :files)
+
+      refute next == snapshot
+      assert_received :built
+
+      assert {:error, :directory_changed} =
+               GSMLG.GaoKnowledge.FileActions.run("directory", snapshot, [path], :delete)
+
+      assert {:ok, %{bytes: "b"}} = Files.download("directory", path)
+    after
+      assert :ok = Files.delete("directory", path)
+    end
+  end
+
   test "rejects invalid pagination and retains existing cursor-list behavior" do
-    for options <- [[page: 0], [page: "1"], [page_size: 0], [page_size: 15]] do
+    for options <- [[page: 0], [page: "1"], [page_size: 0], [page_size: 15], [kind: :folder]] do
       assert {:error, :invalid_pagination} = Files.directory_page("directory", "", options)
     end
 

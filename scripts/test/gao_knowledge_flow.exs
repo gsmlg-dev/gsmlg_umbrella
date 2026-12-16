@@ -57,6 +57,7 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     {:ok, _} = Application.ensure_all_started(:postgrex)
     {:ok, _} = Application.ensure_all_started(:ecto_sql)
 
+    start_supervised!(GSMLG.GaoKnowledge.DirectoryIndex)
     host = start_supervised!({Host, %{listener_ip: "127.0.0.1", listener_port: 0}})
     {_, listener, _, _} = List.keyfind(Supervisor.which_children(host), {Gaoxy.HTTP, :http}, 0)
     %{local: {:ok, {_, port}}} = Gaoxy.info(listener, :http)
@@ -991,6 +992,81 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     else
       assert {:ok, %{bytes: "changed"}} = Files.download(bundle, "race.bin")
     end
+  end
+
+  test "Finder actions preflight a whole selection and never move a supporting folder implicitly",
+       ctx do
+    alias GSMLG.GaoKnowledge.FileActions
+    id = ctx.source.id
+    put(ctx, "index.md", "guide")
+    put(ctx, "index/picture.png", "image")
+    put(ctx, "index/.hidden", "private")
+    put(ctx, "other.md", "other")
+    put(ctx, "dest/other.md", "conflict")
+    assert {:ok, %{snapshot: original}} = Files.directory_page(id)
+
+    assert {:error, :destination_exists} =
+             FileActions.run(id, original, ["index.md", "other.md"], {:move, "dest"})
+
+    assert {:error, :not_found} = Files.download(id, "dest/index.md")
+
+    assert {:error, :invalid_path} =
+             FileActions.run(id, original, ["index"], {:move, "index/child"})
+
+    assert {:error, :invalid_path} =
+             FileActions.run(id, original, ["index"], {:rename, "../escape"})
+
+    assert {:ok, %{changed: 1, failed: []}} =
+             FileActions.run(id, original, ["index.md"], {:rename, "new.md"})
+
+    assert {:ok, %{bytes: "guide"}} = Files.download(id, "new.md")
+    assert {:error, :not_found} = Files.download(id, "index.md")
+    assert {:ok, %{bytes: "image"}} = Files.download(id, "index/picture.png")
+    assert {:error, :directory_changed} = FileActions.run(id, original, ["other.md"], :delete)
+
+    assert {:ok, %{snapshot: second}} = Files.directory_page(id)
+
+    assert {:ok, %{changed: 2, failed: []}} =
+             FileActions.run(id, second, ["index", "new.md"], {:move, "new folder"})
+
+    assert {:ok, %{bytes: "image"}} = Files.download(id, "new folder/index/picture.png")
+
+    assert {:ok, %{body: "private"}} =
+             S3.get_object(ctx.client, ctx.source.bucket, "docs/index/.hidden")
+
+    assert {:ok, %{snapshot: third}} = Files.directory_page(id, "new folder")
+
+    assert {:ok, %{changed: 2, failed: []}} =
+             FileActions.run(id, third, ["new folder/index", "new folder/new.md"], {:copy, ""})
+
+    assert {:ok, %{snapshot: fourth}} = Files.directory_page(id)
+    assert {:ok, %{changed: 2, failed: []}} = FileActions.run(id, fourth, ["new folder"], :delete)
+    assert {:error, :not_found} = Files.download(id, "new folder/new.md")
+    assert {:ok, %{bytes: "guide"}} = Files.download(id, "new.md")
+    assert {:ok, %{bytes: "image"}} = Files.download(id, "index/picture.png")
+  end
+
+  test "explicit versioning retains the old null head and restores it as a new guarded version",
+       ctx do
+    alias GSMLG.GaoKnowledge.History
+    id = ctx.source.id
+    put(ctx, "doc.md", "before")
+    assert {:ok, %{state: :disabled, snapshot: snapshot}} = History.list(id, "doc.md")
+    assert :ok = History.enable(id, snapshot)
+    put(ctx, "doc.md", "after")
+    assert {:ok, %{state: :enabled, versions: versions}} = History.list(id, "doc.md")
+    assert length(versions) == 2
+    old = Enum.find(versions, &(&1.version_id == "null"))
+    refute old.current?
+    assert {:ok, %{version_id: version}} = History.restore(id, "doc.md", old.token)
+    refute version in ["null", hd(versions).version_id]
+    assert {:ok, %{bytes: "before"}} = Files.download(id, "doc.md")
+    assert {:ok, %{versions: all}} = History.list(id, "doc.md")
+    assert length(all) == 3
+    put(ctx, "doc.md", "concurrent")
+    assert {:error, :revision_conflict} = History.restore(id, "doc.md", old.token)
+    assert {:error, :revision_conflict} = History.restore(id, "other.md", old.token)
+    assert {:ok, %{bytes: "concurrent"}} = Files.download(id, "doc.md")
   end
 
   defp lose_sync_receipt(bundle, request) do

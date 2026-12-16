@@ -1,7 +1,7 @@
 defmodule GSMLG.GaoKnowledge.Files do
   @moduledoc "Administrative S3-backed file operations and quiesced bundle transfer."
 
-  alias GSMLG.GaoKnowledge.{Archive, Bundle, Token}
+  alias GSMLG.GaoKnowledge.{Archive, Bundle, DirectoryIndex, Token}
   alias GSMLG.GaoKnowledge.Path, as: KnowledgePath
   alias GSMLG.Storage.EmbeddedESS
 
@@ -32,22 +32,37 @@ defmodule GSMLG.GaoKnowledge.Files do
   Each implicit directory occupies one item regardless of descendant count.
   Names retain the existing case-sensitive ordering and hidden-only directories
   stay excluded. Page numbers are clamped; page sizes are 10, 25, 50, 100 or 200.
-  File details for the returned page use metadata from the same ESS listing.
+  Set `:kind` to `:directories` or `:files` to count and page only that kind.
+  The default `:all` includes both. All kinds share the same listing cache.
+  File details are included only for the returned files.
   Concurrent bucket mutations invalidate the complete inventory.
   """
   def directory_page(bundle_id, directory \\ "", options \\ []) do
-    with {:ok, requested_page, page_size} <- pagination(options),
+    with {:ok, requested_page, page_size, kind} <- pagination(options),
          {:ok, bundle} <- Bundle.capture(bundle_id),
          {:ok, prefix} <- directory_prefix(bundle, directory),
          {:ok, {generation, _revision} = revision} <-
            EmbeddedESS.listing_revision(bundle.backend),
-         {:ok, files, directories} <-
-           directory_inventory(bundle, prefix, generation, nil, %{}, MapSet.new()),
+         index = {bundle.backend.backend_id, prefix, revision},
+         {:ok, page} <-
+           DirectoryIndex.page(index, requested_page, page_size, kind, fn ->
+             directory_inventory(bundle, prefix, generation, nil, %{}, MapSet.new())
+           end),
          {:ok, ^revision} <- EmbeddedESS.listing_revision(bundle.backend) do
-      paginate_directory(files, directories, requested_page, page_size)
+      {:ok, Map.put(page, :snapshot, snapshot(bundle, revision))}
     else
       {:ok, _changed_revision} -> {:error, :directory_changed}
       {:error, _} = error -> error
+    end
+  end
+
+  def snapshot(bundle, revision), do: Bundle.identity({bundle.backend.backend_id, revision})
+
+  def download_head(bundle_id, path) do
+    with {:ok, bundle} <- Bundle.capture(bundle_id),
+         {:ok, key} <- Bundle.key(bundle, path),
+         {:ok, head} <- EmbeddedESS.head(bundle.backend, key) do
+      {:ok, bundle.backend, head}
     end
   end
 
@@ -139,10 +154,12 @@ defmodule GSMLG.GaoKnowledge.Files do
     if Keyword.keyword?(options) do
       page = Keyword.get(options, :page, 1)
       page_size = Keyword.get(options, :page_size, 50)
+      kind = Keyword.get(options, :kind, :all)
 
-      if is_integer(page) and page >= 1 and page_size in [10, 25, 50, 100, 200],
-        do: {:ok, page, page_size},
-        else: {:error, :invalid_pagination}
+      if is_integer(page) and page >= 1 and page_size in [10, 25, 50, 100, 200] and
+           kind in [:all, :directories, :files],
+         do: {:ok, page, page_size, kind},
+         else: {:error, :invalid_pagination}
     else
       {:error, :invalid_pagination}
     end
@@ -157,7 +174,11 @@ defmodule GSMLG.GaoKnowledge.Files do
 
       files =
         Enum.reduce(page_files, files, fn {path, metadata}, inventory ->
-          details = {metadata[:size], metadata[:updated_at] || metadata[:created_at]}
+          details = %{
+            size: file_size(metadata[:size]),
+            modified_at: file_modified_at(metadata[:updated_at] || metadata[:created_at])
+          }
+
           Map.put(inventory, path, details)
         end)
 
@@ -172,40 +193,6 @@ defmodule GSMLG.GaoKnowledge.Files do
       {:ok, _changed_generation} -> {:error, :directory_changed}
       {:error, _} = error -> error
     end
-  end
-
-  defp paginate_directory(files, directories, requested_page, page_size) do
-    total_entries = map_size(files) + length(directories)
-    total_pages = max(1, div(total_entries + page_size - 1, page_size))
-    page = min(requested_page, total_pages)
-    offset = (page - 1) * page_size
-    page_directories = Enum.slice(directories, offset, page_size)
-
-    page_files =
-      files
-      |> Map.keys()
-      |> Enum.sort()
-      |> Enum.slice(
-        max(0, offset - length(directories)),
-        page_size - length(page_directories)
-      )
-
-    file_details =
-      Map.new(page_files, fn path ->
-        {size, modified_at} = Map.fetch!(files, path)
-        {path, %{size: file_size(size), modified_at: file_modified_at(modified_at)}}
-      end)
-
-    {:ok,
-     %{
-       directories: page_directories,
-       files: page_files,
-       file_details: file_details,
-       page: page,
-       page_size: page_size,
-       total_entries: total_entries,
-       total_pages: total_pages
-     }}
   end
 
   defp file_size(size) when is_integer(size) and size >= 0, do: size
@@ -279,13 +266,17 @@ defmodule GSMLG.GaoKnowledge.Files do
     end
   end
 
+  @doc "Enumerates visible paths without the ZIP file count or size limits."
+  def inventory(bundle, generation), do: inventory(bundle, generation, nil, [], :unbounded)
+
   defp inventory(bundle, generation, cursor, acc, remaining) do
     with {:ok, %{bucket_generation: ^generation} = page} <-
            EmbeddedESS.list_page(bundle.backend, bundle.prefix, cursor),
          {:ok, paths} <- visible_paths(bundle, page.keys),
-         true <- length(paths) <= remaining do
+         true <- remaining == :unbounded or length(paths) <= remaining do
       if page.next_cursor do
-        inventory(bundle, generation, page.next_cursor, [paths | acc], remaining - length(paths))
+        left = if remaining == :unbounded, do: :unbounded, else: remaining - length(paths)
+        inventory(bundle, generation, page.next_cursor, [paths | acc], left)
       else
         {:ok, Enum.reverse([paths | acc]) |> List.flatten()}
       end
