@@ -1,5 +1,42 @@
 # Gao Knowledge repair
 
+## Current local acceptance, 2026-12-16
+
+The two missing attachments from the December 3 transfer are now present. With ESS 0.10.4, the development store accepted both verified local originals using create-only writes. A revision-checked update corrected the homepage. A complete ESS readback matched **3,849 distinct paths and 1,987,372,008 bytes**, including 1,817 note files, all 1,925 attachments, navigation and the source archives. The private ledger is `.devenv/state/gao-knowledge-transfer/verified-20261216.jsonl`. The updated `index.md` SHA-256 is `8c4584650d94b55d8235859d79563fdd6d58b5b5653589b5a880d90454dacdb4`. The earlier missing-file counts and [ESS #34](https://github.com/gsmlg-opt/ex_storage_service/issues/34) blocker below are historical.
+
+The managed development process restarted with its original storage and database. The home and admin sign-in pages returned 200, an unauthenticated library request redirected to sign-in, and ESS reported ready. A subsequent scan completed without errors. PostgreSQL had 3,849 visible projections, two older test tombstones, 3,849 change records and no pending operations. The temporary browser account was removed. Storage cleanup stayed disabled.
+
+### S3 backup and recovery
+
+The [operator runbook](operator-runbook.md#s3-content-backup-and-restore) covers configuration, permissions, retention, listing, verification and restore. **Files → S3 backup** requires a dedicated configured destination and credentials. Both backup and verification report file progress independently of the browser connection. Restore is an operator command. The existing ZIP size and entry limits are unchanged.
+
+| Exercise | Observed result |
+| --- | --- |
+| Full library | Exported an isolated copy through the signed loopback S3 service. Retrying after interruption reused verified blocks. Listed and verified the published manifest and restored 3,849 files to a new bundle. All sizes and hashes matched the local ledger. This first destination shared the test ESS content store. |
+| Independent cold restore | Reopened the backup with read-only access. A separate runtime with new, empty ESS metadata and content storage used `backup-restore` under a different prefix. It created 3,849 files and reused zero. An independent streaming read of all 1,987,372,008 bytes matched the exact path set, every length and every SHA-256 in the transfer ledger. Restore and independent comparison took 1,110 seconds on this host. |
+| Consistency and failure | Concurrent exports of identical content shared one block with separate manifests. A source write or deletion during copying stopped publication. A damaged block or manifest stopped verification. Restore rejected an extra file or different contents and resumed an exact subset by writing only the missing file. |
+| Permissions | A prefix-scoped writer backed up both empty and populated libraries. A separate identity with only List and Get permissions verified and restored the files. Its attempt to publish new content returned HTTP 403 and left both earlier manifests intact. |
+| Portable data | Round-tripped a multi-block binary, an empty file, Unicode and percent characters, reserved Markdown and its supporting directory, exact document bytes, MIME type, user metadata, cache headers and tags. Hidden paths and keys outside the bundle prefix stayed out. |
+
+These checks used private local test buckets. There was no export to an external provider, production change, deletion of the populated source tables or deployment. The snapshots cover current visible files. Prior versions, IAM, database state and service configuration require their own recovery plan. Test snapshots are disposable.
+
+### Workspace and sync
+
+| Area | Verified behavior |
+| --- | --- |
+| Documents | Chromium opened the entire 1,246,074-byte migrated document in the Markdown editor. In an isolated library it saved an edit at the end of a long document, preserved YAML and all 12,001 CRLF sequences, and saved a plain-text edit. Same-page and cross-page heading links scrolled to the intended headings, including Chinese text. The full editor limit is 4 MiB. |
+| Drafts and search | New and edited documents retained unsaved fields across navigation in the same tab. Successful saves cleared the draft. Search reported 351 matches for `Linux`, supported 50 and 100 results per page and opened the next page. Type, tag and imported label filters passed. |
+| Files | Verified desktop and 390 px layouts, selection, batch copy and delete, rename, drag to a folder or parent with confirmation, and restoration as a new retained version after explicit test-bucket versioning. The original development bucket retained its settings. Directory pages reuse a bounded index for the current ESS revision. Cold or invalidated directories still require a listing. |
+| Download | Chromium downloaded the 179,696,152-byte attachment and matched its SHA-256. Integration tests covered partial requests, changed ETags, empty files and unsatisfiable ranges. Ordinary browser uploads retain their 32 MiB limit. |
+| [Offline sync](sync.md) | Two separate local replicas with distinct admin and S3 identities converged through initial pagination, offline edits, retry, conflict and delete. A committed ESS operation whose PostgreSQL completion was lost appeared before a subsequent same-key commit, even when its receipt was recovered last. |
+
+### Regression results
+
+- The final umbrella run with an isolated PostgreSQL database and signed S3 endpoint reported 1,962 tests, 13 properties, 30 exclusions and zero failures. An earlier run hit a timing failure in the unrelated proxy rules store. The same seeded case and the full rerun passed without changes to that app.
+- Separately enabled the admin integration cases. All 38 LiveView, MCP and sync controller tests passed. The real ESS/S3 suite passed 14 tests, the directory suite passed 4, and the PostgreSQL and ESS flow suite passed 25.
+- All 5 migration scenarios passed using disposable databases, including the sync migration after retirement, rerun and preservation of Knowledge state through the explicitly selected purge fixture.
+- The admin asset build and all 77 JavaScript tests passed. Strict compilation, formatting, Credo and whitespace checks passed.
+
 ## Local successor workspace and data transfer, 2026-12-03
 
 The admin workspace at `/gao_knowledge` opens the library index when available. It supports folder navigation, search by title, path or text, a Markdown reader, revision-checked editing, new documents, uploads and downloads. An empty writable library opens a new-document form. The development library uses its own persistent ESS store. The GaoNote runtime, routes, sidebar pages, MCP keys and sync transport have been retired.
@@ -17,7 +54,7 @@ The local acceptance manifest contains 3,849 paths. ESS returned matching bytes 
 
 After readback, a revision-checked edit updated the library homepage with the actual attachment count and the two pending files. The original transfer plan records the earlier homepage hash. The final readback ledger records the updated `index.md` SHA-256 as `a90f986bf038977130d6e408c860579ffbd1cef271e1fb13706d81350b70e5f2`.
 
-**Outstanding ESS limitation.** Two distinct file keys require more than Concord's 64 comparisons when ESS publishes its current-key and version indexes. Reproduction with short synthetic keys confirmed that the limit depends on the shape of the key index. The objects remain available in the original store. The local transfer directory contains their verified bytes, checksums, intended paths and the completed-file manifest. Its location relative to the development checkout is `.devenv/state/gao-knowledge-transfer/`. TODO(upstream): gsmlg-opt/ex_storage_service#34. Resume those two create-only writes after updating the ESS pin to a qualified fix, then verify both files before purging the source. [ESS issue 34](https://github.com/gsmlg-opt/ex_storage_service/issues/34)
+**Historical ESS limitation, resolved December 16.** Two distinct file keys required more than Concord's 64 comparisons when ESS published its current-key and version indexes. Reproduction with short synthetic keys confirmed that the limit depended on the shape of the key index. The local transfer directory at `.devenv/state/gao-knowledge-transfer/` retained the verified bytes, checksums, intended paths and completed-file manifest for recovery after [ESS issue 34](https://github.com/gsmlg-opt/ex_storage_service/issues/34) was resolved.
 
 ### Local preview and browser acceptance
 

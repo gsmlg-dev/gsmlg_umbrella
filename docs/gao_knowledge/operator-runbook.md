@@ -13,13 +13,20 @@ The `node-name` file alongside the development store records the Erlang identity
 
 For a local transfer that reads from an external S3 bucket, set `env.GSMLG_DEV_STORAGE_CLEANUP_ENABLED = "false";` in the checkout's ignored `devenv.local.nix`. This development setting keeps the shared storage cleanup worker stopped across restarts. The current transfer preview uses this setting.
 
-Open `http://localhost:4111/gao_knowledge` and sign in to the admin app. A populated library opens its `index.md`; use the file browser to navigate directories.
+Open `http://localhost:4111/gao_knowledge` and sign in to the admin app. A library with an indexed `index.md` opens it in **Split view**. After changing the storage or Knowledge backend code, restart the managed `gsmlg-umbrella` process. Both web apps retain hot reload. The readiness checks exercise the home page, admin sign-in page and ESS.
 
-- Browse the files and folders immediately inside each directory. Use **Per page** for 10, 25, 50, 100 or 200 entries. The browser starts at 50 and shows page controls when the directory spans multiple pages.
+- In **Split view**, choose a folder on the left and open a file from the list on the right. The file opens in the right pane. Drag the divider or focus it and use the left and right arrow keys to resize the folder pane. On narrow screens, use **Folders** to show the pane.
+- In **Icon view**, select a folder icon to enter its directory or a file icon to open it. Use the link above an open file to return to its folder in either view. The **Parent folder** button and breadcrumbs take you back through the directory.
+- Use **Per page** for 10, 25, 50, 100 or 200 entries. The default is 50. In **Split view**, folder and file pages have separate controls. In **Icon view**, folders and files share one page.
+- Expand **YAML frontmatter** above a note to read the highlighted code block. **New document** and **Edit document** use Code Engine in YAML mode for this field and a separate Markdown editor for the body.
 - Use **New document** to enter a filename, YAML frontmatter and a Markdown body. A new concept defaults to `type: Note` and a title derived from the filename. A missing terminal `.md` is added. The root index accepts bundle metadata. Nested indexes and log files follow OKF's reserved-file rules.
-- Use **Edit document** to edit the YAML and Markdown in the same revision-checked save. The Markdown editor includes a preview. Existing ordinary Markdown can keep its empty frontmatter field. Truncated previews and mixed line endings use the exact-replacement editor. A concurrent change produces a revision conflict and requires a fresh read.
-- Use **Search documents** to query the current PostgreSQL projection. Repeat the search after reconciliation to see newly created or edited content.
-- Use **Upload a file** for Markdown, binaries and other ordinary files. Its path is relative to the current directory. Uploads and new documents use create-only writes. Use **Download** in the document header to retrieve an existing file.
+- Use **Edit document** for a revision-checked save of YAML and Markdown together. The editor supports complete UTF-8 text up to 4 MiB, including long and mixed-line-ending documents. An empty frontmatter field can stay empty. A concurrent change requires a fresh read. Links to headings work within a document and across relative Markdown paths.
+- Drafts for new documents and full edits are saved in browser session storage for the current tab, account and location. Return to the same editor to restore or discard one. Restoring an older draft requires confirmation. Review it against the current file before saving. A draft is temporary and may be lost on tab close or if storage is unavailable.
+- Use **Search documents** for text, tag and type filters, alone or together. Tag matching includes imported labels. Results show the total and have separate page controls. Repeat the search after reconciliation to see newly created or edited content.
+- Use **Upload a file** for Markdown, binaries and other ordinary files. Its path is relative to the current directory. Uploads and new documents use create-only writes. **Download** supports large attachments and single byte ranges. Send the previous ETag in `If-Range` when resuming. A changed ETag returns a new full response.
+- Select files on the current page to move, copy or delete them. **Icon view** also supports selecting folders. Select one item to rename it. Drop a selection on a folder or ancestor breadcrumb to review a move before submitting. Destination folders are relative to the bundle root. The first listing builds a sorted index of visible children. Page turns reuse it while the ESS bucket revision matches. The per-node cache holds up to 64 directories and 50,000 entries in total.
+- Review the selection before submitting. Folder operations include visible descendants. Links stay unchanged. A stale directory or existing destination blocks the plan. Each move creates and checks the destination before conditionally deleting the observed source. A concurrent write or interruption during a batch may leave completed items or copies at both paths. Compare both locations before retrying.
+- Select one existing file and open **Version history** to inspect retained versions. Confirm **Enable versioning** only if the entire bucket should retain future writes. This increases storage use and applies to other prefixes in that bucket. Restoring publishes a new version and requires an unchanged current head. An unversioned file overwritten before versioning was enabled cannot be recovered here.
 
 A document becomes an OKF concept when its frontmatter has a valid `type`. Reserved `index.md` and `log.md` files retain their reserved roles. The supporting directory follows the filename stem, such as `index/image.png` beside `index.md` and `docs/design.v2/schema.json` beside `docs/design.v2.md`. Files in these directories can be shared through ordinary links. Deleting the Markdown leaves the supporting files in place.
 
@@ -136,14 +143,15 @@ export POSTGRES_DB=gao_knowledge_staging
 SKIP_SANDBOX_POOL=true mix ecto.create
 SKIP_SANDBOX_POOL=true mix ecto.migrate
 mix run --no-start scripts/test/gao_knowledge_ess.exs
+mix run --no-start scripts/test/gao_knowledge_directory.exs
 SKIP_SANDBOX_POOL=true mix run --no-start scripts/test/gao_knowledge_flow.exs
 # Starts and removes its own private PostgreSQL cluster.
 mix run --no-start scripts/test/gao_knowledge_migration.exs
 ```
 
-On the assembled staging release, create the bucket and exercise signed List, Head, Get, Put, Copy, Delete, and multipart completion. Use `index.md` and `index/image.png` with a link from a different document. The supporting directory removes only the last `.md` and applies to reserved index and log files at every depth. Confirm the admin page at `/gao_knowledge` shows the supporting directory and projected links after a completed scan. Delete the Markdown file and confirm its supporting file and the other reference remain usable. Restart with the same node name and data root, then confirm signed credentials, policy status, bucket contents, and Concord.Local-backed PTY behavior.
+On the assembled staging release, create the bucket and exercise signed List, Head, Get, Put, Copy, Delete, and multipart completion. Use `index.md` and `index/image.png` with a link from a different document. The supporting directory removes only the last `.md` and applies to reserved index and log files at every depth. After a scan, open **Icon view** at `/gao_knowledge` and confirm that `index/` contains the image. Open the referencing document in **Split view** and follow its inline link. Delete the Markdown file and confirm its supporting file and the other reference remain usable. Restart with the same node name and data root, then confirm signed credentials, policy status, bucket contents, and Concord.Local-backed PTY behavior.
 
-Initialize an authenticated MCP session at the admin endpoint `/mcp/gao_knowledge`. It uses an admin Guardian bearer access token. Verify that `tools/list` returns exactly `knowledge.read` and `knowledge.edit`, that unauthenticated requests are rejected, and that an unknown bundle cannot be accessed. Read a file and edit it from two independent sessions using the same initial revision. Expect one commit and one conflict. Replaying the winner's exact request with the same request ID must recover its receipt. Exercise document creation, full editing, exact replacement, search and ordinary file uploads through the authenticated admin page.
+Initialize an authenticated MCP session at the admin endpoint `/mcp/gao_knowledge`. It uses an admin Guardian bearer access token. Verify that `tools/list` returns exactly `knowledge.read` and `knowledge.edit`, that unauthenticated requests are rejected, and that an unknown bundle cannot be accessed. Read a file and edit it from two independent sessions using the same initial revision. Expect one commit and one conflict. Replaying the winner's exact request with the same request ID must recover its receipt. Use `knowledge.edit` for exact replacements. Exercise document creation, YAML and Markdown editing, search and ordinary file uploads through the authenticated admin page.
 
 ## Routine operations and limits
 
@@ -162,12 +170,50 @@ Run operator calls through RPC against the running release. `eval` and a separat
 | `knowledge.read` | Existing UTF-8 text without NUL. At most 16 MiB per source file. Defaults to 200 lines and 64 KiB per reply, with ceilings of 10,000 lines and 256 KiB. Use the returned cursor on its own with the original bundle and path. |
 | `knowledge.edit` | At most 100 exact replacements and 256 KiB combined `old_text` and `new_text`. Both source and result are limited to 4 MiB. Use S3 for creation, full replacement, binaries, or larger files. |
 | Text projection | Markdown over 4 MiB gets a `projection_limit` diagnostic and remains available through S3. Malformed frontmatter remains stored and can be repaired as text. |
-| Admin file operations | Upload and download are bounded to 32 MiB. Uploads create new paths. Use an authorized S3 client for copies and single-file deletions. Moving a file changes its path identity and can leave links needing repair. |
+| Admin file operations | Ordinary uploads are bounded to 32 MiB. The download route serves the selected bytes directly from ESS, including larger files. The editor reads complete documents up to 4 MiB. Larger text through 16 MiB has a bounded preview. |
+| S3 content backup | Current visible files, 8 MiB blocks and one manifest up to 32 MiB. Backups share identical blocks under the configured prefix. |
 | Portable ZIP | One-volume ZIP with UTF-8 paths, stored or deflated data, a limit of 20,000 entries, and separate 128 MiB archive and expanded-byte limits. Dot-prefixed paths are excluded. Unsafe paths, incompatible names, duplicate or case-folded path collisions, and symlinks are rejected. |
 
 Local text search uses the projections and remains available with `semantic_index = false`. To use the optional semantic provider, set `semantic_index = true` under `[gao_knowledge]` and supply `index_url` and `search_url` in the same section. Configure `search_token` when required and protect it as a secret. Index requests use a revision-specific document ID. An accepted delivery is retried and only a completed delivery is marked ready. Search filters hits against the current projected revision, so stale provider records cannot appear as current results. The documented provider API has no delete operation. Old provider records may remain and need provider-side retention management. Provider behavior in production is unqualified.
 
-## Back up, restore, and rebuild
+## S3 content backup and restore
+
+Prepare a private S3 bucket separate from all configured library buckets. Use a separate storage failure domain for recovery. The S3 endpoint must support signed requests, path-style bucket access, ListObjectsV2, GET and conditional PUT with `If-None-Match: *`. Grant the dedicated identity `s3:ListBucket` on the backup bucket and `s3:GetObject` and `s3:PutObject` on the backup prefix. It needs no delete permission. Reading a missing block must return 404. A 403 stops the backup.
+
+For a recovery-only installation, grant `s3:ListBucket` and `s3:GetObject` on the corresponding resources. These permissions are sufficient to list, verify and restore. Restore writes through the local ESS application to the destination bundle.
+
+Set these keys in the existing `[gao_knowledge]` section before any bundle entries. An empty `backup_bucket` disables backups. Choose a prefix without a leading or trailing slash.
+
+```toml
+backup_bucket = "example-knowledge-backups"
+backup_region = "us-east-1"
+backup_endpoint = ""
+backup_prefix = "gao-knowledge"
+```
+
+The default endpoint is `https://s3.<region>.amazonaws.com`. For another S3 provider, use its HTTPS origin. Plain HTTP is accepted only for loopback testing. Supply `GAO_KNOWLEDGE_BACKUP_ACCESS_KEY_ID`, `GAO_KNOWLEDGE_BACKUP_SECRET_ACCESS_KEY` and, for temporary credentials, `GAO_KNOWLEDGE_BACKUP_SESSION_TOKEN` to the running application through its secret manager. Backup credentials are separate from ordinary file storage. Restart the application after changing its configuration. The example does not provision a bucket or schedule uploads.
+
+1. Pause writes through admin, sync, MCP and direct S3 for the source bucket. In either view, open a folder, choose **S3 backup** and check the destination before selecting **Back up to S3**. The task continues if the browser closes. Reopen the panel to see progress and choose **Verify backup**. The latest interactive report lives in the running process. After a restart, use `backup-list` and `backup-verify` to inspect the stored snapshots.
+2. Save the 64-character snapshot ID outside the bucket with the original bundle, file count, byte count and time. The ID is the SHA-256 of the manifest. Listing covers every bundle using the same backup prefix. Verification reads the manifest and every referenced block and checks each reconstructed length and SHA-256. Check the returned bundle and totals against the saved report.
+3. Provision a separate, empty destination bundle with the active namespace policy. Pause destination writes. Run the operator-only restore with the saved ID. The restore checks the entire backup before writing. It accepts an empty visible inventory or an exact subset with matching paths, bytes and metadata. Extra or differing files stop the restore. Writes are create-only. After interruption, retry the same ID with the same destination. A successful result reports `written` and `reused` after a final readback.
+4. Allow a complete scan of the destination. Inspect its status, open the index, search for a document and compare representative attachments before switching readers. Existing clients need a fresh baseline for a different bundle.
+
+The same commands are available on the running release. Substitute the configured source, destination and saved digest.
+
+```sh
+./bin/gsmlg_umbrella rpc 'IO.inspect(GSMLG.GaoKnowledge.Operator.run(["backup", "team"]))'
+./bin/gsmlg_umbrella rpc 'IO.inspect(GSMLG.GaoKnowledge.Operator.run(["backup-list"]), limit: :infinity)'
+./bin/gsmlg_umbrella rpc 'IO.inspect(GSMLG.GaoKnowledge.Operator.run(["backup-verify", "<snapshot-id>"]))'
+./bin/gsmlg_umbrella rpc 'IO.inspect(GSMLG.GaoKnowledge.Operator.run(["backup-restore", "restore-test", "<snapshot-id>"]))'
+./bin/gsmlg_umbrella rpc 'IO.inspect(GSMLG.GaoKnowledge.Operator.run(["scan", "restore-test"]))'
+./bin/gsmlg_umbrella rpc 'IO.inspect(GSMLG.GaoKnowledge.Operator.run(["status", "restore-test"]))'
+```
+
+Each snapshot captures the current visible OKF paths, bytes, MIME types, user metadata, supported object headers and tags. The writer checks the source generation and listing revision before publishing the manifest. A change during copying invalidates the attempt. Identical blocks under `<prefix>/v1/blocks/<sha256>` are read and verified before reuse. The manifest at `<prefix>/v1/manifests/<snapshot-id>.json` is written last. Bounded retries cover throttling and transient S3 errors. After a timeout, list and verify any published manifest before retrying. Corrupt objects stop the operation. Preserve them for diagnosis and recover from a known good copy or use a fresh prefix.
+
+Protect both prefixes with the same access and retention controls. The manifest contains paths and metadata. The blocks contain original bytes. Use bucket encryption and avoid age-based block expiry because newer snapshots can reuse old blocks. Interrupted backups can leave unreferenced blocks. There is no automatic deletion. Dot-prefixed paths, previous versions, IAM, PostgreSQL, configuration and credentials are outside this content backup.
+
+## Full service recovery, small archives and rebuild
 
 Take a coordinated backup with writers and background jobs quiesced. Preserve the full ESS data root, the PostgreSQL database, the deployment configuration and secret references, the original `ESS_MASTER_KEY`, and the release/node identity. Keep durable operation intents and receipts, scan cursors and external index delivery state in the database backup. Restore the matching ESS and database snapshots into an isolated instance using the same node identity as planned for recovery. Before restoring service, compare sample key inventories and byte digests and check IAM and an existing operation receipt.
 
