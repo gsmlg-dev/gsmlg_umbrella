@@ -17,9 +17,8 @@
       listing={@listing}
       writable?={@writable?}
       file_busy?={@file_busy?}
+      selection={@selection}
       compact_files?={@compact_files?}
-      backup_open?={@backup_open?}
-      backup_job={@backup_job}
     />
   </:toolbar>
   <:state :if={match?({:error, _}, @listing)}>
@@ -38,14 +37,23 @@
       </p>
     </div>
   </:state>
+  <:col
+    :let={entry}
+    :if={@writable?}
+    label={gettext("Select")}
+    header={Finder.page_checkbox(%{listing: @listing, selection: @selection, busy: @file_busy?})}
+    label_class="data-grid-selection-cell"
+    class="data-grid-selection-cell"
+  >
+    <.entry_checkbox
+      writable?={@writable?}
+      path={entry.path}
+      selection={@selection}
+      file_busy?={@file_busy?}
+    />
+  </:col>
   <:col :let={entry} label={gettext("Name")} class="knowledge-finder-name-cell">
     <div class="knowledge-finder-row">
-      <.entry_checkbox
-        writable?={@writable?}
-        path={entry.path}
-        selection={@selection}
-        file_busy?={@file_busy?}
-      />
       <.link
         data-drag-path={if @writable? && !@file_busy?, do: entry.path}
         draggable={to_string(@writable? && !@file_busy?)}
@@ -65,6 +73,7 @@
     </div>
     <div class="knowledge-finder-inline-details">
       <span class="knowledge-finder-inline-kind">{entry.kind}</span>
+      <span class="knowledge-finder-inline-size">{format_size(entry.size)}</span>
       <span :if={entry.modified_at} class="knowledge-finder-inline-date">
         {finder_modified(entry.modified_at)}
       </span>
@@ -95,12 +104,22 @@
     {finder_modified(entry.modified_at)}
   </:col>
 
+  <:col
+    :let={entry}
+    :if={@writable?}
+    label={gettext("Actions")}
+    label_class="data-grid-actions-cell"
+    class="data-grid-actions-cell"
+  >
+    <Finder.row_actions entry={entry} busy={@file_busy?} />
+  </:col>
   <:pagination :if={match?({:ok, %{total_entries: n}} when n > 0, @listing)}>
     <.browser_pagination
       listing={@listing}
       page={@page}
       page_size={@page_size}
       page_sizes={@page_sizes}
+      selected_count={length(@selection)}
     />
   </:pagination>
 </.data_grid>
@@ -119,9 +138,8 @@
       listing={@listing}
       writable?={@writable?}
       file_busy?={@file_busy?}
+      selection={@selection}
       compact_files?={@compact_files?}
-      backup_open?={@backup_open?}
-      backup_job={@backup_job}
     />
   </div>
   <div :if={match?({:error, _}, @listing)} class="knowledge-empty-folder text-error" role="status">
@@ -179,6 +197,7 @@
       page={@page}
       page_size={@page_size}
       page_sizes={@page_sizes}
+      selected_count={length(@selection)}
     />
   </footer>
 </section>

@@ -1,20 +1,11 @@
-<button
+<input
   :if={@writable?}
-  type="button"
-  class="knowledge-select-entry"
+  type="checkbox"
+  class="checkbox checkbox-sm knowledge-select-entry"
   phx-click="finder_select"
   phx-value-path={@path}
-  role="checkbox"
+  checked={@path in @selection}
   aria-checked={to_string(@path in @selection)}
   aria-label={gettext("Select %{name}", name: Path.basename(@path))}
   disabled={@file_busy?}
->
-  <.dm_mdi
-    name={
-      if @path in @selection,
-        do: "checkbox-marked",
-        else: "checkbox-blank-outline"
-    }
-    class="size-5"
-  />
-</button>
+/>

@@ -289,6 +289,40 @@ defmodule GSMLG.GaoKnowledge.DirectoryPageTest do
     end
   end
 
+  test "concurrent directory creation publishes one OKF index and protects existing content",
+       ctx do
+    dir = "docs/new folder"
+    path = dir <> "/index.md"
+    key = "bundle/" <> path
+
+    assert {:ok, %{snapshot: snapshot}} = Files.directory_page("directory", "docs")
+    assert {:error, :destination_exists} = Files.create_directory("directory", snapshot, "docs")
+
+    try do
+      results =
+        for _ <- 1..2 do
+          Task.async(fn -> Files.create_directory("directory", snapshot, dir) end)
+        end
+        |> Task.await_many()
+
+      assert Enum.count(results, &match?({:ok, _}, &1)) == 1
+      assert [{:error, reason}] = Enum.filter(results, &match?({:error, _}, &1))
+      assert reason in [:directory_changed, :revision_conflict, :destination_exists]
+      assert {:ok, %{body: ""}} = S3.get_object(ctx.client, ctx.bucket, key)
+
+      assert {:ok, %{directories: [^dir], snapshot: next}} =
+               Files.directory_page("directory", "docs")
+
+      assert {:ok, _} = S3.put_object(ctx.client, ctx.bucket, key, "authored index")
+      assert {:error, :directory_changed} = Files.create_directory("directory", next, dir)
+      assert {:ok, %{snapshot: latest}} = Files.directory_page("directory", "docs")
+      assert {:error, :destination_exists} = Files.create_directory("directory", latest, dir)
+      assert {:ok, %{body: "authored index"}} = S3.get_object(ctx.client, ctx.bucket, key)
+    after
+      assert :ok = Files.delete("directory", path)
+    end
+  end
+
   test "rejects invalid pagination and retains existing cursor-list behavior" do
     for options <- [[page: 0], [page: "1"], [page_size: 0], [page_size: 15], [kind: :folder]] do
       assert {:error, :invalid_pagination} = Files.directory_page("directory", "", options)

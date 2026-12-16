@@ -38,42 +38,61 @@
   </nav>
 </div>
 <div class="data-grid-toolbar-actions">
+  <% can_write? = @writable? && !@file_busy? && match?({:ok, _}, @listing) %>
+  <% can_select? = can_write? && match?({:ok, %{total_entries: n}} when n > 0, @listing) %>
   <button
-    id="knowledge-backups"
-    class="btn btn-ghost btn-sm"
+    id="knowledge-new-action"
     type="button"
-    phx-click="toggle_backup"
-    aria-expanded={to_string(@backup_open?)}
-    aria-controls="knowledge-backup-panel"
+    class="btn btn-square btn-sm btn-primary"
+    phx-click="panel"
+    phx-value-panel="new"
+    title={gettext("New document")}
+    aria-label={gettext("New document")}
+    disabled={!can_write?}
   >
-    <.dm_mdi name="cloud-upload-outline" class="size-4" />
-    {if @backup_job.state == :running,
-      do: gettext("Backup in progress"),
-      else: gettext("S3 backup")}
+    <.dm_mdi name="plus" class="size-5" />
   </button>
   <button
-    :if={@writable? && match?({:ok, %{total_entries: n}} when n > 0, @listing)}
+    id="knowledge-upload-action"
+    type="button"
+    class="btn btn-square btn-sm btn-ghost"
+    phx-click="panel"
+    phx-value-panel="upload"
+    title={gettext("Upload file")}
+    aria-label={gettext("Upload file")}
+    disabled={!can_write?}
+  >
+    <.dm_mdi name="upload-outline" class="size-5" />
+  </button>
+  <Finder.selection_actions
+    selection={@selection}
+    listing={@listing}
+    disabled={!can_select? || @selection == []}
+  />
+  <button
+    :if={@view == :icons}
     id="knowledge-select-page"
     type="button"
-    class="btn btn-ghost btn-sm"
+    class="btn btn-ghost btn-sm btn-square"
     phx-click="finder_select_page"
-    disabled={@file_busy?}
+    aria-label={gettext("Select page")}
+    title={gettext("Select page")}
+    aria-pressed={to_string(Finder.page_selected?(@listing, @selection))}
+    disabled={!can_select?}
   >
-    {gettext("Select page")}
+    <.dm_mdi name="select-all" class="size-5" />
   </button>
   <button
     :if={@view == :split}
     id="knowledge-finder-density"
     type="button"
-    class="btn btn-ghost btn-sm"
+    class="btn btn-ghost btn-sm btn-square"
     phx-click="toggle_file_density"
     aria-pressed={to_string(@compact_files?)}
     aria-label={gettext("Compact rows")}
     title={gettext("Compact rows")}
   >
-    <.dm_mdi name="format-line-spacing" class="size-4" /><span class="knowledge-density-label">{gettext(
-      "Compact rows"
-    )}</span>
+    <.dm_mdi name="format-line-spacing" class="size-5" />
   </button>
   <button
     type="button"

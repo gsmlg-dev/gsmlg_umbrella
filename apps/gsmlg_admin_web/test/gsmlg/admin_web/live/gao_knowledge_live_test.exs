@@ -13,6 +13,7 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     conn = with_secret_key_base(conn)
 
     assert {:error, {:redirect, %{to: "/sign_in"}}} = live(conn, "/gao_knowledge")
+    assert {:error, {:redirect, %{to: "/sign_in"}}} = live(conn, "/gao_knowledge/settings")
 
     assert conn
            |> get("/gao_knowledge/download", %{"bundle" => "manual", "path" => "index.md"})
@@ -22,12 +23,19 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
   test "an empty installation shows setup without retired note state", %{conn: conn} do
     configure_bundles(%{enabled: false, bundles: []})
 
-    {:ok, view, _html} = conn |> authenticate() |> live("/gao_knowledge")
+    conn = authenticate(conn)
+    {:ok, view, _html} = live(conn, "/gao_knowledge")
 
     assert has_element?(view, "h1", "Gao Knowledge")
     refute has_element?(view, "#knowledge-migration")
     assert has_element?(view, "#knowledge-bundles-empty", "Connect a knowledge library")
     refute has_element?(view, "#knowledge-upload")
+
+    {:ok, settings, _} =
+      view |> element("#knowledge-settings") |> render_click() |> follow_redirect(conn)
+
+    assert has_element?(settings, "#knowledge-settings-page", "Connect a knowledge library")
+    refute has_element?(settings, "[phx-click=backup]")
   end
 
   test "an authenticated download rejects an unknown bundle", %{conn: conn} do
@@ -112,7 +120,12 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
            |> form("#knowledge-search", %{search: "Replacement"})
            |> render_submit() =~ "Example"
 
-    view |> element("#knowledge-upload-action") |> render_click()
+    refute has_element?(view, "#knowledge-upload-action")
+    view |> element("#knowledge-back-folder") |> render_click()
+
+    view
+    |> element("#knowledge-file-list .data-grid-toolbar-actions #knowledge-upload-action")
+    |> render_click()
 
     file =
       file_input(view, "#knowledge-upload", :file, [
@@ -201,7 +214,9 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     assert view |> form("#knowledge-search", search: "Thursday") |> render_submit() =~
              "meeting.md"
 
-    view |> element("#knowledge-new-action") |> render_click()
+    refute has_element?(view, "#knowledge-new-action")
+    view |> element("#knowledge-back-folder") |> render_click()
+    view |> element("#knowledge-file-list #knowledge-new-action") |> render_click()
 
     assert view
            |> form("#knowledge-create", filename: "meeting.md")
@@ -880,6 +895,272 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
   end
 
   @tag :external
+  test "split folder menus create, rename, move and confirm deletion of a subtree", %{conn: conn} do
+    id = configure_real_bundle()
+    upload(id, "notes/read.md", "note")
+    upload(id, "notes/ideas.md", "same stem")
+    upload(id, "archive/old.md", "archive")
+    {:ok, view, _} = live(authenticate(conn), ~p"/gao_knowledge?#{%{bundle: id, directory: ""}}")
+
+    assert folder_menu_items(view, "") == ["New subdirectory", "Copy full path"]
+
+    assert folder_menu_items(view, "notes") == [
+             "New subdirectory",
+             "Rename",
+             "Move directory",
+             "Copy full path",
+             "Delete directory"
+           ]
+
+    assert has_element?(view, "#knowledge-sidebar [phx-hook=Clipboard][data-clipboard-text='/']")
+    assert has_element?(view, "#knowledge-directory a[data-drop-path=notes]", "notes")
+    open_folder_action(view, "notes", "create")
+    assert has_element?(view, "#knowledge-folder-dialog", "index.md")
+    apply_folder_action(view, %{destination: "新 目录"})
+    assert_directory_patch(view, directory: "notes/新 目录")
+    assert {:ok, %{bytes: ""}} = Files.download(id, "notes/新 目录/index.md")
+    assert has_element?(view, "#knowledge-files a", "index.md")
+
+    open_folder_action(view, "notes/新 目录", "rename")
+    assert has_element?(view, "#knowledge-folder-form input[value='新 目录']")
+    apply_folder_action(view, %{destination: "ideas"})
+    assert_directory_patch(view, directory: "notes/ideas")
+    assert {:ok, %{bytes: ""}} = Files.download(id, "notes/ideas/index.md")
+    assert {:error, :not_found} = Files.download(id, "notes/新 目录/index.md")
+
+    open_folder_action(view, "notes/ideas", "move")
+    apply_folder_action(view, %{destination: "/archive/"})
+    assert_directory_patch(view, directory: "archive/ideas")
+    assert {:ok, %{bytes: ""}} = Files.download(id, "archive/ideas/index.md")
+    assert {:ok, %{bytes: "same stem"}} = Files.download(id, "notes/ideas.md")
+
+    open_folder_action(view, "archive/ideas", "delete")
+    assert has_element?(view, "#knowledge-folder-dialog", "/archive/ideas")
+    assert has_element?(view, "#knowledge-folder-form button.btn-error", "Delete directory")
+    view |> element("#knowledge-folder-cancel") |> render_click()
+    refute has_element?(view, "#knowledge-folder-dialog")
+    assert {:ok, _} = Files.download(id, "archive/ideas/index.md")
+    open_folder_action(view, "archive/ideas", "delete")
+    apply_folder_action(view, %{})
+    assert_directory_patch(view, directory: "archive")
+    assert {:error, :not_found} = Files.download(id, "archive/ideas/index.md")
+    assert {:ok, %{bytes: "archive"}} = Files.download(id, "archive/old.md")
+  end
+
+  @tag :external
+  test "a folder action follows an open note and protects the editor",
+       %{conn: conn} do
+    id = configure_real_bundle()
+    upload(id, "docs/nested/a.md", "Read this")
+    upload(id, "docs/nested/other/b.md", "Other")
+    upload(id, "docs/nested/other/sub/c.md", "Nested")
+
+    {:ok, view, _} =
+      live(authenticate(conn), ~p"/gao_knowledge?#{%{bundle: id, path: "docs/nested/a.md"}}")
+
+    open_folder_action(view, "docs", "rename")
+    apply_folder_action(view, %{destination: "guides"})
+    assert_directory_patch(view, path: "guides/nested/a.md")
+    assert has_element?(view, ".knowledge-reading", "Read this")
+    assert has_element?(view, "#knowledge-sidebar [data-clipboard-text='/guides/nested/other']")
+    open_folder_action(view, "guides/nested/other", "move")
+    apply_folder_action(view, %{destination: ""})
+    assert {:ok, %{bytes: "Nested"}} = Files.download(id, "other/sub/c.md")
+    assert has_element?(view, ".knowledge-reading", "Read this")
+    refute has_element?(view, "#knowledge-directory a", "other")
+
+    view |> element("#knowledge-edit") |> render_click()
+    assert folder_menu_items(view, "guides") == ["Copy full path"]
+    render_click(view, "folder_action", %{path: "guides", action: "delete"})
+    refute has_element?(view, "#knowledge-folder-dialog")
+    assert_markdown_input(view, "knowledge-editor", "knowledge-editor-body", "Read this")
+  end
+
+  @tag :external
+  test "folder menus reject unsafe, conflicting, forged and stale changes", %{conn: conn} do
+    id = configure_real_bundle()
+    upload(id, "notes/one.md", "one")
+    upload(id, "notes/sub/two.md", "two")
+    upload(id, "elsewhere/data.md", "unlisted")
+
+    {:ok, view, _} =
+      live(authenticate(conn), ~p"/gao_knowledge?#{%{bundle: id, directory: "notes"}}")
+
+    for path <- ["", "elsewhere", "notes/one.md", "notes/sub/two.md"] do
+      render_click(view, "folder_action", %{path: path, action: "delete"})
+      refute has_element?(view, "#knowledge-folder-dialog")
+    end
+
+    render_submit(view, "folder_apply", %{path: "notes/sub", action: "delete"})
+    assert {:ok, _} = Files.download(id, "notes/sub/two.md")
+
+    open_folder_action(view, "notes", "create")
+
+    for name <- ["../outside", "bad/name", ".hidden", "sub", "one.md"] do
+      apply_folder_action(view, %{destination: name})
+      assert has_element?(view, "#knowledge-folder-form [role=alert]")
+    end
+
+    assert {:error, :not_found} = Files.download(id, "notes/sub/index.md")
+    view |> element("#knowledge-folder-cancel") |> render_click()
+    open_folder_action(view, "notes", "move")
+    apply_folder_action(view, %{destination: "notes/sub"})
+    assert has_element?(view, "#knowledge-folder-form [role=alert]")
+    view |> element("#knowledge-folder-cancel") |> render_click()
+
+    open_folder_action(view, "notes/sub", "delete")
+    upload(id, "notes/sub/arrived.md", "new content")
+    assert apply_folder_action(view, %{}) =~ "directory changed"
+    refute has_element?(view, "#knowledge-folder-dialog")
+    assert {:ok, %{bytes: "new content"}} = Files.download(id, "notes/sub/arrived.md")
+    assert {:ok, %{bytes: "two"}} = Files.download(id, "notes/sub/two.md")
+    assert {:ok, %{bytes: "one"}} = Files.download(id, "notes/one.md")
+
+    render_patch(view, ~p"/gao_knowledge?#{%{bundle: id, directory: "notes/one.md"}}")
+    assert folder_menu_items(view, "notes/one.md") == ["Copy full path"]
+    render_click(view, "folder_action", %{path: "notes/one.md", action: "delete"})
+    refute has_element?(view, "#knowledge-folder-dialog")
+  end
+
+  @tag :external
+  test "a read-only library allows copying folder paths but rejects mutations", %{conn: conn} do
+    id = configure_real_bundle(writable: false)
+    upload(id, "notes/read.md", "read only")
+    {:ok, view, _} = live(authenticate(conn), ~p"/gao_knowledge?#{%{bundle: id, directory: ""}}")
+
+    assert has_element?(view, "#knowledge-new-action[disabled]")
+    assert has_element?(view, "#knowledge-upload-action[disabled]")
+    assert folder_menu_items(view, "") == ["Copy full path"]
+    assert folder_menu_items(view, "notes") == ["Copy full path"]
+    render_click(view, "folder_action", %{path: "notes", action: "delete"})
+    render_submit(view, "folder_apply", %{})
+    refute has_element?(view, "#knowledge-folder-dialog")
+    assert {:ok, %{bytes: "read only"}} = Files.download(id, "notes/read.md")
+  end
+
+  @tag :external
+  test "DataGrid selects only the current page and reports partial and full counts in its footer",
+       %{conn: conn} do
+    id = configure_real_bundle()
+    upload_numbered_documents(id, "", 12)
+    upload(id, "docs/start.md", "nested")
+
+    {:ok, view, _} =
+      live(authenticate(conn), ~p"/gao_knowledge?#{%{bundle: id, directory: "", page_size: 10}}")
+
+    header = "#knowledge-files thead .data-grid-selection-cell input[type=checkbox]"
+    rows = "#knowledge-files tbody .data-grid-selection-cell input[type=checkbox]"
+    footer = "#knowledge-file-list .data-grid-pagination-summary"
+
+    assert has_element?(view, header <> "[aria-checked=false]")
+    refute has_element?(view, ".data-grid-toolbar-actions #knowledge-select-page")
+    refute has_element?(view, "#knowledge-selected-count")
+    assert_selection_actions(view, [])
+    assert has_element?(view, footer, "1–10 of 12")
+    view |> element(rows <> "[phx-value-path='entry-01.md']") |> render_click()
+    assert has_element?(view, header <> "[aria-checked=mixed]")
+    assert has_element?(view, footer <> " #knowledge-selected-count", "1 selected")
+    assert has_element?(view, ".data-grid-toolbar-actions #knowledge-move[aria-label=Move]")
+    assert_selection_actions(view, ~w(rename move copy delete history clear))
+
+    view |> element(header) |> render_click()
+    assert has_element?(view, header <> "[aria-checked=true][checked]")
+    assert has_element?(view, footer, "10 selected")
+    refute has_element?(view, rows <> ":not([checked])")
+    assert_selection_actions(view, ~w(move copy delete clear))
+
+    for button <-
+          Floki.find(Floki.parse_document!(render(view)), ".data-grid-toolbar-actions button") do
+      assert Floki.text(button) |> String.trim() == ""
+      assert Floki.attribute(button, "aria-label") != []
+      assert Floki.find(button, "svg") != []
+    end
+
+    view |> element(header) |> render_click()
+    refute has_element?(view, rows <> "[checked]")
+    assert_selection_actions(view, [])
+    refute has_element?(view, "#knowledge-selected-count")
+    view |> element(header) |> render_click()
+    view |> element("#knowledge-directory-pagination .pagination-next") |> render_click()
+    assert has_element?(view, header <> "[aria-checked=false]")
+    refute has_element?(view, "#knowledge-selected-count")
+    view |> element(header) |> render_click()
+    assert has_element?(view, footer, "2 selected")
+    view |> element("#knowledge-view-files") |> render_click()
+    refute has_element?(view, "#knowledge-selected-count")
+    assert_selection_actions(view, [])
+    view |> element(".knowledge-tile input[phx-value-path='docs']") |> render_click()
+    assert_selection_actions(view, ~w(rename move copy delete clear))
+    view |> element("[phx-click=finder_clear]") |> render_click()
+    assert_selection_actions(view, [])
+    view |> element("#knowledge-select-page") |> render_click()
+    assert_selection_actions(view, ~w(move copy delete clear))
+
+    assert has_element?(
+             view,
+             ".knowledge-icon-pagination #knowledge-selected-count",
+             "10 selected"
+           )
+
+    assert has_element?(view, ".knowledge-tile.is-selected .knowledge-folder-icon")
+  end
+
+  @tag :external
+  test "DataGrid row actions edit, rename, move and confirm deletion for just that file", %{
+    conn: conn
+  } do
+    id = configure_real_bundle()
+    upload(id, "first.md", "# First")
+    upload(id, "second.md", "# Second")
+    upload(id, "to/keep.md", "# Keep")
+    upload(id, "image.png", <<0, 1, 2>>)
+    {:ok, view, _} = live(authenticate(conn), ~p"/gao_knowledge?#{%{bundle: id, directory: ""}}")
+
+    action = fn path, op ->
+      "#knowledge-files tbody .data-grid-actions-cell button[phx-value-path='#{path}'][phx-value-action='#{op}']"
+    end
+
+    assert has_element?(view, "#knowledge-files thead .data-grid-actions-cell", "Actions")
+    assert has_element?(view, action.("image.png", "edit") <> "[disabled]")
+    render_click(view, "finder_row_action", %{action: "delete", path: "to/keep.md"})
+    refute has_element?(view, "#knowledge-file-operation")
+    view |> element(action.("first.md", "edit")) |> render_click()
+    assert_directory_patch(view, %{path: "first.md"})
+    assert_markdown_input(view, "knowledge-editor", "knowledge-editor-body", "# First")
+    view |> form("#knowledge-editor") |> render_submit(%{body: "# Revised"})
+    assert {:ok, %{bytes: "# Revised"}} = Files.download(id, "first.md")
+    view |> element("#knowledge-back-folder") |> render_click()
+
+    view |> element("#knowledge-select-page") |> render_click()
+    view |> element(action.("second.md", "rename")) |> render_click()
+    assert has_element?(view, "#knowledge-file-operation input[value='second.md']")
+    view |> form("#knowledge-file-operation", destination: "renamed.md") |> render_submit()
+    render_async(view, 5_000)
+    assert {:ok, %{bytes: "# Second"}} = Files.download(id, "renamed.md")
+    assert {:error, :not_found} = Files.download(id, "second.md")
+
+    view |> element(action.("renamed.md", "move")) |> render_click()
+    view |> form("#knowledge-file-operation", destination: "to") |> render_submit()
+    render_async(view, 5_000)
+    assert {:ok, %{bytes: "# Second"}} = Files.download(id, "to/renamed.md")
+
+    view |> element("#knowledge-select-page") |> render_click()
+    view |> element(action.("first.md", "delete")) |> render_click()
+    assert has_element?(view, "#knowledge-file-operation", "first.md")
+    assert {:ok, _} = Files.download(id, "first.md")
+    view |> element("#knowledge-file-operation [phx-click=finder_cancel]") |> render_click()
+    assert has_element?(view, "#knowledge-selected-count", "2 selected")
+    assert has_element?(view, "#knowledge-select-page[checked]")
+    assert {:ok, _} = Files.download(id, "first.md")
+    view |> element(action.("first.md", "delete")) |> render_click()
+    view |> form("#knowledge-file-operation") |> render_submit()
+    render_async(view, 5_000)
+    assert {:error, :not_found} = Files.download(id, "first.md")
+    assert {:ok, %{bytes: <<0, 1, 2>>}} = Files.download(id, "image.png")
+    assert {:ok, %{bytes: "# Keep"}} = Files.download(id, "to/keep.md")
+  end
+
+  @tag :external
   test "Finder selects rows, confirms a drag move, renames and reports stale batches", %{
     conn: conn
   } do
@@ -942,7 +1223,68 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
   end
 
   @tag :external
-  test "the Files view runs an explicitly configured S3 backup independently of the browser", %{
+  test "file toolbars own creation and upload and settings returns to the same location", %{
+    conn: conn
+  } do
+    id = configure_real_bundle()
+    configure_bundles(Map.put(Bundle.settings(), :backup_bucket, ""))
+    upload(id, "docs/guide.md", "Guide")
+    conn = authenticate(conn)
+
+    for view_params <- [%{}, %{view: "files"}] do
+      params = Map.merge(%{bundle: id, directory: "docs", page_size: 25}, view_params)
+      {:ok, view, _} = live(conn, ~p"/gao_knowledge?#{params}")
+
+      refute has_element?(
+               view,
+               ".knowledge-mast #knowledge-new-action, .knowledge-mast #knowledge-upload-action"
+             )
+
+      refute has_element?(view, "#knowledge-backups, #knowledge-backup-panel, [phx-click=backup]")
+
+      for action <- ~w(new upload) do
+        assert has_element?(
+                 view,
+                 ".data-grid-toolbar-actions #knowledge-#{action}-action:not([disabled]) svg"
+               )
+      end
+
+      assert has_element?(
+               view,
+               ".knowledge-mast #knowledge-settings[href^='/gao_knowledge/settings']"
+             )
+
+      {:ok, settings, _} =
+        view |> element("#knowledge-settings") |> render_click() |> follow_redirect(conn)
+
+      assert has_element?(settings, "#knowledge-backup-panel", "S3 backup")
+      assert has_element?(settings, "#knowledge-backup-panel", id)
+      assert has_element?(settings, "#knowledge-backup-panel", "backup_bucket")
+      assert has_element?(settings, "#knowledge-backup-start[disabled]")
+      assert has_element?(settings, "#knowledge-backup-verify[disabled]")
+      refute has_element?(settings, "#knowledge-browser")
+      render_click(settings, "backup", %{action: "export"})
+      assert %{state: :idle} = GSMLG.GaoKnowledge.Backup.Job.status(id)
+
+      {:ok, back, _} =
+        settings |> element("#knowledge-settings-back") |> render_click() |> follow_redirect(conn)
+
+      assert has_element?(back, "#knowledge-files a", "guide.md")
+
+      assert has_element?(
+               back,
+               "#knowledge-directory-pagination-size option[value='25'][selected]"
+             )
+
+      assert has_element?(
+               back,
+               if(view_params == %{}, do: "#knowledge-file-list", else: "#knowledge-finder")
+             )
+    end
+  end
+
+  @tag :external
+  test "settings runs an explicitly configured S3 backup independently of the browser", %{
     conn: conn
   } do
     alias ExStorageService.IAM
@@ -984,12 +1326,18 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     conn = authenticate(conn)
     url = ~p"/gao_knowledge?#{%{bundle: id, view: "files"}}"
     {:ok, view, _} = live(conn, url)
-    view |> element("#knowledge-backups") |> render_click()
-    view |> element("#knowledge-backup-start") |> render_click()
-    GenServer.stop(view.pid)
+    refute has_element?(view, "#knowledge-backups, #knowledge-backup-panel")
+    render_click(view, "backup", %{action: "export"})
+    assert %{state: :idle} = Job.status(id)
+
+    {:ok, settings_view, _} =
+      view |> element("#knowledge-settings") |> render_click() |> follow_redirect(conn)
+
+    assert has_element?(settings_view, "#knowledge-backup-panel", "s3://#{bucket}/private")
+    settings_view |> element("#knowledge-backup-start") |> render_click()
+    GenServer.stop(settings_view.pid)
     assert %{state: :completed, report: %{id: manifest, files: 1}} = await_backup(id)
-    {:ok, next, _} = live(conn, url)
-    next |> element("#knowledge-backups") |> render_click()
+    {:ok, next, _} = live(conn, ~p"/gao_knowledge/settings?#{%{bundle: id}}")
     assert has_element?(next, "#knowledge-backup-id", manifest)
     next |> element("#knowledge-backup-verify") |> render_click()
     assert %{state: :verified, report: %{id: ^manifest}} = await_backup(id)
@@ -1013,13 +1361,18 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     end)
   end
 
-  defp configure_real_bundle do
+  defp configure_real_bundle(opts \\ []) do
     assert %{enabled: true} = settings = Bundle.settings()
     :ok = :sys.suspend(Reconciler)
     on_exit(fn -> :sys.resume(Reconciler) end)
     id = "admin-test-#{Ecto.UUID.generate()}"
     :ok = ExStorageService.Metadata.create_bucket(id)
-    assert :ok = ExStorageService.Metadata.FilesystemNamespace.enable(id, directories: ["files"])
+
+    if Keyword.get(opts, :writable, true) do
+      assert :ok =
+               ExStorageService.Metadata.FilesystemNamespace.enable(id, directories: ["files"])
+    end
+
     configure_bundles(Map.put(settings, :bundles, [%{id: id, bucket: id, prefix: "files/"}]))
     id
   end
@@ -1039,6 +1392,35 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     for n <- 1..count do
       name = "folder-" <> String.pad_leading(Integer.to_string(n), 2, "0")
       upload(id, name <> "/file.md", "File")
+    end
+  end
+
+  defp folder_menu_items(view, path) do
+    view
+    |> render()
+    |> Floki.parse_document!()
+    |> Floki.find("#knowledge-sidebar [data-folder-path='/#{path}'] [role=menuitem]")
+    |> Enum.map(&String.trim(Floki.text(&1)))
+  end
+
+  defp open_folder_action(view, path, action) do
+    view
+    |> element("#knowledge-sidebar [data-folder-path='/#{path}'] [phx-value-action='#{action}']")
+    |> render_click()
+
+    assert has_element?(view, "#knowledge-folder-form")
+  end
+
+  defp apply_folder_action(view, params) do
+    view |> form("#knowledge-folder-form", params) |> render_submit()
+    render_async(view, 5_000)
+  end
+
+  defp assert_selection_actions(view, enabled) do
+    for action <- ~w(rename move copy delete history clear) do
+      button = if action == "clear", do: "[phx-click=finder_clear]", else: "#knowledge-" <> action
+      state = if action in enabled, do: ":not([disabled])", else: "[disabled]"
+      assert has_element?(view, ".data-grid-toolbar-actions " <> button <> state <> " svg")
     end
   end
 

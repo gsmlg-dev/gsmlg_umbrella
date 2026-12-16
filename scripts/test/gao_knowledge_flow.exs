@@ -110,6 +110,36 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     %{source: source, destination: destination}
   end
 
+  test "tag browsing uses live OKF tags and migrated label names and values", ctx do
+    id = ctx.source.id
+    put(ctx, "native.md", "---\ntype: Note\ntags: [computer_science, design]\n---\nNative")
+    put(ctx, "scalar.md", "---\ntype: Note\ntags: design\n---\nScalar")
+
+    put(
+      ctx,
+      "imported.md",
+      "---\ntype: Note\nx-gsmlg-labels: [{key: computer_science, value: math}]\n---\nImported"
+    )
+
+    scan(id)
+    search = fn tag -> Projections.search_page(id, %{term: "", type: "", tag: tag}, 1, 10) end
+
+    assert {:ok, %{total: 2, results: [%{path: "imported.md"}, %{path: "native.md"}]}} =
+             search.("computer_science")
+
+    assert {:ok, %{total: 1, results: [%{path: "imported.md"}]}} = search.("math")
+    assert {:ok, %{total: 2}} = search.("design")
+    assert {:ok, %{total: 0}} = search.("Computer_Science")
+    assert Projections.tag_names(id) == ["computer_science", "design"]
+    assert Projections.tag_names(ctx.destination.id) == []
+
+    :ok = Files.delete(id, "imported.md")
+    :ok = Files.delete(id, "native.md")
+    scan(id)
+    assert {:ok, %{total: 0}} = search.("computer_science")
+    assert Projections.tag_names(id) == ["design"]
+  end
+
   test "network writes, complete scans, local search and archive round-trip", ctx do
     bytes = "---\r\ntype: Example\r\nx-extra: {nested: preserve}\r\n---\r\ntest corpus 字"
     put(ctx, "concept.md", bytes)

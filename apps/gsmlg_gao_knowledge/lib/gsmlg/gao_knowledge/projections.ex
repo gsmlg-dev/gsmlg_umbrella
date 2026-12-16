@@ -86,15 +86,48 @@ defmodule GSMLG.GaoKnowledge.Projections do
 
   def search_page(_, _, _, _), do: {:error, :invalid_query}
 
+  @doc "Suggest OKF tags and migrated label names without listing arbitrary label values."
+  def tag_names(bundle) do
+    case Bundle.backend_identity(bundle) do
+      nil ->
+        []
+
+      backend_id ->
+        bundle
+        |> searchable_files(backend_id)
+        |> select(
+          [f],
+          fragment(
+            """
+            jsonb_array_elements(
+              jsonb_path_query_array(?, '$.tags[*]') ||
+              jsonb_path_query_array(?, '$."x-gsmlg-labels"[*].key')
+            )
+            """,
+            f.metadata,
+            f.metadata
+          )
+        )
+        |> distinct(true)
+        |> Repo.all()
+        |> Enum.filter(&(valid_filter?(&1) and &1 != ""))
+        |> Enum.sort()
+    end
+  end
+
+  defp searchable_files(bundle, backend_id) do
+    from(f in File,
+      where: f.bundle == ^bundle and f.backend_id == ^backend_id and not f.deleted,
+      where: f.kind in ["concept", "markdown"]
+    )
+  end
+
   defp search_query(bundle, term, type, tag) do
     with true <- Enum.all?([term, type, tag], &valid_filter?/1),
          true <- term != "" or type != "" or tag != "",
          backend_id when is_binary(backend_id) <- Bundle.backend_identity(bundle) do
       query =
-        from(f in File,
-          where: f.bundle == ^bundle and f.backend_id == ^backend_id and not f.deleted,
-          where: f.kind in ["concept", "markdown"]
-        )
+        searchable_files(bundle, backend_id)
         |> filter_text(term)
         |> filter_type(type)
         |> filter_tag(tag)
@@ -130,14 +163,16 @@ defmodule GSMLG.GaoKnowledge.Projections do
 
   defp filter_tag(query, tag) do
     tags = %{"tags" => [tag]}
-    labels = %{"x-gsmlg-labels" => [%{"value" => tag}]}
+    label_name = %{"x-gsmlg-labels" => [%{"key" => tag}]}
+    label_value = %{"x-gsmlg-labels" => [%{"value" => tag}]}
 
     where(
       query,
       [f],
       f.metadata["tags"] == ^tag or
         fragment("? @> ?", f.metadata, type(^tags, :map)) or
-        fragment("? @> ?", f.metadata, type(^labels, :map))
+        fragment("? @> ?", f.metadata, type(^label_name, :map)) or
+        fragment("? @> ?", f.metadata, type(^label_value, :map))
     )
   end
 

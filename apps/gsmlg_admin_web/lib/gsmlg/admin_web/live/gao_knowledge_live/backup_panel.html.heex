@@ -1,22 +1,35 @@
 <section
   id="knowledge-backup-panel"
-  class="knowledge-selection grid gap-3"
-  aria-label={gettext("S3 backup")}
+  class="knowledge-paper mt-5 grid gap-5"
+  aria-labelledby="knowledge-backup-heading"
 >
-  <div class="knowledge-actions">
-    <strong>{gettext("S3 backup")}</strong>
-    <code :if={match?({:ok, _}, @target)} class="break-all text-sm">s3://{elem(@target, 1)}</code>
-    <button type="button" class="btn btn-ghost btn-sm ms-auto" phx-click="toggle_backup">{gettext(
-      "Close"
-    )}</button>
-  </div>
-  <p :if={@target == {:error, :backup_not_configured}} class="text-sm">
+  <header class="knowledge-actions">
+    <.dm_mdi name="cloud-upload-outline" class="size-6 text-primary" />
+    <h2 id="knowledge-backup-heading" class="text-lg font-semibold">{gettext("S3 backup")}</h2>
+    <span :if={@target == {:error, :backup_not_configured}} class="badge badge-outline">
+      {gettext("Not configured")}
+    </span>
+  </header>
+  <dl class="grid gap-4 sm:grid-cols-2 rounded-lg bg-surface-container-low p-4 text-sm">
+    <div class="grid gap-1">
+      <dt class="text-on-surface-variant">{gettext("Source library")}</dt>
+      <dd class="font-semibold break-all">{@bundle}</dd>
+    </div>
+    <div class="grid gap-1">
+      <dt class="text-on-surface-variant">{gettext("Backup destination")}</dt>
+      <dd>
+        <code :if={match?({:ok, _}, @target)} class="break-all">s3://{elem(@target, 1)}</code>
+        <span :if={@target == {:error, :backup_not_configured}}>{gettext("No bucket configured")}</span>
+        <span :if={@target == {:error, :invalid_backup_credentials}} class="text-error">
+          {gettext("The dedicated S3 backup credentials are missing or invalid.")}
+        </span>
+      </dd>
+    </div>
+  </dl>
+  <p :if={@target == {:error, :backup_not_configured}} class="text-sm text-on-surface-variant">
     {gettext(
-      "Configure a separate backup_bucket and backup credentials in the Gao Knowledge settings to enable S3 backups."
+      "Set backup_bucket in [gao_knowledge] to a separate S3 bucket. Supply dedicated backup credentials and restart the service."
     )}
-  </p>
-  <p :if={@target == {:error, :invalid_backup_credentials}} class="text-sm text-error">
-    {gettext("The dedicated S3 backup credentials are missing or invalid.")}
   </p>
   <div :if={match?({:ok, _}, @target)} class="grid gap-3">
     <p
@@ -43,31 +56,32 @@
       )}</span>
       <code class="break-all select-all" id="knowledge-backup-id">{@job.report.id}</code>
     </div>
-    <div class="knowledge-actions">
-      <button
-        id="knowledge-backup-start"
-        class="btn btn-sm btn-primary"
-        type="button"
-        phx-click="backup"
-        phx-value-action="export"
-        disabled={@job.state == :running}
-      >
-        {gettext("Back up to S3")}
-      </button>
-      <button
-        :if={@job.report}
-        id="knowledge-backup-verify"
-        class="btn btn-sm btn-outline"
-        type="button"
-        phx-click="backup"
-        phx-value-action="verify"
-        disabled={@job.state == :running}
-      >
-        {gettext("Verify backup")}
-      </button>
-      <span class="text-xs text-on-surface-variant">{gettext(
-        "The task continues if you close this page."
-      )}</span>
-    </div>
+  </div>
+  <div class="knowledge-actions">
+    <button
+      id="knowledge-backup-start"
+      class="btn btn-sm btn-primary"
+      type="button"
+      phx-click="backup"
+      phx-value-action="export"
+      disabled={!match?({:ok, _}, @target) || @job.state == :running}
+    >
+      <.dm_mdi name="cloud-upload-outline" class="size-4" />
+      {gettext("Back up to S3")}
+    </button>
+    <button
+      id="knowledge-backup-verify"
+      class="btn btn-sm btn-outline"
+      type="button"
+      phx-click="backup"
+      phx-value-action="verify"
+      disabled={!match?({:ok, _}, @target) || !@job.report || @job.state == :running}
+    >
+      <.dm_mdi name="check-circle-outline" class="size-4" />
+      {gettext("Verify backup")}
+    </button>
+    <span :if={match?({:ok, _}, @target)} class="text-xs text-on-surface-variant">
+      {gettext("The task continues if you close this page.")}
+    </span>
   </div>
 </section>

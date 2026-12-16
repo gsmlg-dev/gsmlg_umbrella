@@ -1,0 +1,60 @@
+<div
+  class="knowledge-folder-row"
+  data-folder-path={"/" <> @path}
+  style={"--level: #{min(@level, 5)}"}
+>
+  <.link
+    patch={@url}
+    data-drop-path={@path}
+    aria-current={if @current?, do: "location"}
+    title={@name}
+  >
+    <.dm_mdi name={if @open?, do: "folder-open-outline", else: "folder"} class="size-5 shrink-0" />
+    <span>{@name}</span>
+  </.link>
+  <% id = folder_menu_id(@path) %>
+  <.dm_dropdown
+    id={id}
+    class="knowledge-folder-actions"
+    dropdown_class="knowledge-folder-menu popover-start"
+  >
+    <:trigger class="knowledge-folder-trigger">
+      <span class="sr-only">{gettext("Directory actions for %{path}", path: "/" <> @path)}</span>
+      <.dm_mdi name="dots-horizontal" class="size-5" aria-hidden="true" />
+    </:trigger>
+    <:content>
+      <button
+        :for={action <- folder_actions(@path, @writable?)}
+        type="button"
+        role="menuitem"
+        class="popover-menu-item"
+        phx-click="folder_action"
+        phx-value-action={action}
+        phx-value-path={@path}
+      >
+        {folder_label(action)}
+      </button>
+      <button
+        id={id <> "-copy"}
+        type="button"
+        role="menuitem"
+        class="popover-menu-item"
+        phx-hook="Clipboard"
+        data-clipboard-text={"/" <> @path}
+      >
+        <span data-clipboard-feedback aria-live="polite">{gettext("Copy full path")}</span>
+      </button>
+      <button
+        :if={@writable? && @path != ""}
+        type="button"
+        role="menuitem"
+        class="popover-menu-item text-error"
+        phx-click="folder_action"
+        phx-value-action="delete"
+        phx-value-path={@path}
+      >
+        {folder_label("delete")}
+      </button>
+    </:content>
+  </.dm_dropdown>
+</div>

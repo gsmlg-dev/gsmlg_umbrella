@@ -1,83 +1,85 @@
-<section :if={@selection != []} class="knowledge-selection" aria-label={gettext("Selected items")}>
-  <div class="knowledge-actions">
-    <strong class="text-sm" role="status">
-      {if length(@selection) == 1,
-        do: Path.basename(hd(@selection)),
-        else: gettext("%{n} selected", n: length(@selection))}
-    </strong>
-    <button
-      :for={action <- ~w(rename move copy delete)}
-      :if={action != "rename" || length(@selection) == 1}
-      id={"knowledge-" <> action}
-      type="button"
-      class={["btn btn-sm btn-ghost", action == "delete" && "text-error"]}
-      phx-click="finder_action"
-      phx-value-action={action}
-      disabled={@busy}
-    >
-      {action_label(action)}
-    </button>
-    <button
-      :if={length(@selection) == 1 && hd(@selection) in @page.files}
-      id="knowledge-history"
-      type="button"
-      class="btn btn-ghost btn-sm"
-      phx-click="finder_action"
-      phx-value-action="history"
-      disabled={@busy}
-    >
-      <.dm_mdi name="history" class="size-4" />{gettext("Version history")}
-    </button>
-    <button
-      class="btn btn-ghost btn-sm ms-auto"
-      type="button"
-      phx-click="finder_cancel"
-      disabled={@busy}
-    >
-      {gettext("Clear selection")}
-    </button>
-  </div>
-  <form
-    :if={@operation in ["rename", "move", "copy", "delete"]}
-    id="knowledge-file-operation"
-    class="mt-3 grid gap-2"
-    phx-submit="finder_apply"
-  >
-    <p :if={@operation == "delete"} class="text-sm text-error">
-      {gettext(
-        "Delete the selected items and all visible files in selected folders? This cannot be undone here."
-      )}
-    </p>
-    <p :if={@operation != "delete"} class="text-sm text-on-surface-variant">
-      {gettext(
-        "Links are not rewritten. Select a supporting folder separately to include its files."
-      )}
-    </p>
-    <div class="knowledge-actions">
+<.dm_modal
+  :if={@operation}
+  id="knowledge-file-dialog"
+  size="sm"
+  hide_close
+  phx-hook="KnowledgeFolderDialog"
+  data-cancel-event="finder_cancel"
+  aria-busy={to_string(@busy)}
+>
+  <:title>{action_label(@operation.action)}</:title>
+  <:body>
+    <form id="knowledge-file-operation" class="grid gap-4" phx-submit="finder_apply">
+      <p class="text-sm break-all">
+        <span :if={length(@operation.paths) == 1} class="whitespace-pre-wrap">{Path.basename(
+          hd(@operation.paths)
+        )}</span>
+        <span :if={length(@operation.paths) > 1}>{gettext("%{n} selected",
+          n: length(@operation.paths)
+        )}</span>
+      </p>
       <.dm_input
-        :if={@operation != "delete"}
-        id={"knowledge-destination-" <> @operation}
+        :if={@operation.action != "delete"}
+        id={"knowledge-destination-" <> @operation.action}
         name="destination"
         label={
-          if @operation == "rename",
+          if @operation.action == "rename",
             do: gettext("New name"),
             else: gettext("Destination folder from root")
         }
-        placeholder={if @operation != "rename", do: gettext("Leave blank for root")}
-        field_class="flex-1 min-w-0"
-        value={@destination}
-        required={@operation == "rename"}
-      />
-      <button
-        type="submit"
-        class={["btn btn-sm", if(@operation == "delete", do: "btn-error", else: "btn-primary")]}
+        placeholder={if @operation.action != "rename", do: gettext("Leave blank for root")}
+        value={@operation.destination}
+        required={@operation.action == "rename"}
         disabled={@busy}
-      >
-        {action_label(@operation)}
-      </button>
-    </div>
-  </form>
-  <div :if={@history} class="mt-3 grid gap-3">
+        autocomplete="off"
+        autofocus
+      />
+      <p :if={@operation.action == "delete"} class="text-sm text-error">
+        {gettext(
+          "Delete these items? This includes all visible files inside any selected folders. This cannot be undone here."
+        )}
+      </p>
+      <p :if={@operation.action != "delete"} class="text-sm text-on-surface-variant">
+        {gettext(
+          "Links are not rewritten. Select a supporting folder separately to include its files."
+        )}
+      </p>
+      <div class="flex justify-end gap-2">
+        <.dm_btn
+          type="button"
+          variant="outline"
+          phx-click="finder_cancel"
+          disabled={@busy}
+          autofocus={@operation.action == "delete"}
+        >
+          {gettext("Cancel")}
+        </.dm_btn>
+        <button
+          type="submit"
+          class={["btn", if(@operation.action == "delete", do: "btn-error", else: "btn-primary")]}
+          disabled={@busy}
+        >
+          {if @busy, do: gettext("Working…"), else: action_label(@operation.action)}
+        </button>
+      </div>
+    </form>
+  </:body>
+</.dm_modal>
+<section :if={@history} class="knowledge-selection" aria-label={gettext("Version history")}>
+  <div class="knowledge-actions">
+    <strong class="text-sm">{Path.basename(hd(@selection))}</strong>
+    <button
+      class="btn btn-ghost btn-sm btn-square ms-auto"
+      type="button"
+      aria-label={gettext("Close")}
+      title={gettext("Close")}
+      phx-click="finder_cancel"
+      disabled={@busy}
+    >
+      <.dm_mdi name="close" class="size-5" />
+    </button>
+  </div>
+  <div class="mt-3 grid gap-3">
     <div :if={@history.state != :enabled} class="knowledge-actions">
       <p class="text-sm">
         {gettext(

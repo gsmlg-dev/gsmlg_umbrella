@@ -1,5 +1,16 @@
 <Layouts.app flash={@flash} page_title={@page_title} active_menu="gao_knowledge_files">
-  <div class="knowledge-workspace" id="knowledge-finder-actions" phx-hook="KnowledgeFinder">
+  <div
+    class="knowledge-workspace"
+    id="knowledge-finder-actions"
+    phx-hook="KnowledgeFinder"
+    data-file-page={
+      @bundle && @panel == :browse && directory_url(@bundle, @directory, @page_size, @view, @page)
+    }
+    data-folder-page={
+      @bundle && @view == :split &&
+        directory_url(@bundle, @directory, @folder_size, :split, @folder_page)
+    }
+  >
     <header class="knowledge-mast">
       <div class="knowledge-identity">
         <span class="knowledge-mark" aria-hidden="true"><.dm_mdi name="bookshelf" class="size-9" /></span>
@@ -24,29 +35,15 @@
             {gettext("Icon view")}
           </.link>
         </nav>
-        <div
-          :if={@writable? && match?({:ok, _}, @listing) && is_nil(@pending_edit)}
-          class="knowledge-actions"
+        <.link
+          id="knowledge-settings"
+          navigate={settings_url(@bundle, @directory, @path, @page_size, @page, @view)}
+          class="btn btn-square btn-outline"
+          title={gettext("Gao Knowledge settings")}
+          aria-label={gettext("Gao Knowledge settings")}
         >
-          <.dm_btn
-            id="knowledge-new-action"
-            type="button"
-            variant="primary"
-            phx-click="panel"
-            phx-value-panel="new"
-          >
-            <.dm_mdi name="plus" class="size-4" />{gettext("New document")}
-          </.dm_btn>
-          <.dm_btn
-            id="knowledge-upload-action"
-            type="button"
-            variant="outline"
-            phx-click="panel"
-            phx-value-panel="upload"
-          >
-            <.dm_mdi name="upload-outline" class="size-4" />{gettext("Upload file")}
-          </.dm_btn>
-        </div>
+          <.dm_mdi name="cog-outline" class="size-5" />
+        </.link>
       </div>
     </header>
     <section
@@ -96,6 +93,7 @@
         bundle={@bundle}
         view={@view}
         search={@search}
+        tag_names={@tag_names}
         search_results={@search_results}
         search_size={@search_size}
         page_size={@page_size}
@@ -115,9 +113,15 @@
         bundle={@bundle}
         directory={@directory}
         listing={@folder_listing}
+        has_children?={Folders.has_children?(@folder_listing, @listing)}
         page_size={@page_size}
         page_sizes={@page_sizes}
+        writable?={
+          @writable? && !@file_busy? && @panel in [:browse, :read] &&
+            match?({:ok, _}, @folder_listing)
+        }
       />
+      <Folders.folder_dialog :if={@folder_action} folder={@folder_action} busy={@file_busy?} />
       <div class="knowledge-content">
         <p :if={@unknown_bundle?} role="status" class="knowledge-paper">
           {gettext("Choose a configured library.")}
@@ -126,14 +130,11 @@
           {error_message(@file_error)}
         </p>
         <div :if={@bundle && @panel == :browse} id="knowledge-browser">
-          <.backup_panel :if={@backup_open?} target={@backup_target} job={@backup_job} />
           <Finder.finder_controls
             :if={@writable? && match?({:ok, _}, @listing)}
             selection={@selection}
             operation={@operation}
-            destination={@destination}
             history={@history}
-            page={elem(@listing, 1)}
             busy={@file_busy?}
           />
           <.folder_browser
@@ -150,8 +151,6 @@
             titles={@titles}
             file_busy?={@file_busy?}
             compact_files?={@compact_files?}
-            backup_open?={@backup_open?}
-            backup_job={@backup_job}
           />
           <p :if={!@writable?} class="mt-3 text-sm text-on-surface-variant">
             {gettext("Library unavailable for writing")}

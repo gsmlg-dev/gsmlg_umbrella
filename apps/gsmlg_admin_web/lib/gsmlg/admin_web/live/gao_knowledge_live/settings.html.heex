@@ -1,0 +1,36 @@
+<Layouts.app flash={@flash} page_title={@page_title} active_menu="gao_knowledge_files">
+  <div id="knowledge-settings-page" class="knowledge-workspace">
+    <header class="knowledge-mast">
+      <div class="knowledge-identity">
+        <span class="knowledge-mark shrink-0" aria-hidden="true">
+          <.dm_mdi name="cog-outline" class="size-7" />
+        </span>
+        <h1>{@page_title}</h1>
+      </div>
+      <.link id="knowledge-settings-back" navigate={@back_url} class="btn btn-ghost btn-sm">
+        <.dm_mdi name="arrow-left" class="size-4" />
+        {gettext("Back to library")}
+      </.link>
+    </header>
+    <nav
+      :if={length(@bundles) > 1 || (!@bundle && @bundles != [])}
+      class="knowledge-libraries mt-4"
+      aria-label={gettext("Knowledge bundles")}
+    >
+      <.link
+        :for={id <- @bundles}
+        patch={~p"/gao_knowledge/settings?#{%{bundle: id}}"}
+        class="btn btn-sm btn-ghost"
+        aria-current={if @bundle == id, do: "true"}
+      >
+        {id}
+      </.link>
+    </nav>
+    <p :if={!@bundle} class="knowledge-paper mt-5" role="status">
+      {if @bundles == [],
+        do: gettext("Connect a knowledge library to enable backups."),
+        else: gettext("Choose a configured library.")}
+    </p>
+    <.backup_panel :if={@bundle} bundle={@bundle} target={@backup_target} job={@backup_job} />
+  </div>
+</Layouts.app>

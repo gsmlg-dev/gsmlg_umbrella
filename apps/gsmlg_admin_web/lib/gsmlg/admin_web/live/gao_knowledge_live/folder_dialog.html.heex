@@ -1,0 +1,60 @@
+<.dm_modal
+  id="knowledge-folder-dialog"
+  size="sm"
+  hide_close
+  phx-hook="KnowledgeFolderDialog"
+  data-trigger={folder_menu_id(@folder.path) <> "-popover-trigger"}
+  aria-busy={to_string(@busy)}
+>
+  <:title>{folder_label(@folder.action)}</:title>
+  <:body>
+    <form id="knowledge-folder-form" phx-submit="folder_apply" class="grid gap-4">
+      <p class="text-sm break-all text-on-surface-variant">
+        <span class="whitespace-pre-wrap">{"/" <> @folder.path}</span>
+      </p>
+      <.dm_input
+        :if={@folder.action != "delete"}
+        id="knowledge-folder-destination"
+        name="destination"
+        label={folder_input_label(@folder.action)}
+        value={@folder.destination}
+        placeholder={if @folder.action == "move", do: gettext("Leave blank for root")}
+        required={@folder.action != "move"}
+        disabled={@busy}
+        autocomplete="off"
+        autofocus
+      />
+      <p :if={@folder.action == "create"} class="text-sm text-on-surface-variant">
+        {gettext("The new directory will contain an empty index.md.")}
+      </p>
+      <p :if={@folder.action in ["rename", "move"]} class="text-sm text-on-surface-variant">
+        {gettext("All visible files and subdirectories will move. Links will stay unchanged.")}
+      </p>
+      <p :if={@folder.action == "delete"} class="text-sm">
+        {gettext(
+          "Delete this directory and all its visible contents? This cannot be undone here."
+        )}
+      </p>
+      <p :if={@folder.error} role="alert" class="text-sm text-error">{@folder.error}</p>
+      <div class="flex justify-end gap-2">
+        <.dm_btn
+          id="knowledge-folder-cancel"
+          type="button"
+          variant="outline"
+          phx-click="folder_cancel"
+          disabled={@busy}
+          autofocus={@folder.action == "delete"}
+        >
+          {gettext("Cancel")}
+        </.dm_btn>
+        <button
+          type="submit"
+          class={["btn", if(@folder.action == "delete", do: "btn-error", else: "btn-primary")]}
+          disabled={@busy}
+        >
+          {if @busy, do: gettext("Working…"), else: folder_submit_label(@folder.action)}
+        </button>
+      </div>
+    </form>
+  </:body>
+</.dm_modal>

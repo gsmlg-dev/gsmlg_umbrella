@@ -1,4 +1,4 @@
-import KnowledgeFinder from "./hooks/knowledge_finder";
+import KnowledgeFinder, { KnowledgeFolderDialog } from "./hooks/knowledge_finder";
 import KnowledgeDraft, { clearSavedDraft } from "./hooks/knowledge_draft";
 import KnowledgeYaml from "./hooks/knowledge_yaml";
 import TerminalHook from "./hooks/terminal_hook";
@@ -75,6 +75,7 @@ window.addEventListener("phx:knowledge-draft-saved", ({ detail }) => clearSavedD
 export const hooks = {
   KnowledgeDraft,
   KnowledgeFinder,
+  KnowledgeFolderDialog,
   KnowledgeYaml,
   Terminal: TerminalHook,
   Clipboard: ClipboardHook,

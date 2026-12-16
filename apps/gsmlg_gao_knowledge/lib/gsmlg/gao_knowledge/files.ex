@@ -84,6 +84,23 @@ defmodule GSMLG.GaoKnowledge.Files do
 
   def upload(_bundle, _path, _bytes, _mime), do: {:error, :limit_exceeded}
 
+  @doc "Creates a new implicit directory with an empty, create-only OKF index."
+  def create_directory(id, snapshot, path) do
+    with {:ok, bundle} <- Bundle.capture(id),
+         {:ok, key} <- Bundle.key(bundle, path),
+         {:ok, index} <- Bundle.key(bundle, path <> "/index.md"),
+         {:ok, {generation, _} = revision} <- EmbeddedESS.listing_revision(bundle.backend),
+         true <- snapshot(bundle, revision) == snapshot,
+         {:ok, %{keys: []}} <- EmbeddedESS.list_page(bundle.backend, key <> "/", nil, 1),
+         {:ok, ^revision} <- EmbeddedESS.listing_revision(bundle.backend) do
+      create(bundle.backend, generation, index, "", "text/markdown")
+    else
+      {:ok, %{keys: [_ | _]}} -> {:error, :destination_exists}
+      {:error, _} = error -> error
+      _ -> {:error, :directory_changed}
+    end
+  end
+
   def copy(bundle_id, source, target) do
     with {:ok, bundle} <- Bundle.capture(bundle_id),
          {:ok, source_key} <- Bundle.key(bundle, source),

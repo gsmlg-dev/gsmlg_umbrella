@@ -23,10 +23,14 @@
         id="knowledge-search-tag"
         name="tag"
         label={gettext("Tag")}
+        list="knowledge-tag-names"
         value={@search.tag}
         field_class="min-w-0"
         maxlength="1024"
       />
+      <datalist id="knowledge-tag-names">
+        <option :for={tag <- @tag_names} value={tag}></option>
+      </datalist>
       <.dm_input
         id="knowledge-search-type"
         name="type"

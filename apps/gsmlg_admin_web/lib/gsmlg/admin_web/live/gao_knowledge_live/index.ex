@@ -4,11 +4,10 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
   import GSMLG.AdminWeb.StorageLive.Helpers, only: [format_size: 1]
 
   alias GSMLG.Accounts.User
-  alias GSMLG.AdminWeb.GaoKnowledgeLive.Finder
+  alias GSMLG.AdminWeb.GaoKnowledgeLive.{Finder, Folders}
   alias GSMLG.GaoKnowledge
 
   alias GSMLG.GaoKnowledge.{
-    Backup,
     Bundle,
     DocumentSource,
     Files,
@@ -26,7 +25,6 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
   @page_sizes [10, 25, 50, 100, 200]
 
   embed_templates("directory_pagination.html")
-  embed_templates("backup_panel.html")
   embed_templates("folder_sidebar.html")
   embed_templates("folder_browser.html")
   embed_templates("browser_toolbar.html")
@@ -36,8 +34,6 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
 
   @impl true
   def mount(_params, _session, %{assigns: %{current_user: %User{}}} = socket) do
-    if connected?(socket), do: Backup.Job.subscribe()
-
     {:ok,
      socket
      |> assign(
@@ -79,7 +75,13 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
       same_directory? && socket.assigns[:path] == path && socket.assigns[:view] == view
 
     size = page_size(params["page_size"])
-    socket = assign(socket, page: positive_integer(params["page"], 1), page_size: size)
+
+    socket =
+      assign(socket,
+        page: positive_integer(params["page"], 1),
+        page_size: size,
+        folder_action: nil
+      )
 
     socket =
       if bundle && socket.assigns[:bundle] == bundle do
@@ -87,6 +89,7 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
       else
         assign(socket,
           search: @empty_search,
+          tag_names: Projections.tag_names(bundle),
           search_results: nil,
           search_size: @default_page_size
         )
@@ -99,9 +102,6 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
        socket
        |> assign(
          bundles: bundles,
-         backup_open?: false,
-         backup_target: nil,
-         backup_job: if(bundle, do: Backup.Job.status(bundle)),
          folder_page: if(same_directory?, do: socket.assigns.folder_page, else: 1),
          folder_size: socket.assigns[:folder_size] || size,
          bundle: bundle,
@@ -117,7 +117,8 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
          pending_edit: nil,
          file_error: if(not is_nil(path) and not valid_path?(path), do: :invalid_path)
        )
-       |> refresh()}
+       |> refresh()
+       |> maybe_edit_on_open()}
     end
   end
 
@@ -145,34 +146,21 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
     {:noreply, patch_directory_page(socket, 1, page_size(size))}
   end
 
-  def handle_event("toggle_backup", _, %{assigns: %{panel: :browse, bundle: bundle}} = socket)
-      when is_binary(bundle) do
-    target =
-      case Backup.target() do
-        {:ok, store} -> {:ok, store.bucket <> "/" <> store.prefix}
-        {:error, _} = error -> error
-      end
-
-    {:noreply,
-     assign(socket,
-       backup_open?: !socket.assigns.backup_open?,
-       backup_target: target,
-       backup_job: Backup.Job.status(bundle)
-     )}
-  end
-
   def handle_event(
-        "backup",
-        %{"action" => action},
-        %{assigns: %{panel: :browse, backup_open?: true, backup_target: {:ok, _}, bundle: id}} =
-          socket
+        "folder_" <> event,
+        params,
+        %{
+          assigns: %{
+            view: :split,
+            folder_listing: {:ok, page},
+            writable?: true,
+            file_busy?: false,
+            panel: panel
+          }
+        } = socket
       )
-      when action in ["export", "verify"] and is_binary(id) do
-    case Backup.Job.run(id, if(action == "export", do: :export, else: :verify)) do
-      {:ok, job} -> {:noreply, assign(socket, backup_job: job)}
-      {:error, :already_running} -> {:noreply, assign(socket, backup_job: Backup.Job.status(id))}
-      _ -> {:noreply, put_flash(socket, :error, gettext("Could not start the backup operation."))}
-    end
+      when panel in [:browse, :read] do
+    {:noreply, Folders.handle(event, params, page, socket)}
   end
 
   def handle_event(
@@ -197,7 +185,13 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
           page
       end
 
-    {:noreply, Finder.handle(event, params, page, socket)}
+    case {event, params} do
+      {"row_action", %{"action" => "edit", "path" => path}} ->
+        {:noreply, open_editor(socket, page, path)}
+
+      _ ->
+        {:noreply, Finder.handle(event, params, page, socket)}
+    end
   end
 
   def handle_event("refresh", _params, %{assigns: %{panel: panel}} = socket)
@@ -209,7 +203,15 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
   def handle_event(
         "panel",
         %{"panel" => panel},
-        %{assigns: %{writable?: true, pending_edit: nil}} = socket
+        %{
+          assigns: %{
+            panel: :browse,
+            listing: {:ok, _},
+            writable?: true,
+            file_busy?: false,
+            pending_edit: nil
+          }
+        } = socket
       )
       when panel in ["new", "upload"] do
     {:noreply,
@@ -242,19 +244,7 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
         _params,
         %{assigns: %{writable?: true, preview: {:ok, preview}, pending_edit: nil}} = socket
       ) do
-    if editable?(preview) do
-      fields = DocumentSource.fields(socket.assigns.path, preview.text)
-
-      {:noreply,
-       assign(socket,
-         panel: :edit,
-         draft: fields.body,
-         frontmatter: fields.frontmatter,
-         split_frontmatter?: fields.split?
-       )}
-    else
-      {:noreply, put_flash(socket, :error, error_message(:limit_exceeded))}
-    end
+    {:noreply, begin_edit(socket, preview)}
   end
 
   def handle_event(event, %{"frontmatter" => value}, socket)
@@ -394,47 +384,22 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   @impl true
-  def handle_info({:knowledge_backup, id, job}, %{assigns: %{bundle: id}} = socket),
-    do: {:noreply, assign(socket, backup_job: job)}
+  def handle_async(:folder_action, result, socket) do
+    socket = assign(socket, :file_busy?, false)
+    %{bundle: bundle, page_size: size, view: view} = socket.assigns
 
-  def handle_info({:knowledge_backup, _, _}, socket), do: {:noreply, socket}
+    case Folders.finish(socket, result) do
+      {:navigate, location, socket} ->
+        {:noreply, push_patch(socket, to: workspace_url(bundle, location, size, 1, view))}
 
-  defp backup_message(%{state: :running, action: :verify, total: nil}),
-    do: gettext("Verifying S3 backup…")
+      {:refresh, socket} when is_binary(bundle) ->
+        {:noreply, list_directory(socket)}
 
-  defp backup_message(%{state: :running, action: :verify, done: n, total: total}),
-    do: gettext("Verifying %{n} of %{total} files", n: n, total: total)
+      {_, socket} ->
+        {:noreply, socket}
+    end
+  end
 
-  defp backup_message(%{state: :running, total: nil}), do: gettext("Reading the library…")
-
-  defp backup_message(%{state: :running, done: n, total: total}),
-    do: gettext("Backing up %{n} of %{total} files", n: n, total: total)
-
-  defp backup_message(%{state: :completed}), do: gettext("Backup completed")
-  defp backup_message(%{state: :verified}), do: gettext("Verified all backup files")
-
-  defp backup_message(%{state: :failed, error: :source_changed}),
-    do: gettext("The library changed. Retry when writes have stopped.")
-
-  defp backup_message(%{state: :failed, error: :checksum_mismatch}),
-    do: gettext("The backup checksum did not match. Check the stored objects.")
-
-  defp backup_message(%{state: :failed, error: {:backup_s3, status}}),
-    do:
-      gettext("S3 returned HTTP %{status}. Check the backup destination and permissions.",
-        status: status
-      )
-
-  defp backup_message(%{state: :failed}),
-    do: gettext("Backup operation failed. Check the source and destination before retrying.")
-
-  defp backup_message(_),
-    do:
-      gettext(
-        "Back up current visible files and their metadata. Avoid editing until the backup finishes."
-      )
-
-  @impl true
   def handle_async(:file_action, result, socket) do
     socket = socket |> assign(:file_busy?, false) |> Finder.finish(result)
     {:noreply, if(socket.assigns.bundle, do: list_directory(socket), else: socket)}
@@ -489,6 +454,7 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
       {gettext("New concepts default to type Note and use the file name as their title.")}
     </p>
     <label for={@id}>{gettext("Markdown")}</label>
+    <%!-- TODO(upstream): duskmoon-dev/duskmoon-web#13 Verify link contrast in Write after automatic theme switching is fixed. --%>
     <.dm_markdown_input
       id={@id}
       name="body"
@@ -711,6 +677,47 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
     Keyword.put(MDEx.Document.default_sanitize_options(), :add_tag_attributes, headers)
   end
 
+  defp open_editor(socket, page, path) do
+    %{bundle: bundle, page_size: size, view: view} = socket.assigns
+
+    if path in page.files do
+      socket
+      |> assign(:edit_on_open, {bundle, path})
+      |> push_patch(to: file_url(bundle, path, size, view, page.page))
+    else
+      socket
+    end
+  end
+
+  defp maybe_edit_on_open(socket) do
+    target = socket.assigns[:edit_on_open]
+    socket = assign(socket, :edit_on_open, nil)
+
+    case socket.assigns do
+      %{bundle: id, path: path, writable?: true, preview: {:ok, preview}}
+      when target == {id, path} ->
+        begin_edit(socket, preview)
+
+      _ ->
+        socket
+    end
+  end
+
+  defp begin_edit(socket, preview) do
+    if editable?(preview) do
+      fields = DocumentSource.fields(socket.assigns.path, preview.text)
+
+      assign(socket,
+        panel: :edit,
+        draft: fields.body,
+        frontmatter: fields.frontmatter,
+        split_frontmatter?: fields.split?
+      )
+    else
+      put_flash(socket, :error, error_message(:limit_exceeded))
+    end
+  end
+
   defp editable?(%{truncated: false, text: text}) when is_binary(text), do: true
   defp editable?(_), do: false
 
@@ -795,12 +802,21 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
   defp split_url(bundle, directory, nil, size), do: directory_url(bundle, directory, size, :split)
   defp split_url(bundle, _directory, path, size), do: file_url(bundle, path, size, :split)
 
-  defp workspace_url(bundle, location, size, page, view) do
+  defp settings_url(nil, _, _, _, _, _), do: ~p"/gao_knowledge/settings"
+
+  defp settings_url(bundle, directory, path, size, page, view) do
+    location = if path, do: %{path: path}, else: %{directory: directory}
+    ~p"/gao_knowledge/settings?#{workspace_params(bundle, location, size, page, view)}"
+  end
+
+  defp workspace_url(bundle, location, size, page, view),
+    do: ~p"/gao_knowledge?#{workspace_params(bundle, location, size, page, view)}"
+
+  defp workspace_params(bundle, location, size, page, view) do
     params = Map.put(location, :bundle, bundle)
     params = if view == :icons, do: Map.put(params, :view, "files"), else: params
     params = if size == @default_page_size, do: params, else: Map.put(params, :page_size, size)
-    params = if page == 1, do: params, else: Map.put(params, :page, page)
-    ~p"/gao_knowledge?#{params}"
+    if page == 1, do: params, else: Map.put(params, :page, page)
   end
 
   defp finder_entries({:ok, page}) do

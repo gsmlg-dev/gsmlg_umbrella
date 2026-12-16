@@ -1,14 +1,18 @@
 <% {:ok, page} = @listing %>
 <span
-  id="knowledge-entry-range"
   class="data-grid-pagination-summary"
   aria-live="polite"
 >
-  {gettext("%{first}–%{last} of %{total}",
-    first: (@page - 1) * @page_size + 1,
-    last: min(@page * @page_size, page.total_entries),
-    total: page.total_entries
-  )}
+  <span id="knowledge-entry-range">
+    {gettext("%{first}–%{last} of %{total}",
+      first: (@page - 1) * @page_size + 1,
+      last: min(@page * @page_size, page.total_entries),
+      total: page.total_entries
+    )}
+  </span>
+  <span :if={@selected_count > 0} id="knowledge-selected-count">
+    {gettext("%{n} selected", n: @selected_count)}
+  </span>
 </span>
 <.dm_pagination_thin
   id="knowledge-directory-pagination"

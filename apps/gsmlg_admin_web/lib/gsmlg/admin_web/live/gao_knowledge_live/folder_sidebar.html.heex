@@ -7,34 +7,31 @@
   <h2 class="knowledge-sidebar-heading">{gettext("Folders")}</h2>
   <% trail = [{gettext("Root"), ""} | breadcrumbs(@directory)] %>
   <nav aria-label={gettext("Folder path")}>
-    <.link
-      :for={
-        {{name, path}, level} <-
-          Enum.with_index(trail)
-      }
-      patch={directory_url(@bundle, path, @page_size, :split)}
-      data-drop-path={path}
-      aria-current={if path == @directory, do: "location"}
-      style={"--level: #{min(level, 5)}"}
-      title={name}
-    >
-      <.dm_mdi name="folder-open-outline" class="size-5 shrink-0" />
-      <span>{name}</span>
-    </.link>
+    <Folders.folder_row
+      :for={{{name, path}, level} <- Enum.with_index(trail)}
+      name={name}
+      path={path}
+      level={level}
+      open?={true}
+      current?={path == @directory}
+      url={directory_url(@bundle, path, @page_size, :split)}
+      writable?={@writable? && (path == "" || @has_children?)}
+    />
   </nav>
   <section id="knowledge-directory" aria-label={gettext("Subfolders")}>
     <%= case @listing do %>
       <% {:ok, page} -> %>
-        <ul style={"--level: #{min(length(trail), 5)}"}>
+        <ul>
           <li :for={path <- page.directories}>
-            <.link
-              data-drop-path={path}
-              patch={directory_url(@bundle, path, @page_size, :split)}
-              title={Path.basename(path)}
-            >
-              <.dm_mdi name="folder" class="size-5 shrink-0" />
-              <span>{Path.basename(path)}</span>
-            </.link>
+            <Folders.folder_row
+              name={Path.basename(path)}
+              path={path}
+              level={length(trail)}
+              open?={false}
+              current?={false}
+              url={directory_url(@bundle, path, @page_size, :split)}
+              writable?={@writable?}
+            />
           </li>
         </ul>
         <p :if={page.total_entries == 0} class="p-3 text-sm text-on-surface-variant">

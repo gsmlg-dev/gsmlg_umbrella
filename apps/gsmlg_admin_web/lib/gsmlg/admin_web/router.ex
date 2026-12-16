@@ -119,6 +119,7 @@ defmodule GSMLG.AdminWeb.Router do
     live("/blogs/:id/translations", BlogLive.TranslationLive.Index, :index)
 
     live("/gao_knowledge", GaoKnowledgeLive.Index, :index)
+    live("/gao_knowledge/settings", GaoKnowledgeLive.Settings, :settings)
     get("/gao_knowledge/download", GaoKnowledgeDownloadController, :show)
 
     live("/users", UserLive.Index, :index)
