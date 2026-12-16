@@ -1069,6 +1069,230 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     assert {:ok, %{bytes: "concurrent"}} = Files.download(id, "doc.md")
   end
 
+  test "S3 backups round-trip a prefixed library including multi-part bytes and portable metadata",
+       ctx do
+    alias GSMLG.GaoKnowledge.Backup
+    store = backup_store(ctx)
+    body = "---\r\ntype: Note\r\ntags: [保留]\r\n---\r\n[asset](index/100%25.bin)"
+    large = :binary.copy(<<0, 1, 254, 255>>, 2_300_000) <> "last"
+    put(ctx, "index.md", "# Catalog")
+    put(ctx, "note % 中.md", body)
+    put(ctx, "empty", "")
+    put(ctx, ".private", "not visible")
+
+    assert {:ok, _} =
+             S3.put_object(ctx.client, ctx.source.bucket, "docs/index/100%.bin", large, %{
+               "ContentType" => "application/x-knowledge",
+               "Metadata" => %{"label" => "portable"},
+               "Tagging" => "category=manual&stage=final",
+               "CacheControl" => "no-cache"
+             })
+
+    assert {:ok, _} = S3.put_object(ctx.client, ctx.source.bucket, "outside", "not in prefix")
+
+    assert {:ok, %{id: id, files: 4, bytes: size}} = Backup.export(ctx.source.id, store)
+    assert size == byte_size(body) + byte_size(large) + 9
+    progress = fn n, total -> send(self(), {:verified, n, total}) end
+    assert {:ok, %{id: ^id, files: 4}} = Backup.verify(store, id, progress)
+    for n <- 0..4, do: assert_receive({:verified, ^n, 4})
+    assert {:ok, %{written: 4, reused: 0}} = Backup.restore(ctx.destination.id, store, id)
+    assert {:ok, %{written: 0, reused: 4}} = Backup.restore(ctx.destination.id, store, id)
+    assert :ok = Files.delete(ctx.destination.id, "index.md")
+    assert {:ok, _} = Files.upload(ctx.destination.id, "extra", "kept", "text/plain")
+    assert {:error, :destination_conflict} = Backup.restore(ctx.destination.id, store, id)
+    assert {:error, :not_found} = Files.download(ctx.destination.id, "index.md")
+    assert {:ok, %{bytes: "kept"}} = Files.download(ctx.destination.id, "extra")
+    assert :ok = Files.delete(ctx.destination.id, "extra")
+    assert {:ok, %{written: 1, reused: 3}} = Backup.restore(ctx.destination.id, store, id)
+    assert {:ok, %{bytes: "# Catalog"}} = Files.download(ctx.destination.id, "index.md")
+    assert {:ok, %{bytes: ^body}} = Files.download(ctx.destination.id, "note % 中.md")
+    assert {:ok, %{bytes: "", size: 0}} = Files.download(ctx.destination.id, "empty")
+
+    assert {:ok,
+            %{
+              bytes: ^large,
+              metadata: %{"label" => "portable"},
+              content_type: "application/x-knowledge",
+              attributes: %{
+                system_headers: [{"cache-control", "no-cache"}],
+                tags: %{"category" => "manual", "stage" => "final"}
+              }
+            }} =
+             Files.download(ctx.destination.id, "index/100%.bin")
+
+    assert {:ok, %{"Contents" => objects}} =
+             S3.list_objects_v2(ctx.client, ctx.destination.bucket)
+
+    assert length(objects) == 4
+
+    put(ctx, "note % 中.md", "second")
+    assert {:ok, %{id: next}} = Backup.export(ctx.source.id, store)
+    refute next == id
+    assert {:ok, %{id: ^id}} = Backup.verify(store, id)
+    assert {:ok, ids} = Backup.list(store)
+    assert Enum.sort(ids) == Enum.sort([id, next])
+    assert {:error, :destination_conflict} = Backup.restore(ctx.destination.id, store, next)
+    assert {:ok, %{bytes: ^body}} = Files.download(ctx.destination.id, "note % 中.md")
+  end
+
+  test "independent S3 snapshots can publish concurrently and share the same verified block",
+       ctx do
+    alias GSMLG.GaoKnowledge.Backup
+    store = backup_store(ctx)
+    bytes = "the same bytes in two bundles"
+    put(ctx, "first.md", bytes)
+    assert {:ok, _} = Files.upload(ctx.destination.id, "other.md", bytes, "text/markdown")
+    parent = self()
+
+    jobs =
+      for id <- [ctx.source.id, ctx.destination.id] do
+        Task.async(fn ->
+          Backup.export(id, store, fn
+            0, 1 ->
+              send(parent, {:ready, self()})
+              assert_receive :start, 10_000
+
+            1, 1 ->
+              :ok
+          end)
+        end)
+      end
+
+    for %{pid: pid} <- jobs, do: assert_receive({:ready, ^pid}, 10_000)
+    for %{pid: pid} <- jobs, do: send(pid, :start)
+
+    reports =
+      for job <- jobs do
+        assert {:ok, report} = Task.await(job, 30_000)
+        assert {:ok, ^report} = Backup.verify(store, report.id)
+        report
+      end
+
+    assert Enum.map(reports, & &1.bundle) == [ctx.source.id, ctx.destination.id]
+    assert {:ok, ids} = Backup.list(store)
+    assert Enum.sort(ids) == Enum.sort(Enum.map(reports, & &1.id))
+    assert {:ok, %{"Contents" => objects}} = S3.list_objects_v2(ctx.client, store.bucket)
+    assert length(objects) == 3
+    key = store.prefix <> "/v1/blocks/" <> digest(bytes)
+    assert {:ok, %{body: ^bytes}} = S3.get_object(ctx.client, store.bucket, key)
+  end
+
+  test "a damaged S3 block fails before creating any file and cannot be silently overwritten",
+       ctx do
+    alias GSMLG.GaoKnowledge.Backup
+    store = backup_store(ctx)
+    put(ctx, "first.md", "keep")
+    put(ctx, "last.md", "good")
+
+    assert {:error, :backup_bucket_conflict} =
+             Backup.export(ctx.source.id, %{store | bucket: ctx.source.bucket})
+
+    assert {:ok, %{id: id}} = Backup.export(ctx.source.id, store)
+    assert {:error, :invalid_backup_id} = Backup.verify(store, "../other")
+    key = store.prefix <> "/v1/blocks/" <> digest("good")
+    assert {:ok, _} = S3.put_object(ctx.client, store.bucket, key, "evil")
+    progress = fn n, total -> send(self(), {:verified, n, total}) end
+    assert {:error, :checksum_mismatch} = Backup.verify(store, id, progress)
+    assert_received {:verified, 0, 2}
+    assert_received {:verified, 1, 2}
+    refute_received {:verified, 2, 2}
+    assert {:error, :checksum_mismatch} = Backup.restore(ctx.destination.id, store, id)
+    assert {:error, :not_found} = Files.download(ctx.destination.id, "first.md")
+    assert {:error, :checksum_mismatch} = Backup.export(ctx.source.id, store)
+    assert {:ok, [^id]} = Backup.list(store)
+    assert {:ok, %{body: "evil"}} = S3.get_object(ctx.client, store.bucket, key)
+
+    assert {:ok, _} =
+             S3.put_object(
+               ctx.client,
+               store.bucket,
+               store.prefix <> "/v1/manifests/" <> id <> ".json",
+               "{}"
+             )
+
+    assert {:error, :checksum_mismatch} = Backup.verify(store, id)
+  end
+
+  test "an interrupted or changing source cannot publish a completed S3 snapshot", ctx do
+    alias GSMLG.GaoKnowledge.Backup
+    store = backup_store(ctx)
+    put(ctx, "one.md", "before")
+    put(ctx, "two.md", "constant")
+
+    assert {:error, :source_changed} =
+             Backup.export(ctx.source.id, store, fn
+               1, 2 -> put(ctx, "one.md", "after")
+               _, _ -> :ok
+             end)
+
+    assert {:ok, []} = Backup.list(store)
+
+    assert {:error, :source_changed} =
+             Backup.export(ctx.source.id, store, fn
+               1, 2 ->
+                 assert {:ok, _} = S3.delete_object(ctx.client, ctx.source.bucket, "docs/two.md")
+
+               _, _ ->
+                 :ok
+             end)
+
+    assert {:ok, []} = Backup.list(store)
+    put(ctx, "two.md", "constant")
+    assert {:ok, %{id: manifest, files: 2}} = Backup.export(ctx.source.id, store)
+    assert {:ok, [^manifest]} = Backup.list(store)
+    assert {:ok, %{written: 2}} = Backup.restore(ctx.destination.id, store, manifest)
+    assert {:ok, %{bytes: "after"}} = Files.download(ctx.destination.id, "one.md")
+  end
+
+  test "a read-only backup identity can verify and restore without publishing new snapshots",
+       ctx do
+    alias GSMLG.GaoKnowledge.Backup
+    store = backup_store(ctx)
+    assert {:ok, %{id: empty, files: 0, bytes: 0}} = Backup.export(ctx.source.id, store)
+    assert {:ok, %{written: 0, reused: 0}} = Backup.restore(ctx.destination.id, store, empty)
+    put(ctx, "index.md", "source")
+    assert {:ok, %{id: id, files: 1}} = Backup.export(ctx.source.id, store)
+
+    recovery = backup_identity(store, ["s3:GetObject"])
+    assert {:ok, %{id: ^id, files: 1}} = Backup.verify(recovery, id)
+    assert {:ok, %{written: 1}} = Backup.restore(ctx.destination.id, recovery, id)
+    assert {:ok, %{bytes: "source"}} = Files.download(ctx.destination.id, "index.md")
+    put(ctx, "index.md", "new content")
+    assert {:error, {:backup_s3, 403}} = Backup.export(ctx.source.id, recovery)
+    assert {:ok, ids} = Backup.list(recovery)
+    assert Enum.sort(ids) == Enum.sort([id, empty])
+  end
+
+  defp backup_store(ctx) do
+    bucket = "backup-" <> Ecto.UUID.generate()
+    assert {:ok, _} = S3.call(ctx.client, "CreateBucket", %{"Bucket" => bucket})
+    store = %{client: ctx.client, bucket: bucket, prefix: "vault/path"}
+    backup_identity(store, ["s3:GetObject", "s3:PutObject"])
+  end
+
+  defp backup_identity(store, actions) do
+    name = "backup-" <> Ecto.UUID.generate()
+    arn = "arn:aws:s3:::" <> store.bucket
+    {:ok, %{id: user}} = IAM.User.create_user(name)
+
+    {:ok, %{id: policy}} =
+      IAM.Policy.create_policy(name, [
+        %{effect: :allow, actions: ["s3:ListBucket"], resources: [arn]},
+        %{effect: :allow, actions: actions, resources: [arn <> "/" <> store.prefix <> "/*"]}
+      ])
+
+    :ok = IAM.Policy.attach_policy(user, policy)
+    {:ok, key} = IAM.AccessKey.create_access_key(user)
+
+    client = %{
+      store.client
+      | access_key_id: key.access_key_id,
+        secret_access_key: key.secret_access_key
+    }
+
+    %{store | client: client}
+  end
+
   defp lose_sync_receipt(bundle, request) do
     Repo.query!("""
     CREATE FUNCTION lose_sync_receipt() RETURNS trigger AS $$

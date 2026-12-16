@@ -1,8 +1,8 @@
 defmodule GSMLG.GaoKnowledge.Operator do
-  @moduledoc "Release-callable namespace, archive and projection commands."
+  @moduledoc "Release-callable namespace, S3 backup, archive and projection commands."
 
   alias ExStorageService.Metadata.FilesystemNamespace
-  alias GSMLG.GaoKnowledge.{Bundle, Files, Reconciler}
+  alias GSMLG.GaoKnowledge.{Backup, Bundle, Files, Reconciler}
 
   def run(["status"]) do
     {:ok, Map.new(Bundle.configured(), &{&1.id, Reconciler.status(&1.id)})}
@@ -20,6 +20,22 @@ defmodule GSMLG.GaoKnowledge.Operator do
 
   def run(["namespace-enable", bundle]),
     do: namespace(bundle, &FilesystemNamespace.enable/1)
+
+  def run(["backup", bundle]) do
+    with {:ok, store} <- Backup.target(), do: Backup.export(bundle, store)
+  end
+
+  def run(["backup-list"]) do
+    with {:ok, store} <- Backup.target(), do: Backup.list(store)
+  end
+
+  def run(["backup-verify", id]) do
+    with {:ok, store} <- Backup.target(), do: Backup.verify(store, id)
+  end
+
+  def run(["backup-restore", bundle, id]) do
+    with {:ok, store} <- Backup.target(), do: Backup.restore(bundle, store, id)
+  end
 
   def run(["export", bundle, file]) do
     with {:ok, bytes} <- Files.export_quiesced(bundle),

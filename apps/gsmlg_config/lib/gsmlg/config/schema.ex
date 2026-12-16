@@ -19,6 +19,10 @@ defmodule GSMLG.Config.Schema do
     listener_port: [type: :pos_integer, default: 9030],
     scan_interval_ms: [type: :pos_integer, default: 30_000],
     scan_page_size: [type: :pos_integer, default: 100],
+    backup_bucket: [type: :string, default: ""],
+    backup_region: [type: :string, default: "us-east-1"],
+    backup_endpoint: [type: :string, default: ""],
+    backup_prefix: [type: :string, default: "gao-knowledge"],
     semantic_index: [type: :boolean, default: false],
     index_url: [type: :string, default: ""],
     search_url: [type: :string, default: ""],
@@ -1083,12 +1087,53 @@ defmodule GSMLG.Config.Schema do
   defp validate_section_contract(:gao_knowledge, settings) do
     with :ok <- validate_knowledge_listener(settings),
          {:ok, bundles} <- validate_knowledge_bundles(settings.bundles),
-         :ok <- validate_knowledge_roots(settings, bundles) do
+         :ok <- validate_knowledge_roots(settings, bundles),
+         :ok <- validate_backup(settings, bundles) do
       {:ok, %{settings | bundles: bundles}}
     end
   end
 
   defp validate_section_contract(_section, settings), do: {:ok, settings}
+
+  defp validate_backup(%{backup_bucket: ""}, _), do: :ok
+
+  defp validate_backup(settings, bundles) do
+    bucket = settings.backup_bucket
+    prefix = settings.backup_prefix
+
+    if Regex.match?(~r/\A[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\z/, bucket) and
+         not Enum.any?(bundles, &(&1.bucket == bucket)) and
+         Regex.match?(~r/\A[a-z0-9-]+\z/, settings.backup_region) and
+         byte_size(prefix) in 1..900 and valid_knowledge_prefix?(prefix <> "/") and
+         valid_backup_endpoint?(settings.backup_endpoint) do
+      :ok
+    else
+      {:error,
+       "Gao Knowledge backups need a separate S3 bucket, valid prefix, region and HTTPS endpoint or local test endpoint"}
+    end
+  end
+
+  defp valid_backup_endpoint?(""), do: true
+
+  defp valid_backup_endpoint?(value) do
+    case URI.new(value) do
+      {:ok,
+       %URI{
+         host: host,
+         port: port,
+         scheme: scheme,
+         path: path,
+         userinfo: nil,
+         query: nil,
+         fragment: nil
+       }}
+      when is_binary(host) and host != "" and port in 1..65_535 and path in [nil, "", "/"] ->
+        scheme == "https" or (scheme == "http" and host in ["localhost", "127.0.0.1", "::1"])
+
+      _ ->
+        false
+    end
+  end
 
   defp validate_knowledge_listener(settings) do
     case :inet.parse_address(String.to_charlist(settings.listener_ip)) do

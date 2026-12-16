@@ -224,6 +224,11 @@ listener_ip = "127.0.0.1"
 listener_port = 9030
 scan_interval_ms = 30000
 scan_page_size = 100
+# Set a separate bucket to enable S3 snapshots. Credentials come from GAO_KNOWLEDGE_BACKUP_*.
+backup_bucket = ""
+backup_region = "us-east-1"
+backup_endpoint = ""
+backup_prefix = "gao-knowledge"
 semantic_index = false
 index_url = ""
 search_url = ""
