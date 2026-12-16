@@ -9,7 +9,8 @@ defmodule GSMLG.Storage.EmbeddedESS do
   alias Concord.KV
   alias ExStorageService.{Context, Metadata, ObjectService}
   alias ExStorageService.BlobStore.Source
-  alias ExStorageService.Metadata.{BucketLifecycle, Keys}
+  alias ExStorageService.Metadata.{BucketLifecycle, Keys, ObjectCommit}
+  alias ExStorageService.Storage.Versioning
   alias ExStorageService.Metadata.Backend.Concord, as: Backend
 
   @enforce_keys [:backend_id, :bucket, :context]
@@ -59,6 +60,38 @@ defmodule GSMLG.Storage.EmbeddedESS do
     select_current(backend, key, nil, &{:ok, &1}, @selection_attempts)
   end
 
+  def enable_versioning(backend, generation),
+    do: Versioning.set_versioning(backend.bucket, :enabled, bucket_generation: generation)
+
+  def versions(backend, key) do
+    with {:ok, state} <- Versioning.fetch_versioning(backend.bucket),
+         {:ok, rows} <- ObjectCommit.list_versions(backend.bucket, key, @linear) do
+      {:ok, state, Enum.reject(rows, & &1.is_delete_marker)}
+    end
+  end
+
+  @doc "Re-publishes a retained version under the current head's CAS without loading its bytes."
+  def restore_version(backend, current, version) do
+    with {:ok, :enabled} <- Versioning.fetch_versioning(backend.bucket),
+         {:ok, old} <-
+           select_version(
+             backend,
+             current.key,
+             current.bucket_generation,
+             current.head_revision,
+             version.version_id
+           ),
+         true <- old.digest == version.content_hash,
+         replacement = prepare_replace(old, <<>>, Ecto.UUID.generate()),
+         {:ok, write} <- prepare_publish(old, replacement) do
+      commit(backend, write)
+    else
+      {:ok, _} -> {:error, :versioning_disabled}
+      false -> {:error, :version_unavailable}
+      {:error, _} = error -> error
+    end
+  end
+
   @doc "Confirms an absent head and captures the ESS deletion revision for the journal."
   def deletion_revision(backend, key, generation) do
     with {:ok, record} <- Backend.get(Keys.object_head(backend.bucket, key), @linear),
@@ -103,6 +136,7 @@ defmodule GSMLG.Storage.EmbeddedESS do
       @selection_attempts
     )
     |> unavailable_version()
+    |> retained_null(backend, key, revision, max_bytes)
   end
 
   def read(
@@ -307,6 +341,29 @@ defmodule GSMLG.Storage.EmbeddedESS do
     end
   end
 
+  # A versioned PUT can retain the pre-versioning null object. Unlike a
+  # generated version id, "null" can be reused. Fence the actual version row
+  # by its original commit revision on both sides of the read to reject ABA.
+  defp retained_null({:error, :version_unavailable}, backend, key, revision, limit) do
+    version_key = Keys.object_version(backend.bucket, key, "null")
+    generation = revision.bucket_generation
+    stamp = revision.head_revision
+
+    with :ok <- verify_generation(backend, generation),
+         {:ok, %{mod_revision: ^stamp}} <- Backend.get(version_key, @linear),
+         {:ok, snapshot} <- select_version(backend, key, generation, stamp, "null"),
+         {:ok, result} <- read_revision(backend, snapshot, revision, limit),
+         {:ok, %{mod_revision: ^stamp}} <- Backend.get(version_key, @linear),
+         :ok <- verify_generation(backend, generation) do
+      {:ok, result}
+    else
+      {:ok, _} -> {:error, :version_unavailable}
+      {:error, _} = error -> unavailable_version(error)
+    end
+  end
+
+  defp retained_null(result, _, _, _, _), do: result
+
   defp select_current(_backend, _key, _revision, _read, 0), do: {:error, :compare_retry_exhausted}
 
   defp select_current(backend, key, revision, read, attempts) do
@@ -429,13 +486,48 @@ defmodule GSMLG.Storage.EmbeddedESS do
        do: {:error, :limit_exceeded}
 
   defp read_bytes(backend, snapshot, _max_bytes) do
-    metadata = %{content_hash: snapshot.digest, size: snapshot.size}
-    opts = Keyword.put(object_opts(backend, snapshot.bucket_generation), :bucket, backend.bucket)
-
-    with {:ok, source} <- ObjectService.open_source(metadata, opts),
+    with {:ok, source} <- open_source(backend, snapshot),
          {:ok, bytes} <- collect_source(source, snapshot.size),
          :ok <- verify_digest(bytes, snapshot.digest) do
       {:ok, Map.put(snapshot, :bytes, bytes)}
+    end
+  end
+
+  @doc "Opens the content-addressed bytes selected by an exact ESS head."
+  def open_source(
+        %__MODULE__{backend_id: id, bucket: bucket} = backend,
+        %{backend_id: id, bucket: bucket} = snapshot,
+        range \\ nil
+      ) do
+    metadata = %{content_hash: snapshot.digest, size: snapshot.size}
+    opts = Keyword.put(object_opts(backend, snapshot.bucket_generation), :bucket, bucket)
+
+    with :ok <- verify_generation(backend, snapshot.bucket_generation) do
+      ObjectService.open_source(metadata, Keyword.put(opts, :range, range))
+    end
+  end
+
+  def reduce_source(source, initial, reducer), do: Source.reduce(source, initial, reducer)
+
+  @doc "Stages a bounded reader and publishes it only at an absent key in the pinned generation."
+  def create_from_reader(backend, generation, key, file, reader, state) do
+    opts =
+      backend
+      |> object_opts(generation)
+      |> Keyword.put(:attributes, file.attributes)
+      |> Keyword.update!(:metadata_opts, &Keyword.put(&1, :if_none_match, "*"))
+
+    case ObjectService.put_from_reader(
+           backend.bucket,
+           key,
+           reader,
+           state,
+           file.content_type,
+           file.metadata,
+           opts
+         ) do
+      {:ok, _, _} -> :ok
+      {:error, reason, _} -> mutation_result({:error, reason})
     end
   end
 
