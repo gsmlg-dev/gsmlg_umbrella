@@ -145,8 +145,8 @@ defmodule GSMLG.GaoKnowledge.Sync.Commit do
 
     case resolve(bundle.backend, write) do
       {:ok, receipt} ->
-        head = committed_head(write, receipt)
-        record_commit(bundle, scan, source, head)
+        head = Journal.committed_head(write, receipt)
+        record_commit(bundle, scan, source, head, op.id)
         {:ok, receipt(op, head, source)}
 
       {:error, :revision_conflict} ->
@@ -174,31 +174,14 @@ defmodule GSMLG.GaoKnowledge.Sync.Commit do
     end
   end
 
-  defp committed_head(write, receipt) do
-    fields = Map.take(write, [:backend_id, :bucket, :bucket_generation, :key])
-    head = Map.put(fields, :head_revision, receipt.head_revision)
-
-    case write.kind do
-      :delete ->
-        head
-
-      :publish ->
-        Map.merge(head, %{
-          version_id: receipt.version_id,
-          digest: write.source.content_hash,
-          size: write.source.size
-        })
-    end
-  end
-
-  defp record_commit(bundle, %{identity: source}, source, head) do
+  defp record_commit(bundle, %{identity: source}, source, head, id) do
     # Store the exact committed revision. The durable refresh queue separately
     # reconciles the latest S3 head, which can already be different on retry.
     {:ok, path} = Bundle.relative_path(bundle, head.key)
-    Journal.record(bundle.id, path, head)
+    Journal.record(bundle, path, head, id)
   end
 
-  defp record_commit(_, _, _, _), do: :ok
+  defp record_commit(_, _, _, _, _), do: :ok
 
   defp receipt(op, head, source) do
     result = %{

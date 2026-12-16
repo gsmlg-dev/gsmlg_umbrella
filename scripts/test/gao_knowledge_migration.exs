@@ -12,6 +12,7 @@ defmodule GSMLG.GaoKnowledge.RetirementUpgradeTest do
   @previous_version 20_261_201_000_400
   @retirement_version 20_261_203_000_000
   @purge_version 20_261_203_000_100
+  @sync_version 20_261_212_000_000
   @retired_tables ~w(
     gao_notes gao_note_attachments gao_note_labels gao_note_label_settings
     gao_note_category_settings gao_note_logs gao_note_mcp_settings
@@ -74,7 +75,19 @@ defmodule GSMLG.GaoKnowledge.RetirementUpgradeTest do
     assert log =~ "Populated GaoNote sources were preserved"
     assert log =~ "20261203000100"
     assert log =~ "GSMLG_RETIRE_GAO_NOTE_DATA=1"
-    assert [] = migrate(:up, all: true)
+    complete_upgrade()
+    scan = Repo.get!(State.Scan, "retirement-knowledge")
+    assert is_nil(scan.sync_epoch)
+    epoch = Ecto.UUID.generate()
+    Repo.update!(Ecto.Changeset.change(scan, sync_epoch: epoch))
+
+    change =
+      Repo.insert!(%State.Change{
+        bundle: scan.bundle,
+        path: "docs/current.md",
+        operation_id: knowledge.operation,
+        head_revision: 1
+      })
 
     assert Enum.all?(Ecto.Migrator.migrations(Repo, migrations()), fn {state, _version, _name} ->
              state == :up
@@ -128,7 +141,8 @@ defmodule GSMLG.GaoKnowledge.RetirementUpgradeTest do
              Repo.get!(State.File, knowledge.file)
 
     assert Repo.get!(State.Operation, knowledge.operation).result == %{"preserved" => true}
-    assert Repo.get!(State.Scan, "retirement-knowledge").phase == "idle"
+    assert %{phase: "idle", sync_epoch: ^epoch} = Repo.get!(State.Scan, "retirement-knowledge")
+    assert Repo.get!(State.Change, change.id) == change
     assert Repo.get!(State.Index, knowledge.file).status == "ready"
 
     assert %{rows: [[1]]} =
@@ -157,6 +171,7 @@ defmodule GSMLG.GaoKnowledge.RetirementUpgradeTest do
   test "fresh empty installation retires empty tables without the data-loss flag" do
     assert System.get_env("GSMLG_RETIRE_GAO_NOTE_DATA") == nil
     assert [@retirement_version] = migrate(:up, to: @retirement_version)
+    complete_upgrade()
     assert %{rows: [[nil]]} = Repo.query!("SELECT to_regclass('gao_notes')::text")
     assert %{rows: [["storage_files"]]} = Repo.query!("SELECT to_regclass('storage_files')::text")
   end
@@ -173,7 +188,7 @@ defmodule GSMLG.GaoKnowledge.RetirementUpgradeTest do
         end)
 
       assert log =~ "Populated GaoNote sources were preserved"
-      assert [] = migrate(:up, all: true)
+      complete_upgrade()
       assert %{rows: [[1]]} = Repo.query!("SELECT count(*) FROM #{table}")
       assert %{rows: [["gao_notes"]]} = Repo.query!("SELECT to_regclass('gao_notes')::text")
       assert_manual_purge_refused()
@@ -184,6 +199,12 @@ defmodule GSMLG.GaoKnowledge.RetirementUpgradeTest do
       System.delete_env("GSMLG_RETIRE_GAO_NOTE_DATA")
       assert %{rows: [[0]]} = Repo.query!("SELECT count(*) FROM #{table}")
     end
+  end
+
+  defp complete_upgrade do
+    assert [@sync_version] = migrate(:up, all: true)
+    assert [] = migrate(:up, all: true)
+    assert 0 == Repo.aggregate(State.Change, :count)
   end
 
   defp seed_shared_source(:file) do

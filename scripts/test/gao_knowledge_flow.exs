@@ -1,5 +1,6 @@
 # Run with MIX_ENV=test mix run --no-start after migrating an isolated PostgreSQL database.
 ExUnit.start()
+Code.require_file("support/gao_knowledge_replica.exs", __DIR__)
 
 defmodule GSMLG.GaoKnowledge.RealFlowTest do
   use ExUnit.Case, async: false
@@ -644,29 +645,7 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     assert {:error, :not_found} = Files.download(bundle, "new.md")
     assert {:ok, _} = S3.put_object(ctx.client, bucket, key, "right")
 
-    Repo.query!("""
-    CREATE FUNCTION lose_sync_receipt() RETURNS trigger AS $$
-    BEGIN
-      IF NEW.request_id = 'lost-sync-response' AND NEW.result IS NOT NULL THEN
-        RAISE EXCEPTION 'lost sync response';
-      END IF;
-      RETURN NEW;
-    END; $$ LANGUAGE plpgsql
-    """)
-
-    Repo.query!("""
-    CREATE TRIGGER lose_sync_receipt BEFORE UPDATE ON gao_knowledge_operations
-    FOR EACH ROW EXECUTE FUNCTION lose_sync_receipt()
-    """)
-
-    try do
-      assert_raise Postgrex.Error, ~r/lost sync response/, fn ->
-        Sync.request(@actor, bundle, :commit, request)
-      end
-    after
-      Repo.query!("DROP TRIGGER lose_sync_receipt ON gao_knowledge_operations")
-      Repo.query!("DROP FUNCTION lose_sync_receipt()")
-    end
+    lose_sync_receipt(bundle, request)
 
     assert {:ok, %{bytes: "right", head_revision: first}} = Files.download(bundle, "new.md")
     assert {:ok, _} = S3.delete_object(ctx.client, bucket, key)
@@ -689,6 +668,100 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     assert original["operation_id"] == receipt["operation_id"]
     assert original["revision"] == receipt["revision"]
     assert newer["sha256"] == digest("newer direct write")
+  end
+
+  test "a second client sees both commits even if the first receipt is recovered last", ctx do
+    bundle = ctx.source.id
+    peer = %{id: "peer"}
+    scan(bundle)
+    {:ok, %{scope: scope}} = Sync.request(@actor, bundle, :baseline, %{})
+    {:ok, %{scope: other, cursor: checkpoint}} = Sync.request(peer, bundle, :baseline, %{})
+    first = staged(ctx, @actor, scope, "first", "recover.bin", "one")
+    lose_sync_receipt(bundle, first)
+    second = staged(ctx, peer, other, "second", "recover.bin", "two")
+
+    assert {:ok, %{"error" => "revision_conflict", "current" => %{"revision" => current}}} =
+             Sync.request(peer, bundle, :commit, second)
+
+    updated = staged(ctx, peer, other, "replace", "recover.bin", "two", current)
+
+    assert {:ok, %{"committed" => true, "operation_id" => b}} =
+             Sync.request(peer, bundle, :commit, updated)
+
+    assert {:ok, %{"committed" => true, "operation_id" => a}} =
+             Sync.request(@actor, bundle, :receipt, Map.take(first, ~w(scope request_id)))
+
+    scan(bundle)
+
+    assert {:ok, %{entries: [%{"operation_id" => ^a} = original], complete: false, cursor: next}} =
+             Sync.request(peer, bundle, :changes, %{"cursor" => checkpoint, "limit" => 1})
+
+    assert original["sha256"] == digest("one")
+
+    assert {:ok, %{entries: [%{"operation_id" => ^b} = latest], complete: true}} =
+             Sync.request(peer, bundle, :changes, %{"cursor" => next})
+
+    assert latest["sha256"] == digest("two")
+    assert {:ok, %{entries: [^latest]}} = Sync.request(peer, bundle, :baseline, %{})
+  end
+
+  test "a lost delete receipt precedes a recreation with the same bytes", ctx do
+    bundle = ctx.source.id
+    peer = %{id: "peer"}
+    put(ctx, "item.bin", "same")
+    scan(bundle)
+    {:ok, %{scope: scope, entries: [file]}} = Sync.request(@actor, bundle, :baseline, %{})
+    {:ok, %{scope: other, cursor: cursor}} = Sync.request(peer, bundle, :baseline, %{})
+
+    request = %{
+      "scope" => scope,
+      "action" => "delete",
+      "path" => "item.bin",
+      "expected_revision" => file["revision"],
+      "request_id" => "lost-delete"
+    }
+
+    lose_sync_receipt(bundle, request)
+    assert {:error, :not_found} = Files.download(bundle, "item.bin")
+    replacement = staged(ctx, peer, other, "recreate", "item.bin", "same")
+
+    assert {:ok, %{"committed" => true, "operation_id" => created}} =
+             Sync.request(peer, bundle, :commit, replacement)
+
+    assert {:ok, %{"deleted" => true, "operation_id" => removed}} =
+             Sync.request(@actor, bundle, :receipt, Map.take(request, ~w(scope request_id)))
+
+    scan(bundle)
+
+    assert {:ok,
+            %{
+              entries: [
+                %{"kind" => "delete", "operation_id" => ^removed},
+                %{"kind" => "upsert", "operation_id" => ^created} = latest
+              ]
+            }} =
+             Sync.request(peer, bundle, :changes, %{"cursor" => cursor})
+
+    assert latest["sha256"] == file["sha256"]
+    refute latest["revision"] == file["revision"]
+    assert {:error, :version_unavailable} = download(bundle, scope, file)
+  end
+
+  test "a retained null version is distinguished from an earlier write of identical bytes", ctx do
+    bundle = ctx.source.id
+    put(ctx, "one.bin", "before")
+    scan(bundle)
+    assert {:ok, %{entries: [old]}} = Sync.request(@actor, bundle, :baseline, %{})
+    put(ctx, "one.bin", "before")
+    scan(bundle)
+    assert {:ok, %{scope: scope, entries: [file]}} = Sync.request(@actor, bundle, :baseline, %{})
+    assert :ok = ExStorageService.Storage.Versioning.set_versioning(ctx.source.bucket, :enabled)
+    put(ctx, "one.bin", "after")
+    assert {:error, :version_unavailable} = download(bundle, scope, old)
+    assert {:ok, %{bucket: bucket, key: key, version_id: "null"}} = download(bundle, scope, file)
+
+    assert {:ok, %{body: "before"}} =
+             S3.get_object(ctx.client, bucket, key, %{"VersionId" => "null"})
   end
 
   test "deleting an unscanned S3 revision journals the exact receipt and a rewound journal rejects old cursors",
@@ -729,6 +802,73 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     ])
 
     assert {:error, :cursor_expired} = Sync.request(@actor, bundle, :changes, %{"cursor" => done})
+  end
+
+  @tag timeout: 120_000
+  test "two independent HTTP/S3 clients converge after offline edits, retries, conflict and deletion",
+       ctx do
+    alias GSMLG.GaoKnowledge.{SyncTestRouter, TestReplica}
+    for app <- [:guardian, :phoenix, :inets], do: Application.ensure_all_started(app)
+
+    listener =
+      start_supervised!({Gaoxy.HTTP, plug: {SyncTestRouter, []}, ip: {127, 0, 0, 1}, port: 0})
+
+    %{local: {:ok, {_, port}}} = Gaoxy.info(listener, :http)
+    :ok = ExStorageService.Storage.Versioning.set_versioning(ctx.source.bucket, :enabled)
+    put(ctx, "index.md", "start")
+    put(ctx, "index/第一张.bin", <<0, 1, 255>>)
+    put(ctx, ".private", "hidden")
+    scan(ctx.source.id)
+    [a, b] = for _ <- 1..2, do: TestReplica.new(ctx, port)
+    [a, b] = pull_both(a, b)
+    refute a.scope == b.scope
+    refute a.root == b.root
+    assert TestReplica.contents(a) == %{"index.md" => "start", "index/第一张.bin" => <<0, 1, 255>>}
+
+    old = b.cursor
+    offline = TestReplica.prepare(b, "index.md", "B's draft")
+    TestReplica.push(a, TestReplica.prepare(a, "index.md", "A's edit"))
+    TestReplica.push(a, TestReplica.prepare(a, "new.bin", <<255, 0, 1>>))
+    assert {409, %{"error" => "revision_conflict"}} = TestReplica.post(b, :commit, offline)
+    assert b.cursor == old
+    assert TestReplica.contents(b)["index.md"] == "start"
+    TestReplica.push(b, TestReplica.prepare(b, "from-b.md", "independent"))
+    [a, b] = pull_both(a, b)
+    assert TestReplica.contents(a)["index.md"] == "A's edit"
+    assert TestReplica.contents(a)["from-b.md"] == "independent"
+    assert TestReplica.contents(b)["new.bin"] == <<255, 0, 1>>
+
+    TestReplica.push(b, TestReplica.prepare(b, "index.md", "merged A and B"))
+    TestReplica.push(a, TestReplica.prepare(a, "index/第一张.bin", nil))
+    [a, b] = pull_both(a, b)
+
+    assert TestReplica.contents(b) == %{
+             "index.md" => "merged A and B",
+             "new.bin" => <<255, 0, 1>>,
+             "from-b.md" => "independent"
+           }
+
+    refute File.exists?(Path.join(b.root, "index/第一张.bin"))
+    scan(ctx.source.id)
+
+    for replica <- [a, b] do
+      assert {200, %{"complete" => true, "entries" => []}} =
+               TestReplica.post(replica, :changes, %{"cursor" => replica.cursor})
+    end
+  end
+
+  defp pull_both(a, b) do
+    [a, b] =
+      [a, b]
+      |> Enum.map(fn r -> Task.async(fn -> GSMLG.GaoKnowledge.TestReplica.pull(r) end) end)
+      |> Task.await_many(60_000)
+
+    assert a.entries == b.entries
+
+    assert GSMLG.GaoKnowledge.TestReplica.contents(a) ==
+             GSMLG.GaoKnowledge.TestReplica.contents(b)
+
+    [a, b]
   end
 
   test "two authenticated replicas race a replacement and deletion while a signed S3 client is restricted to staging",
@@ -850,6 +990,32 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
       assert {:error, :not_found} = Files.download(bundle, "race.bin")
     else
       assert {:ok, %{bytes: "changed"}} = Files.download(bundle, "race.bin")
+    end
+  end
+
+  defp lose_sync_receipt(bundle, request) do
+    Repo.query!("""
+    CREATE FUNCTION lose_sync_receipt() RETURNS trigger AS $$
+    BEGIN
+      IF NEW.actor LIKE 'sync:%' AND NEW.result IS NOT NULL THEN
+        RAISE EXCEPTION 'lost sync response';
+      END IF;
+      RETURN NEW;
+    END; $$ LANGUAGE plpgsql
+    """)
+
+    Repo.query!("""
+    CREATE TRIGGER lose_sync_receipt BEFORE UPDATE ON gao_knowledge_operations
+    FOR EACH ROW EXECUTE FUNCTION lose_sync_receipt()
+    """)
+
+    try do
+      assert_raise Postgrex.Error, ~r/lost sync response/, fn ->
+        Sync.request(@actor, bundle, :commit, request)
+      end
+    after
+      Repo.query!("DROP TRIGGER lose_sync_receipt ON gao_knowledge_operations")
+      Repo.query!("DROP FUNCTION lose_sync_receipt()")
     end
   end
 

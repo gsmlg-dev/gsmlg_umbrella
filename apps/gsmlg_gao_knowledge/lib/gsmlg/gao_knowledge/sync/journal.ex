@@ -8,16 +8,77 @@ defmodule GSMLG.GaoKnowledge.Sync.Journal do
   import Ecto.Query
 
   alias GSMLG.GaoKnowledge.{Bundle, Token}
-  alias GSMLG.GaoKnowledge.State.{Change, Scan}
+  alias GSMLG.GaoKnowledge.State.{Change, Operation, Scan}
   alias GSMLG.Repo
+  alias GSMLG.Storage.EmbeddedESS
 
   @lifetime 86_400
 
   def clear(bundle), do: Repo.delete_all(from(c in Change, where: c.bundle == ^bundle))
 
-  # Commits and scans can see the same transition. The ESS head revision is
-  # monotonic within a generation, even when a deleted file is recreated.
-  def record(bundle, path, head) do
+  def committed_head(write, receipt) do
+    fields = Map.take(write, [:backend_id, :bucket, :bucket_generation, :key])
+    head = Map.put(fields, :head_revision, receipt.head_revision)
+
+    case write.kind do
+      :delete ->
+        head
+
+      :publish ->
+        Map.merge(head, %{
+          version_id: receipt.version_id,
+          digest: write.source.content_hash,
+          size: write.source.size
+        })
+    end
+  end
+
+  # ESS can commit before the transaction saving its receipt is lost. While
+  # holding the scan lock, drain earlier durable ESS receipts for this key
+  # before appending a later observation. Never replay a write or lock another
+  # operation row here. A concurrent retry can already hold that row lock.
+  def record(bundle, path, head, current_id \\ nil) do
+    pending =
+      from(op in Operation,
+        where: op.bundle == ^bundle.id and op.object_key == ^head.key,
+        where: is_nil(op.result) and like(op.actor, "sync:%"),
+        select: {op.id, op.intent}
+      )
+
+    pending
+    |> Repo.all()
+    |> Enum.reject(fn {id, _} -> id == current_id end)
+    |> Enum.flat_map(fn {_id, intent} ->
+      recover_head(bundle.backend, head, :erlang.binary_to_term(intent, [:safe]))
+    end)
+    |> Enum.sort_by(& &1.head_revision)
+    |> Enum.each(&append(bundle.id, path, &1))
+
+    append(bundle.id, path, head)
+  end
+
+  defp recover_head(backend, observed, {:sync, %{write: write}})
+       when write.backend_id == observed.backend_id and
+              write.bucket_generation == observed.bucket_generation do
+    case EmbeddedESS.resolve_operation(backend, write.operation_id) do
+      {:ok, receipt}
+      when is_nil(observed.head_revision) or receipt.head_revision < observed.head_revision ->
+        [committed_head(write, receipt)]
+
+      {:ok, _} ->
+        []
+
+      {:error, :operation_pending} ->
+        []
+
+      {:error, _} ->
+        Repo.rollback(:operation_pending)
+    end
+  end
+
+  defp recover_head(_, _, _), do: []
+
+  defp append(bundle, path, head) do
     previous =
       Repo.one(
         from(c in Change,

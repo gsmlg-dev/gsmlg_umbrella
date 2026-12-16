@@ -77,7 +77,11 @@ Example final baseline page, with opaque values abbreviated
 A deletion in `changes` has the shape
 `{"kind":"delete","operation_id":"<operation>","path":"figures/a.bin"}`.
 A successful sync commit records its exact ESS transition alongside the
-receipt. Admin changes, MCP edits and direct S3 writes also converge through
+receipt. If the PostgreSQL transaction fails after ESS commits, a later
+observation of the same key checks for earlier committed ESS receipts in the
+same storage generation. The feed records those revisions in order before
+the newer one. Retrying the original request then returns its receipt
+without publishing another change. Admin changes, MCP edits and direct S3 writes also converge through
 reconciliation. A scan starts every 30 seconds by default, plus time for
 listing pages, confirming absences and clearing any backlog. A scan can
 coalesce intermediate writes to the same path. An interrupted listing cannot
@@ -90,8 +94,10 @@ POST `download` with
 `{"scope":"<scope>","path":"figures/a.bin","revision":"<revision>"}`.
 A successful response supplies `bucket`, `key`, `version_id` and `sha256`.
 Use a signed S3 GetObject with that exact key and VersionId. The string
-`"null"` denotes an unversioned object. Its head can change between selection
-and GET. Download to temporary storage, check both length and SHA-256 against
+`"null"` denotes an unversioned object. Enabling versioning can retain that
+object after the next write. The server also checks its original commit
+revision because a later unversioned write can reuse the same version ID.
+The head can change between selection and GET. Download to temporary storage, check both length and SHA-256 against
 the inventory, then atomically install the file. On a missing version, short
 read or digest mismatch, discard the temporary bytes, retain local edits and
 pull the latest observation. Never substitute the current head silently.
@@ -168,3 +174,17 @@ The journal retains observations until rebuild or a storage identity change.
 After a snapshot restore, rebuild each affected projection before admitting
 sync traffic. Use a distinct admin signing secret for each deployment and
 rebaseline clients when rotating it.
+
+## Reproduce the two-client check
+
+Follow the [staging setup](operator-runbook.md#staging-checks) with an isolated,
+migrated PostgreSQL database. Run `MIX_ENV=test mix run --no-start scripts/test/gao_knowledge_flow.exs`.
+The test starts a loopback HTTP server for the admin routes and a separate
+signed S3 listener. Two test replicas use independent accounts, scoped S3
+identities, local directories and cursors. They pull one entry per page,
+stage offline edits, replay requests, resolve a stale write, exchange binary
+files and delete a supporting file. The final check compares both replicas
+and a fresh baseline. Separate failure tests abort PostgreSQL completion
+after an ESS commit and let a second writer commit before the first receipt
+is recovered. Both changes must appear exactly once and in order, including
+when a deleted file is recreated with identical bytes.
