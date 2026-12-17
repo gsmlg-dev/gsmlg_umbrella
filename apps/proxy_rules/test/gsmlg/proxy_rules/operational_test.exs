@@ -5,10 +5,18 @@ defmodule GSMLG.ProxyRules.OperationalTest do
   @umbrella_root Path.expand("../..", @application_root)
   @runtime_directories ["/etc/gsmlg/proxy-rules", "/var/lib/gsmlg/proxy-rules"]
 
+  test "Ubuntu runtime fails the build on package errors and checks the file watcher" do
+    runtime = runtime_stage("Dockerfile")
+
+    assert runtime =~ "RUN <<EOF\nset -eu\n"
+    assert runtime =~ "APT::Update::Error-Mode=any"
+    assert runtime =~ "command -v inotifywait"
+    assert runtime =~ "test -s /etc/ssl/certs/ca-certificates.crt"
+  end
+
   test "all Docker runtime images create and persist the proxy-rules directories" do
     for dockerfile <- ~w(Dockerfile Dockerfile.alpine Dockerfile.lite) do
-      contents = File.read!(Path.join(@umbrella_root, dockerfile))
-      runtime_stage = contents |> String.split(~r/^FROM /m) |> List.last()
+      runtime_stage = runtime_stage(dockerfile)
 
       mkdir_command =
         runtime_stage
@@ -32,6 +40,14 @@ defmodule GSMLG.ProxyRules.OperationalTest do
       assert volume_command =~ "/var/lib/gsmlg/proxy-rules",
              "#{dockerfile} must declare the proxy-rules state directory as a volume"
     end
+  end
+
+  defp runtime_stage(dockerfile) do
+    @umbrella_root
+    |> Path.join(dockerfile)
+    |> File.read!()
+    |> String.split(~r/^FROM /m)
+    |> List.last()
   end
 
   test "tarball and systemd deployment protect proxy-rules configuration and state" do
