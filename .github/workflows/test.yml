@@ -151,7 +151,8 @@ jobs:
           prefix = ""
           TOML
           export ESS_MASTER_KEY="$(openssl rand -base64 32)"
-          mix test apps/gsmlg_admin_web/test/gsmlg/admin_web/live/gao_knowledge_live_test.exs --only knowledge_draft --trace
+          # Keep the Concord replica identity stable before runtime config is read.
+          elixir --name gao_draft_ci@127.0.0.1 -S mix test apps/gsmlg_admin_web/test/gsmlg/admin_web/live/gao_knowledge_live_test.exs --only knowledge_draft --trace
 
       - name: Verify embedded ESS over S3
         env:
