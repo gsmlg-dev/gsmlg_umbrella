@@ -186,6 +186,9 @@ jobs:
     name: Build Commander (${{ matrix.target }})
     needs: [prepare-release]
     runs-on: ${{ matrix.runner }}
+    env:
+      # Compile exec-port with the locked erlexec protocol instead of fetching latest.
+      REBUILD_ERLEXEC: "1"
     strategy:
       fail-fast: false
       matrix:
@@ -251,6 +254,7 @@ jobs:
           )
           mix release gsmlg_commander --overwrite --no-compile
           cp "_build/prod/gsmlg_commander-${RELEASE_VERSION}.tar.gz" "commander-${{ matrix.target }}.tar.gz"
+          sh scripts/test/commander_release.sh "commander-${{ matrix.target }}.tar.gz"
 
       - name: Build Commander release on FreeBSD
         if: ${{ matrix.freebsd == true }}
@@ -264,7 +268,7 @@ jobs:
           arch: x86_64
           usesh: true
           sync: rsync
-          envs: "MIX_ENV RELEASE_VERSION DATABASE_URL"
+          envs: "MIX_ENV RELEASE_VERSION DATABASE_URL REBUILD_ERLEXEC"
           prepare: |
             pkg install -y bash ca_root_nss cmake elixir-devel erlang-runtime28 git gmake
           run: |
@@ -288,6 +292,7 @@ jobs:
             )
             mix release gsmlg_commander --overwrite --no-compile
             cp "_build/prod/gsmlg_commander-${RELEASE_VERSION}.tar.gz" commander-freebsd-amd64.tar.gz
+            sh scripts/test/commander_release.sh commander-freebsd-amd64.tar.gz
 
       - name: Upload Commander release
         uses: actions/upload-artifact@v7

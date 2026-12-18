@@ -81,7 +81,13 @@ https://github.com/gsmlg-dev/gsmlg_umbrella/releases/download/v<VERSION>/<ARTIFA
 
 ### Local Mix Releases
 
+Build the Commander terminal helper from the locked `erlexec` source. Its
+default downloader can select a newer helper with an incompatible output
+format. If you have already compiled the dependency, run
+`MIX_ENV=prod REBUILD_ERLEXEC=1 mix deps.compile erlexec --force` first.
+
 ```bash
+export REBUILD_ERLEXEC=1
 bash scripts/bootstrap_ess.sh
 MIX_ENV=prod mix deps.get
 MIX_ENV=prod mix compile
@@ -91,6 +97,9 @@ MIX_ENV=prod mix release gsmlg_commander --overwrite
 ```
 
 Local release outputs are created under `_build/prod/rel/<release_name>`.
+Run `sh scripts/test/commander_release.sh _build/prod/gsmlg_commander-<version>.tar.gz`
+to check that the packaged helper can return command output. This check runs
+on each release platform before uploading the archive.
 
 ### Nix Packages
 
