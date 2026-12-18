@@ -1,6 +1,6 @@
 {
   "name": "gsmlg_admin_web",
-  "version": "5.13.12",
+  "version": "5.13.20",
   "type": "module",
   "dependencies": {
     "@duskmoon-dev/code-engine": "2.6.0",

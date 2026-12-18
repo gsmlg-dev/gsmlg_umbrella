@@ -1,6 +1,6 @@
 {
   "name": "gsmlg_web",
-  "version": "5.13.12",
+  "version": "5.13.20",
   "type": "module",
   "dependencies": {
     "duskmoon_phoenix": "2.6.0",
