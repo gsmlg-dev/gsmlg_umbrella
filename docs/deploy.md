@@ -41,7 +41,6 @@ The workflow publishes:
 - `commander-linux-arm64.tar.gz`
 - `commander-macos-amd64.tar.gz`
 - `commander-macos-arm64.tar.gz`
-- `commander-windows-amd64.tar.gz`
 - `commander-freebsd-amd64.tar.gz`
 - `ghcr.io/gsmlg-dev/gsmlg-umbrella:v<version>`
 - `ghcr.io/gsmlg-dev/gsmlg-umbrella:latest`
