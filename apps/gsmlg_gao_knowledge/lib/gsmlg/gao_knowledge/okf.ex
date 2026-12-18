@@ -30,6 +30,25 @@ defmodule GSMLG.GaoKnowledge.Okf do
   @default_yaml_depth 32
   @default_yaml_nodes 10_000
   @log_parse_bytes 1_048_576
+  @max_diagnostics 30
+  @max_diagnostic_bytes 8_192
+
+  @doc "Bounds an API diagnostic list by count and encoded JSON size, preserving order."
+  def bounded_diagnostics(diagnostics) do
+    # Reserve the closing bracket and account for the opening bracket or comma per entry.
+    take_diagnostics(diagnostics, @max_diagnostics, @max_diagnostic_bytes - 1, [])
+  end
+
+  defp take_diagnostics([], _, _, acc), do: {Enum.reverse(acc), false}
+  defp take_diagnostics(_, 0, _, acc), do: {Enum.reverse(acc), true}
+
+  defp take_diagnostics([item | rest], count, bytes, acc) do
+    remaining = bytes - byte_size(Jason.encode!(item)) - 1
+
+    if remaining < 0,
+      do: {Enum.reverse(acc), true},
+      else: take_diagnostics(rest, count - 1, remaining, [item | acc])
+  end
 
   @spec parse(String.t(), binary(), keyword()) :: t()
   def parse(path, raw, opts \\ []) when is_binary(path) and is_binary(raw) do

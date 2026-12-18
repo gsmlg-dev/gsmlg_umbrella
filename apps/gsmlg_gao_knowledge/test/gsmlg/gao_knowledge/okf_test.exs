@@ -3,6 +3,14 @@ defmodule GSMLG.GaoKnowledge.OkfTest do
 
   alias GSMLG.GaoKnowledge.{Okf, Path}
 
+  test "API diagnostics count the encoded bytes including escaped text and delimiters" do
+    entry = %{code: :invalid_metadata, message: String.duplicate("\n", 2_100)}
+    assert {[entry], false} == Okf.bounded_diagnostics([entry])
+    assert {[entry], true} == Okf.bounded_diagnostics([entry, entry])
+    assert {[], true} == Okf.bounded_diagnostics([%{message: String.duplicate("x", 8_192)}])
+    assert {[], false} == Okf.bounded_diagnostics([])
+  end
+
   test "keeps exact paths and derives the conventional directory from the basename" do
     assert Path.validate("Notes/é 1.md") == {:ok, "Notes/é 1.md"}
     assert Path.validate(" %2e%2e#.md ") == {:ok, " %2e%2e#.md "}

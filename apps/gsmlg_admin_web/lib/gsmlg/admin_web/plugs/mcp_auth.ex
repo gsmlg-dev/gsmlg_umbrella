@@ -1,8 +1,9 @@
 defmodule GSMLG.AdminWeb.Plugs.MCPAuth do
-  @moduledoc "Authenticates admin MCP requests using Guardian access tokens."
+  @moduledoc "Authenticates Gao Knowledge MCP and GraphQL requests with Admin access tokens."
 
   import Plug.Conn
 
+  alias GSMLG.AdminWeb.Guardian
   alias GSMLG.AdminWeb.Guardian.ApiAuthErrorHandler
 
   def init(opts), do: opts
@@ -13,10 +14,10 @@ defmodule GSMLG.AdminWeb.Plugs.MCPAuth do
         unauthorized(conn, {:unauthorized, :no_resource})
 
       token ->
-        case GSMLG.AdminWeb.Guardian.resource_from_token(token, %{"typ" => "access"}, []) do
+        case Guardian.resource_from_token(token, Guardian.admin_access_claims(), []) do
           {:ok, user, _claims} ->
             conn
-            |> GSMLG.AdminWeb.Guardian.Plug.put_current_resource(user)
+            |> Guardian.Plug.put_current_resource(user)
             |> assign(:actor, user)
 
           {:error, reason} ->

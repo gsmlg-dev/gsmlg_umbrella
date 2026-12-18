@@ -3,6 +3,17 @@ defmodule GSMLG.AdminWeb.Guardian do
 
   use GSMLG.AdminWeb.Guardian.DBHooks
 
+  # Public and admin sign-ins can share an issuer. Mark admin access tokens
+  # explicitly so admin-only APIs can distinguish the issuing application.
+  @admin_access %{"typ" => "access", "gsmlg_app" => "admin"}
+
+  def admin_access_claims, do: @admin_access
+
+  def build_claims(%{"typ" => "access"} = claims, _resource, _opts),
+    do: {:ok, Map.merge(claims, @admin_access)}
+
+  def build_claims(claims, _resource, _opts), do: {:ok, claims}
+
   def subject_for_token(%{id: id}, _claims) do
     # You can use any value for the subject of your token but
     # it should be useful in retrieving the resource later, see

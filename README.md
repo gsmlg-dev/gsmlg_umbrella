@@ -106,6 +106,9 @@ searching projected text, and uploading ordinary files. Supporting files use
 the document's filename stem, such as `design.md` and `design/diagram.svg`.
 Signed S3 access supports ordinary file transfer. The authenticated admin MCP
 endpoint `/mcp/gao_knowledge` exposes `knowledge.read` and `knowledge.edit`.
+The [Admin GraphQL API](docs/gao_knowledge/graphql.md) at
+`POST /api/gao_knowledge/graphql` supports browsing, search, versioned reads
+and conditional edits. Both APIs require an access token issued by Admin.
 Production configuration and operations are described in the
 [operator runbook](docs/gao_knowledge/operator-runbook.md).
 

@@ -128,13 +128,14 @@ defmodule GSMLG.GaoKnowledge.Operations do
          {:ok, updated} <- update_text(source.bytes, change) do
       id = Ecto.UUID.generate()
       {:ok, path} = Bundle.relative_path(bundle, params.object_key)
-      diagnostics = Okf.parse(path, updated).diagnostics |> Enum.take(30)
+      {diagnostics, truncated} = Okf.bounded_diagnostics(Okf.parse(path, updated).diagnostics)
 
       details = %{
         "before_bytes" => byte_size(source.bytes),
         "after_bytes" => byte_size(updated),
         "replacement_count" => if(is_list(change), do: length(change), else: 1),
-        "diagnostics" => diagnostics
+        "diagnostics" => diagnostics,
+        "diagnostics_truncated" => truncated
       }
 
       intent =
@@ -273,7 +274,7 @@ defmodule GSMLG.GaoKnowledge.Operations do
   defp present(bundle, key, result) do
     token = current_result_revision(bundle, key, result)
     {:ok, path} = Bundle.relative_path(bundle, key)
-    {local, indexed_revision} = local_index_state(bundle.id, path, token)
+    {local, indexed_revision, semantic} = index_state(bundle.id, path, token)
 
     {:ok,
      result
@@ -282,28 +283,25 @@ defmodule GSMLG.GaoKnowledge.Operations do
      |> Map.put("fresh_read_required", is_nil(token))
      |> Map.put("index_state", local)
      |> Map.put("indexed_revision", indexed_revision)
-     |> Map.put(
-       "semantic_index",
-       if(token, do: ExternalIndex.status(bundle.id, path), else: %{status: "unavailable"})
-     )}
+     |> Map.put("semantic_index", semantic)}
   end
 
-  defp local_index_state(_bundle_id, _path, nil), do: {"unavailable", nil}
+  defp index_state(_bundle_id, _path, nil), do: {"unavailable", nil, %{status: "unavailable"}}
 
-  defp local_index_state(bundle_id, path, token) do
+  defp index_state(bundle_id, path, token) do
     {:ok, {^bundle_id, revision}} = Token.verify(:revision, token)
     expected = Bundle.identity(revision)
 
     case Projections.file(bundle_id, path) do
-      %{revision: ^expected, body: body, kind: kind}
+      %{revision: ^expected, body: body, kind: kind} = file
       when is_binary(body) and kind in ["concept", "markdown"] ->
-        {"ready", token}
+        {"ready", token, ExternalIndex.status(file)}
 
       %{revision: ^expected} ->
-        {"unavailable", nil}
+        {"unavailable", nil, %{status: "unavailable"}}
 
       _ ->
-        {"queued", nil}
+        {"queued", nil, ExternalIndex.status(nil)}
     end
   end
 
