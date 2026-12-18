@@ -116,6 +116,14 @@ defmodule GSMLG.GaoKnowledge.ArchiveTest do
              Archive.preflight_paths(["cover/image.png"], ["cover"])
   end
 
+  test "finds just the existing files displaced by a batch of incoming paths" do
+    existing = ~w(one one-more two/x two/y Docs/old.md kept/a unchanged.md)
+    incoming = ~w(one/a two docs/new.md kept/b unchanged.md)
+    assert {:ok, displaced?} = Archive.displacement_filter(incoming)
+    assert Enum.filter(existing, displaced?) == ~w(one two/x two/y Docs/old.md)
+    assert {:error, _} = Archive.displacement_filter(~w(one ONE/a))
+  end
+
   @tag :tmp_dir
   test "imports and exports a directory without silently overwriting existing bytes", %{
     tmp_dir: root

@@ -7,6 +7,7 @@ defmodule GSMLG.GaoKnowledge.Reconciler do
 
   alias GSMLG.GaoKnowledge.{Bundle, ExternalIndex, Operations, Projections}
   alias GSMLG.GaoKnowledge.State.{Operation, Scan}
+  alias GSMLG.GaoKnowledge.Sync.Journal
   alias GSMLG.Repo
   alias GSMLG.Storage.EmbeddedESS
 
@@ -209,12 +210,18 @@ defmodule GSMLG.GaoKnowledge.Reconciler do
   end
 
   defp observe_keys(bundle, keys, generation, scan_id, mode) do
-    Enum.reduce_while(keys, :ok, fn key, :ok ->
+    keys
+    |> Enum.reduce_while([], fn key, acc ->
       case Projections.observe(bundle, key, generation, scan_id, mode) do
-        :ok -> {:cont, :ok}
+        :ok -> {:cont, acc}
+        {:ok, observation} -> {:cont, [observation | acc]}
         {:error, _} = error -> {:halt, error}
       end
     end)
+    |> case do
+      {:error, _} = error -> error
+      observations -> Journal.record_many(bundle, Enum.reverse(observations))
+    end
   end
 
   defp locked(bundle, fun) do

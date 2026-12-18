@@ -87,6 +87,7 @@ defmodule GSMLG.GaoKnowledge.TestReplica do
   defp install(%{"kind" => "delete", "path" => path}, replica) do
     file = local(replica, path)
     if File.exists?(file), do: File.rm!(file)
+    prune_empty(Path.dirname(file), replica.root)
     %{replica | entries: Map.delete(replica.entries, path)}
   end
 
@@ -110,6 +111,21 @@ defmodule GSMLG.GaoKnowledge.TestReplica do
     File.write!(tmp, bytes)
     File.rename!(tmp, file)
     %{replica | entries: Map.put(replica.entries, path, entry)}
+  end
+
+  defp prune_empty(root, root), do: :ok
+
+  defp prune_empty(directory, root) do
+    case File.rmdir(directory) do
+      :ok ->
+        prune_empty(Path.dirname(directory), root)
+
+      {:error, reason} when reason in [:enotempty, :eexist, :enoent] ->
+        :ok
+
+      {:error, reason} ->
+        raise File.Error, reason: reason, action: "remove directory", path: directory
+    end
   end
 
   def prepare(replica, path, bytes) do

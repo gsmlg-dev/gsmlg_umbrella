@@ -178,7 +178,7 @@ defmodule GSMLG.GaoKnowledge.Sync.Commit do
     # Store the exact committed revision. The durable refresh queue separately
     # reconciles the latest S3 head, which can already be different on retry.
     {:ok, path} = Bundle.relative_path(bundle, head.key)
-    Journal.record(bundle, path, head, id)
+    Journal.record_many(bundle, [{path, head}], id)
   end
 
   defp record_commit(_, _, _, _, _), do: :ok

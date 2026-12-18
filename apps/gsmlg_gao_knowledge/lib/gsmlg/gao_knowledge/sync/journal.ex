@@ -7,7 +7,7 @@ defmodule GSMLG.GaoKnowledge.Sync.Journal do
 
   import Ecto.Query
 
-  alias GSMLG.GaoKnowledge.{Bundle, Token}
+  alias GSMLG.GaoKnowledge.{Archive, Bundle, Token}
   alias GSMLG.GaoKnowledge.State.{Change, Operation, Scan}
   alias GSMLG.Repo
   alias GSMLG.Storage.EmbeddedESS
@@ -33,28 +33,135 @@ defmodule GSMLG.GaoKnowledge.Sync.Journal do
     end
   end
 
-  # ESS can commit before the transaction saving its receipt is lost. While
-  # holding the scan lock, drain earlier durable ESS receipts for this key
-  # before appending a later observation. Never replay a write or lock another
-  # operation row here. A concurrent retry can already hold that row lock.
-  def record(bundle, path, head, current_id \\ nil) do
+  # A listing can observe a new file before the absence pass reaches the
+  # previous, incompatible path. Publish the confirmed removals and additions
+  # in one transaction so even a one-entry change page is safe to apply.
+  def record_many(bundle, observations, current_id \\ nil)
+  def record_many(_bundle, [], _current_id), do: :ok
+
+  def record_many(bundle, observations, current_id) do
+    # A committed intent can be missing from the journal even when the
+    # displayed path is unchanged (file -> child -> file). Drain related
+    # receipts in ESS commit order before considering the latest heads.
+    bundle
+    |> earlier_receipts(observations, current_id)
+    |> Enum.each(&record_batch(bundle, [&1], :receipt))
+
+    record_batch(bundle, observations, if(current_id, do: :receipt, else: :scan))
+  end
+
+  defp record_batch(bundle, changes, source) do
+    case additions(bundle.id, changes) do
+      [] ->
+        :ok
+
+      [{_, head} | _] = incoming ->
+        paths = Enum.map(incoming, &elem(&1, 0))
+        rows = from(c in Change, where: c.bundle == ^bundle.id)
+        live = from(c in inventory(:baseline, rows), select: c.path)
+
+        live
+        |> Repo.stream()
+        |> Stream.filter(displacement_filter(paths))
+        |> Enum.each(&retire(bundle, &1, head, source))
+    end
+
+    Enum.each(changes, fn {path, head} -> append(bundle.id, path, head) end)
+  end
+
+  defp displacement_filter(paths) do
+    case Archive.displacement_filter(paths) do
+      {:ok, filter} -> filter
+      {:error, _} -> Repo.rollback(:head_changed)
+    end
+  end
+
+  defp additions(bundle, changes) do
+    upserts = Enum.filter(changes, fn {_, head} -> head[:version_id] != nil end)
+    paths = Enum.map(upserts, &elem(&1, 0))
+
+    previous =
+      from(c in Change,
+        where: c.bundle == ^bundle and c.path in ^paths,
+        distinct: c.path,
+        order_by: [asc: c.path, desc: c.id],
+        select: {c.path, {c.head_revision, c.version_id}}
+      )
+      |> Repo.all()
+      |> Map.new()
+
+    Enum.filter(upserts, fn {path, head} ->
+      case previous[path] do
+        nil -> true
+        {_, nil} = last -> newer?(last, head.head_revision)
+        _ -> false
+      end
+    end)
+  end
+
+  defp retire(bundle, path, head, source) do
+    key = bundle.prefix <> path
+    generation = head.bucket_generation
+
+    stamp =
+      case EmbeddedESS.deletion_revision(bundle.backend, key, generation) do
+        {:ok, stamp} -> stamp
+        {:error, :head_changed} when source == :receipt -> historical_absence(bundle, key, head)
+        {:error, reason} -> Repo.rollback(reason)
+      end
+
+    append(bundle.id, path, %{
+      key: key,
+      backend_id: bundle.backend.backend_id,
+      bucket_generation: generation,
+      head_revision: stamp
+    })
+  end
+
+  # A newer, restored head can hide a deletion. The ESS namespace policy
+  # proves the old file was absent at the incompatible commit. Use that
+  # observation only when ESS also confirms the later deletion and restore.
+  defp historical_absence(bundle, key, receipt) do
+    generation = receipt.bucket_generation
+
+    with {:ok, %{bucket_generation: ^generation, head_revision: restored}} <-
+           EmbeddedESS.head(bundle.backend, key),
+         {:ok, removed} when is_integer(removed) <-
+           EmbeddedESS.deletion_revision(bundle.backend, receipt.key, generation),
+         true <- receipt.head_revision < removed and removed < restored do
+      receipt.head_revision
+    else
+      _ -> Repo.rollback(:head_changed)
+    end
+  end
+
+  # Never replay a write or lock another operation row while holding the
+  # scan lock. A concurrent retry can already hold that row lock.
+  defp earlier_receipts(bundle, [{_, first} | _] = observations, current_id) do
     pending =
       from(op in Operation,
-        where: op.bundle == ^bundle.id and op.object_key == ^head.key,
-        where: is_nil(op.result) and like(op.actor, "sync:%"),
-        select: {op.id, op.intent}
+        where: op.bundle == ^bundle.id and is_nil(op.result) and like(op.actor, "sync:%"),
+        select: {op.id, op.object_key, op.intent}
       )
 
-    pending
-    |> Repo.all()
-    |> Enum.reject(fn {id, _} -> id == current_id end)
-    |> Enum.flat_map(fn {_id, intent} ->
-      recover_head(bundle.backend, head, :erlang.binary_to_term(intent, [:safe]))
-    end)
-    |> Enum.sort_by(& &1.head_revision)
-    |> Enum.each(&append(bundle.id, path, &1))
+    observed = Map.new(observations)
+    upserts = for {path, head} <- observations, head[:version_id], do: path
+    displaced? = displacement_filter(upserts)
+    cutoff = if current_id, do: first.head_revision
 
-    append(bundle.id, path, head)
+    # The scan lock precedes all head reads. For a recovered commit only
+    # consider receipts that predate it, even on another path.
+    receipts =
+      for {id, key, intent} <- Repo.stream(pending),
+          id != current_id,
+          {:ok, path} <- [Bundle.relative_path(bundle, key)],
+          Map.has_key?(observed, path) or displaced?.(path),
+          head = Map.get(observed, path, %{first | head_revision: cutoff}),
+          prior <- recover_head(bundle.backend, head, :erlang.binary_to_term(intent, [:safe])) do
+        {path, prior}
+      end
+
+    Enum.sort_by(receipts, fn {_path, head} -> head.head_revision end)
   end
 
   defp recover_head(backend, observed, {:sync, %{write: write}})
