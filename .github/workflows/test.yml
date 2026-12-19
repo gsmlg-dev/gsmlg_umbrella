@@ -129,6 +129,31 @@ jobs:
           epmd -address 127.0.0.1 -daemon
           mix test
 
+      - name: Verify Gao Knowledge draft acknowledgements with embedded ESS
+        env:
+          MIX_ENV: test
+          GSMLG_CONFIG_PATH: ${{ runner.temp }}/gao-knowledge-draft.toml
+          GSMLG_GAO_KNOWLEDGE__DATA_ROOT: ${{ runner.temp }}/gao-knowledge-draft-storage
+        run: |
+          cp apps/gsmlg_config/priv/gsmlg.test.toml "$GSMLG_CONFIG_PATH"
+          cat >> "$GSMLG_CONFIG_PATH" <<'TOML'
+
+          [gao_knowledge]
+          enabled = true
+          namespace_policy = "dedicated-bucket"
+          listener_ip = "127.0.0.1"
+          listener_port = 19030
+          scan_interval_ms = 60000
+
+          [[gao_knowledge.bundles]]
+          id = "draft-ci-bootstrap"
+          bucket = "gao-knowledge-draft-ci-bootstrap"
+          prefix = ""
+          TOML
+          export ESS_MASTER_KEY="$(openssl rand -base64 32)"
+          # Keep the Concord replica identity stable before runtime config is read.
+          elixir --name gao_draft_ci@127.0.0.1 -S mix test apps/gsmlg_admin_web/test/gsmlg/admin_web/live/gao_knowledge_live_test.exs --only knowledge_draft --trace
+
       - name: Verify embedded ESS over S3
         env:
           MIX_ENV: test

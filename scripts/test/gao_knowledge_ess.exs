@@ -4,7 +4,8 @@ defmodule GSMLG.Storage.EmbeddedESSContractTest do
   use ExUnit.Case, async: false
 
   alias ExStorageService.{IAM, Storage.Versioning}
-  alias ExStorageService.Metadata.FilesystemNamespace
+  alias ExStorageService.Metadata.{FilesystemNamespace, ListIndex}
+  alias ExStorageService.Metadata.Backend.Concord, as: MetadataBackend
   alias ExStorageServiceSdk, as: S3
   alias GSMLG.Storage.EmbeddedESS, as: ESS
   alias GSMLG.Storage.EmbeddedESS.Host
@@ -516,6 +517,35 @@ defmodule GSMLG.Storage.EmbeddedESSContractTest do
     assert {:ok, _} = S3.call(client, "CreateBucket", %{"Bucket" => bucket})
     assert {:ok, %{state: :active}} = FilesystemNamespace.status(bucket)
     assert {:ok, _} = S3.put_object(client, bucket, "knowledge/doc.md", "recreated")
+    assert_namespace_conflict(S3.put_object(client, bucket, "knowledge", "ancestor"))
+  end
+
+  test "host startup leaves an unready listing index recoverable", ctx do
+    %{backend: backend, bucket: bucket, client: client} = ctx
+    assert {:ok, generation} = ESS.generation(backend)
+    root_key = ListIndex.root_key(bucket, generation)
+    assert {:ok, %{value: root}} = MetadataBackend.get(root_key)
+
+    assert :ok = MetadataBackend.delete(root_key)
+
+    assert {:error, {:namespace_setup_failed, ^bucket, :listing_index_migration_required}} =
+             Host.prepare_namespaces([{bucket, ["knowledge"]}])
+
+    assert {:ok, :disabled} = FilesystemNamespace.status(bucket)
+    assert :ok = MetadataBackend.put(root_key, %{root | state: :building})
+
+    assert {:error, {:namespace_setup_failed, ^bucket, :listing_index_unavailable}} =
+             Host.prepare_namespaces([{bucket, ["knowledge"]}])
+
+    assert {:ok, :disabled} = FilesystemNamespace.status(bucket)
+    assert :ok = MetadataBackend.put(root_key, root)
+    assert :ignore = Host.prepare_namespaces([{bucket, ["knowledge"]}])
+
+    assert {:ok, %{state: :active, directories: ["knowledge"]}} =
+             FilesystemNamespace.status(bucket)
+
+    assert {:ok, _} = S3.put_object(client, bucket, "knowledge/note.md", "recovered")
+    assert {:ok, %{bytes: "recovered"}} = ESS.read(backend, "knowledge/note.md")
     assert_namespace_conflict(S3.put_object(client, bucket, "knowledge", "ancestor"))
   end
 
