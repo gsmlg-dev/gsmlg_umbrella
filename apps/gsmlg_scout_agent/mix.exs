@@ -30,7 +30,7 @@ defmodule GSMLG.ScoutAgent.MixProject do
   defp deps do
     [
       {:gsmlg_scout, in_umbrella: true},
-      {:nimble_pool, "~> 1.1"}
+      {:nimble_pool, "~> 1.2"}
     ]
   end
 

@@ -30,8 +30,8 @@ defmodule GSMLG.Config.MixProject do
       {:gsmlg_logger, in_umbrella: true},
       {:gsmlg_telemetry, in_umbrella: true},
       {:formata, "~> 0.4"},
-      {:libcluster, "~> 3.5"},
-      {:nimble_options, "~> 1.1"},
+      {:libcluster, "~> 3.6"},
+      {:nimble_options, "~> 1.2"},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false}
     ]

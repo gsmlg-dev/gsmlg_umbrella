@@ -3,9 +3,9 @@
   "version": "5.13.12",
   "type": "module",
   "dependencies": {
-    "@duskmoon-dev/core": "2.6.0",
+    "@duskmoon-dev/core": "2.8.0",
     "@tailwindcss/typography": "0.5.20",
-    "duskmoon_phoenix": "2.6.0",
+    "duskmoon_phoenix": "2.8.0",
     "highlight.js": "^11.12.0"
   }
 }

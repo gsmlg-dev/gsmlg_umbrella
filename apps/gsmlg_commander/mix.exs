@@ -30,10 +30,10 @@ defmodule GSMLG.Commander.MixProject do
       {:gsmlg_logger, in_umbrella: true},
       {:gsmlg_config, in_umbrella: true},
       {:gsmlg_commander_protocol, in_umbrella: true},
-      {:phoenix_socket_client, "~> 0.8"},
+      {:phoenix_socket_client, "~> 0.10"},
       {:phoenix_pubsub, "~> 2.4"},
       {:jason, "~> 1.4"},
-      {:erlexec, "~> 2.5"},
+      {:erlexec, "~> 2.7"},
       {:bcrypt_elixir, "~> 4.0"},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false}

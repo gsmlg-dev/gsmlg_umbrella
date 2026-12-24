@@ -45,7 +45,7 @@ defmodule GSMLG.CommanderTest.MixProject do
       {:jason, "~> 1.4"},
 
       # PTY handling via erlexec
-      {:erlexec, "~> 2.5"},
+      {:erlexec, "~> 2.7"},
 
       # Development and test tools
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},

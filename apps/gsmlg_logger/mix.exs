@@ -37,7 +37,7 @@ defmodule GSMLG.Logger.MixProject do
   defp deps do
     [
       {:jason, "~> 1.4"},
-      {:plug, "~> 1.20", optional: true},
+      {:plug, "~> 1.21", optional: true},
       {:decimal, "~> 3.2", optional: true},
       {:ecto, "~> 3.15", optional: true},
       {:telemetry, "~> 1.4", optional: true},

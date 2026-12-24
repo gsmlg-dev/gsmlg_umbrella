@@ -14,14 +14,15 @@ defmodule GSMLG.GaoKnowledge.MixProject do
       deps: [
         {:gsmlg, in_umbrella: true},
         {:gsmlg_storage, in_umbrella: true},
-        {:backplane_mcp_protocol, "~> 1.10.128"},
-        {:backplane_schema, "~> 1.10.60"},
+        {:backplane_mcp_protocol, "~> 1.10"},
+        {:backplane_schema, "~> 1.10"},
         {:formata, "~> 0.4"},
         {:jason, "~> 1.4"},
-        {:tesla, "~> 1.22"},
-        {:mdex, "~> 0.15"},
-        {:plug, "~> 1.20"},
-        {:plug_crypto, "~> 2.1"}
+        {:tesla, "~> 1.23"},
+        {:mdex, "~> 0.16"},
+        {:mdex_native, "~> 0.5"},
+        {:plug, "~> 1.21"},
+        {:plug_crypto, "~> 2.2"}
       ]
     ]
   end
