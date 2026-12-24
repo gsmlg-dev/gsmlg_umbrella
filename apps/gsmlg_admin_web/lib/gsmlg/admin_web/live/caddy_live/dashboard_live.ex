@@ -246,13 +246,13 @@ defmodule GSMLG.AdminWeb.CaddyLive.DashboardLive do
             <p class="text-base-content/60 mt-1">Reverse proxy status and monitoring</p>
           </div>
           <button phx-click="refresh" class="btn btn-primary btn-sm gap-2">
-            <.dm_mdi name="refresh" class="size-4" /> Refresh
+            <.dm_icon name="ui:refresh" class="size-4" /> Refresh
           </button>
         </div>
 
         <%= if not @enabled do %>
           <div class="alert alert-info">
-            <.dm_mdi name="information-outline" class="size-6 shrink-0" />
+            <.dm_icon name="ui:info-circle" class="size-6 shrink-0" />
             <div>
               <p class="font-semibold">Caddy module is disabled</p>
               <p class="text-sm mt-1">
@@ -266,7 +266,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.DashboardLive do
           <div class="card bg-base-100 shadow">
             <div class="card-body">
               <h2 class="card-title flex items-center gap-2">
-                <.dm_mdi name="power" class="size-5 text-primary" /> Enable Caddy
+                <.dm_icon name="ui:power" class="size-5 text-primary" /> Enable Caddy
               </h2>
               <p class="text-sm text-base-content/60 mb-4">
                 Configure the connection settings and start the Caddy integration.
@@ -281,7 +281,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.DashboardLive do
                 />
                 <div class="flex items-center gap-3 pt-2">
                   <button type="submit" class="btn btn-success gap-2">
-                    <.dm_mdi name="power" class="size-5" /> Enable Caddy
+                    <.dm_icon name="ui:power" class="size-5" /> Enable Caddy
                   </button>
                 </div>
               </.form>
@@ -305,8 +305,8 @@ defmodule GSMLG.AdminWeb.CaddyLive.DashboardLive do
               <div class="card-body">
                 <h2 class="card-title text-base">Operating Mode</h2>
                 <div class="flex items-center gap-3 mt-2">
-                  <.dm_mdi
-                    name={if @mode == :embedded, do: "cube-outline", else: "cloud-outline"}
+                  <.dm_icon
+                    name={if @mode == :embedded, do: "ui:package", else: "ui:cloud"}
                     class="size-8 text-primary"
                   />
                   <span class="text-2xl font-bold">{format_mode(@mode)}</span>
@@ -322,8 +322,8 @@ defmodule GSMLG.AdminWeb.CaddyLive.DashboardLive do
                   "badge badge-lg mt-2",
                   if(@ready, do: "badge-success", else: "badge-error")
                 ]}>
-                  <.dm_mdi
-                    name={if @ready, do: "check-circle-outline", else: "close-circle-outline"}
+                  <.dm_icon
+                    name={if @ready, do: "ui:check-circle", else: "ui:close-circle"}
                     class="size-4 mr-1"
                   />
                   {if @ready, do: "Ready", else: "Not Ready"}
@@ -339,8 +339,8 @@ defmodule GSMLG.AdminWeb.CaddyLive.DashboardLive do
                   "badge badge-lg mt-2",
                   if(@configured, do: "badge-success", else: "badge-warning")
                 ]}>
-                  <.dm_mdi
-                    name={if @configured, do: "check-circle-outline", else: "alert-outline"}
+                  <.dm_icon
+                    name={if @configured, do: "ui:check-circle", else: "ui:warning-triangle"}
                     class="size-4 mr-1"
                   />
                   {if @configured, do: "Configured", else: "Not Configured"}
@@ -353,32 +353,32 @@ defmodule GSMLG.AdminWeb.CaddyLive.DashboardLive do
           <div class="card bg-base-100 shadow">
             <div class="card-body">
               <h2 class="card-title flex items-center gap-2">
-                <.dm_mdi name="sync" class="size-5 text-primary" /> Synchronization Status
+                <.dm_icon name="ui:sync" class="size-5 text-primary" /> Synchronization Status
               </h2>
               <%= case format_sync_status(@sync_status) do %>
                 <% {:ok, message} -> %>
                   <div class="alert alert-success">
-                    <.dm_mdi name="check-circle-outline" class="size-5" />
+                    <.dm_icon name="ui:check-circle" class="size-5" />
                     <span>{message}</span>
                   </div>
                 <% {:drift, message} -> %>
                   <div class="alert alert-warning">
-                    <.dm_mdi name="alert-outline" class="size-5" />
+                    <.dm_icon name="ui:warning-triangle" class="size-5" />
                     <span>{message}</span>
                   </div>
                 <% {:error, message} -> %>
                   <div class="alert alert-error">
-                    <.dm_mdi name="close-circle-outline" class="size-5" />
+                    <.dm_icon name="ui:close-circle" class="size-5" />
                     <span>{message}</span>
                   </div>
                 <% {:info, message} -> %>
                   <div class="alert alert-info">
-                    <.dm_mdi name="information-outline" class="size-5" />
+                    <.dm_icon name="ui:info-circle" class="size-5" />
                     <span>{message}</span>
                   </div>
                 <% {:disabled, _} -> %>
                   <div class="alert">
-                    <.dm_mdi name="minus-circle-outline" class="size-5" />
+                    <.dm_icon name="ui:minus-circle" class="size-5" />
                     <span>Not available — Caddy module is disabled</span>
                   </div>
               <% end %>
@@ -388,7 +388,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.DashboardLive do
           <div class="card bg-base-100 shadow">
             <div class="card-body">
               <h2 class="card-title flex items-center gap-2">
-                <.dm_mdi name="cog-outline" class="size-5 text-primary" /> Settings
+                <.dm_icon name="ui:settings" class="size-5 text-primary" /> Settings
               </h2>
               <p class="text-sm text-base-content/60 mb-4">
                 Changes apply immediately but are not persisted to the TOML file.
@@ -402,10 +402,10 @@ defmodule GSMLG.AdminWeb.CaddyLive.DashboardLive do
                 />
                 <div class="flex items-center gap-3 pt-2">
                   <button type="submit" class="btn btn-primary gap-2">
-                    <.dm_mdi name="content-save-outline" class="size-5" /> Save & Restart
+                    <.dm_icon name="ui:save" class="size-5" /> Save & Restart
                   </button>
                   <button type="button" phx-click="disable" class="btn btn-error btn-outline gap-2">
-                    <.dm_mdi name="power-off" class="size-5" /> Disable Caddy
+                    <.dm_icon name="ui:disable" class="size-5" /> Disable Caddy
                   </button>
                 </div>
               </.form>
@@ -415,20 +415,20 @@ defmodule GSMLG.AdminWeb.CaddyLive.DashboardLive do
           <div class="card bg-base-100 shadow">
             <div class="card-body">
               <h2 class="card-title flex items-center gap-2">
-                <.dm_mdi name="lightning-bolt" class="size-5 text-primary" /> Quick Actions
+                <.dm_icon name="ui:bolt" variant="solid" class="size-5 text-primary" /> Quick Actions
               </h2>
               <div class="flex flex-wrap gap-3 mt-3">
                 <.link navigate={~p"/caddy/config"} class="btn btn-outline gap-2">
-                  <.dm_mdi name="text-box-outline" class="size-5" /> Configuration
+                  <.dm_icon name="ui:file-text" class="size-5" /> Configuration
                 </.link>
                 <.link navigate={~p"/caddy/server"} class="btn btn-outline gap-2">
-                  <.dm_mdi name="cog-outline" class="size-5" /> Server Control
+                  <.dm_icon name="ui:settings" class="size-5" /> Server Control
                 </.link>
                 <.link navigate={~p"/caddy/metrics"} class="btn btn-outline gap-2">
-                  <.dm_mdi name="chart-bar" class="size-5" /> Metrics
+                  <.dm_icon name="ui:chart-bar" class="size-5" /> Metrics
                 </.link>
                 <.link navigate={~p"/caddy/logs"} class="btn btn-outline gap-2">
-                  <.dm_mdi name="file-search-outline" class="size-5" /> Logs
+                  <.dm_icon name="ui:logs" class="size-5" /> Logs
                 </.link>
               </div>
             </div>
@@ -498,7 +498,8 @@ defmodule GSMLG.AdminWeb.CaddyLive.DashboardLive do
         <div class="form-control">
           <label class="label">
             <span class="label-text font-medium">
-              <.dm_mdi name="play" class="size-4 inline text-success" /> Start Command
+              <.dm_icon name="ui:play" variant="solid" class="size-4 inline text-success" />
+              Start Command
             </span>
           </label>
           <input
@@ -513,7 +514,8 @@ defmodule GSMLG.AdminWeb.CaddyLive.DashboardLive do
         <div class="form-control">
           <label class="label">
             <span class="label-text font-medium">
-              <.dm_mdi name="stop" class="size-4 inline text-error" /> Stop Command
+              <.dm_icon name="ui:stop" variant="solid" class="size-4 inline text-error" />
+              Stop Command
             </span>
           </label>
           <input
@@ -528,7 +530,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.DashboardLive do
         <div class="form-control">
           <label class="label">
             <span class="label-text font-medium">
-              <.dm_mdi name="refresh" class="size-4 inline text-warning" /> Restart Command
+              <.dm_icon name="ui:refresh" class="size-4 inline text-warning" /> Restart Command
             </span>
           </label>
           <input
@@ -543,7 +545,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.DashboardLive do
         <div class="form-control">
           <label class="label">
             <span class="label-text font-medium">
-              <.dm_mdi name="heart-pulse" class="size-4 inline text-info" /> Health Check Command
+              <.dm_icon name="ui:activity" class="size-4 inline text-info" /> Health Check Command
             </span>
           </label>
           <input

@@ -48,9 +48,45 @@ defmodule GSMLG.Web.PublicNativeHTMLTest do
     assert [_card] = Floki.find(visible, "article")
     assert [_link] = Floki.find(visible, "a[href='https://github.com/gsmlg-dev/native-ui']")
 
+    assert [_star] =
+             Floki.find(
+               visible,
+               "a[href$='/stargazers'] svg[data-icon='ui:star'][data-icon-variant=solid][role=img]"
+             )
+
+    profiles = Floki.find(document, "header a[href='https://github.com/gsmlg-dev']")
+    assert profiles != []
+
+    for profile <- profiles do
+      assert Floki.text(profile) =~ "GitHub"
+      assert [_icon] = Floki.find(profile, "svg[data-icon='ui:external-link'][aria-hidden=true]")
+    end
+
     for tab <- [first, second, third] do
       [panel_id] = Floki.attribute(tab, "aria-controls")
       assert [_panel] = Floki.find(document, "section[role=tabpanel]##{panel_id}")
+    end
+  end
+
+  test "repository statistics use distinct, labeled original icons" do
+    repo = %{
+      "name" => "example",
+      "html_url" => "https://github.com/gsmlg-dev/example",
+      "stargazers_count" => 3,
+      "forks" => 2,
+      "open_issues" => 1
+    }
+
+    document =
+      render_component(&GSMLG.Component.Github.github_repo_info_card/1, repo: repo)
+      |> native_document()
+
+    for {path, icon} <- [{"stargazers", "star"}, {"forks", "git-fork"}, {"issues", "git-issue"}] do
+      assert [_icon] =
+               Floki.find(
+                 document,
+                 "a[href$='/#{path}'] svg[data-icon='ui:#{icon}'][aria-label][role=img]"
+               )
     end
   end
 
@@ -69,6 +105,20 @@ defmodule GSMLG.Web.PublicNativeHTMLTest do
     end
   end
 
+  test "provider links identify each service by name with a decorative sign-in icon" do
+    document =
+      render_component(&SignHTML.sign_in/1,
+        flash: %{},
+        changeset: Phoenix.Component.to_form(%{}, as: :auth)
+      )
+      |> native_document()
+
+    for provider <- ["Google", "Apple"] do
+      assert [link] = Enum.filter(Floki.find(document, "a"), &(Floki.text(&1) =~ provider))
+      assert [_icon] = Floki.find(link, "svg[data-icon='ui:sign-in'][aria-hidden=true]")
+    end
+  end
+
   defp native_document(html) do
     document = Floki.parse_document!(html)
 
@@ -80,6 +130,7 @@ defmodule GSMLG.Web.PublicNativeHTMLTest do
       |> Enum.uniq()
 
     assert custom_tags == []
+    assert Floki.find(document, "[data-icon-missing], [data-icon-provider]") == []
     document
   end
 end

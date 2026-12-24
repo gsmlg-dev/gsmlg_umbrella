@@ -850,15 +850,15 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
 
   defp file_icon(path) do
     case MIME.from_path(path) do
-      "text/markdown" -> "language-markdown"
-      "application/pdf" -> "file-pdf-box"
-      "image/" <> _ -> "image-outline"
-      "audio/" <> _ -> "music-note"
-      "video/" <> _ -> "filmstrip"
-      "application/zip" -> "folder-zip-outline"
-      "application/json" -> "code-json"
-      "text/" <> _ -> "text-box-outline"
-      _ -> "file-outline"
+      "text/markdown" -> "ui:file-markdown"
+      "application/pdf" -> "ui:file-pdf"
+      "image/" <> _ -> "ui:file-image"
+      "audio/" <> _ -> "ui:file-audio"
+      "video/" <> _ -> "ui:file-video"
+      "application/zip" -> "ui:file-archive"
+      "application/json" -> "ui:file-json"
+      "text/" <> _ -> "ui:text"
+      _ -> "ui:file"
     end
   end
 

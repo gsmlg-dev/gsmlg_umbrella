@@ -40,7 +40,7 @@ defmodule GSMLG.Component.Github do
             target="_blank"
             class="flex items-center gap-1 shrink-0 text-xs font-mono text-warning hover:opacity-80"
           >
-            <.dm_mdi name="star" class="w-3.5 h-3.5" />
+            <.dm_icon name="ui:star" variant="solid" label={gettext("Stars")} class="w-3.5 h-3.5" />
             <span>{@repo["stargazers_count"]}</span>
           </a>
         </div>
@@ -205,7 +205,7 @@ defmodule GSMLG.Component.Github do
         <div class="flex items-start justify-between gap-2 w-full">
           <div class="flex items-center gap-1.5 min-w-0">
             <.dm_badge :if={@repo["private"]} size="xs" class="badge-error">
-              <.dm_mdi name="lock-outline" class="w-3 h-3" /> Private
+              <.dm_icon name="ui:lock" class="w-3 h-3" /> Private
             </.dm_badge>
             <.link
               href={@repo["html_url"]}
@@ -233,7 +233,7 @@ defmodule GSMLG.Component.Github do
               target="_blank"
               class="flex items-center gap-1 hover:text-warning transition-colors"
             >
-              <.dm_mdi name="star-outline" class="w-3.5 h-3.5" />
+              <.dm_icon name="ui:star" label={gettext("Stars")} class="w-3.5 h-3.5" />
               {@repo["stargazers_count"]}
             </a>
             <a
@@ -241,7 +241,7 @@ defmodule GSMLG.Component.Github do
               target="_blank"
               class="flex items-center gap-1 hover:text-info transition-colors"
             >
-              <.dm_mdi name="source-fork" class="w-3.5 h-3.5" />
+              <.dm_icon name="ui:git-fork" label={gettext("Forks")} class="w-3.5 h-3.5" />
               {@repo["forks"]}
             </a>
             <a
@@ -249,13 +249,13 @@ defmodule GSMLG.Component.Github do
               target="_blank"
               class="flex items-center gap-1 hover:text-error transition-colors"
             >
-              <.dm_mdi name="alert-circle-outline" class="w-3.5 h-3.5" />
+              <.dm_icon name="ui:git-issue" label={gettext("Open issues")} class="w-3.5 h-3.5" />
               {@repo["open_issues"]}
             </a>
           </div>
           <.link href={@repo["html_url"]} target="_blank">
             <.dm_btn variant="ghost" size="xs">
-              <.dm_mdi name="github" class="w-3.5 h-3.5" /> View
+              <.dm_icon name="ui:external-link" class="w-3.5 h-3.5" /> View
             </.dm_btn>
           </.link>
         </div>

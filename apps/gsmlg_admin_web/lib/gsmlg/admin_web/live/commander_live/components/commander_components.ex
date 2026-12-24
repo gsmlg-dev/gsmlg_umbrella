@@ -7,6 +7,8 @@ defmodule GSMLG.AdminWeb.CommanderLive.Components do
 
   use Phoenix.Component
 
+  import DuskmoonPhoenix.Component.Icon.Original, only: [dm_icon: 1]
+
   @doc """
   Renders a status badge for commander status.
   """
@@ -80,19 +82,19 @@ defmodule GSMLG.AdminWeb.CommanderLive.Components do
   attr :enabled, :boolean, default: true
 
   def capability_badge(assigns) do
-    {icon, label} =
+    label =
       case assigns.capability do
-        :shell -> {"terminal", "Shell"}
-        :files -> {"folder", "Files"}
-        :processes -> {"cpu", "Processes"}
-        :system_info -> {"info", "System"}
-        :logs -> {"document", "Logs"}
-        :metrics -> {"chart", "Metrics"}
-        :services -> {"cog", "Services"}
-        _ -> {"bolt", to_string(assigns.capability)}
+        :shell -> "Shell"
+        :files -> "Files"
+        :processes -> "Processes"
+        :system_info -> "System"
+        :logs -> "Logs"
+        :metrics -> "Metrics"
+        :services -> "Services"
+        _ -> to_string(assigns.capability)
       end
 
-    assigns = assign(assigns, icon: icon, label: label)
+    assigns = assign(assigns, :label, label)
 
     ~H"""
     <span
@@ -104,7 +106,7 @@ defmodule GSMLG.AdminWeb.CommanderLive.Components do
         end}
       title={@label}
     >
-      <.capability_icon name={@icon} class="w-3 h-3 mr-1" />
+      <.dm_icon name={capability_icon(@capability)} class="w-3 h-3 mr-1" />
       {@label}
     </span>
     """
@@ -173,7 +175,7 @@ defmodule GSMLG.AdminWeb.CommanderLive.Components do
       <div class="flex items-center">
         <%= if @icon do %>
           <div class={"flex-shrink-0 p-3 rounded-lg #{@color_class}"}>
-            <.stats_icon name={@icon} class="w-6 h-6 text-white" />
+            <.dm_icon name={@icon} class="w-6 h-6 text-white" />
           </div>
         <% end %>
         <div class={if @icon, do: "ml-4", else: ""}>
@@ -240,14 +242,14 @@ defmodule GSMLG.AdminWeb.CommanderLive.Components do
   """
   attr :title, :string, default: "No data"
   attr :description, :string, default: nil
-  attr :icon, :string, default: "inbox"
+  attr :icon, :string, default: "ui:inbox"
 
   slot :actions
 
   def empty_state(assigns) do
     ~H"""
     <div class="text-center py-12">
-      <.empty_icon name={@icon} class="mx-auto h-12 w-12 text-gray-400" />
+      <.dm_icon name={@icon} class="mx-auto h-12 w-12 text-gray-400" />
       <h3 class="mt-2 text-lg font-medium text-gray-900 dark:text-white">{@title}</h3>
       <%= if @description do %>
         <p class="mt-1 text-gray-500 dark:text-gray-400">{@description}</p>
@@ -261,208 +263,16 @@ defmodule GSMLG.AdminWeb.CommanderLive.Components do
     """
   end
 
-  # Icon Components
-
-  defp capability_icon(%{name: "terminal"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
-      />
-    </svg>
-    """
-  end
-
-  defp capability_icon(%{name: "folder"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"
-      />
-    </svg>
-    """
-  end
-
-  defp capability_icon(%{name: "cpu"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"
-      />
-    </svg>
-    """
-  end
-
-  defp capability_icon(%{name: "info"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-      />
-    </svg>
-    """
-  end
-
-  defp capability_icon(%{name: "document"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-      />
-    </svg>
-    """
-  end
-
-  defp capability_icon(%{name: "chart"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-      />
-    </svg>
-    """
-  end
-
-  defp capability_icon(%{name: "cog"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
-      />
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-      />
-    </svg>
-    """
-  end
-
-  defp capability_icon(assigns) do
-    ~H"""
-    <svg class={@class} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M13 10V3L4 14h7v7l9-11h-7z"
-      />
-    </svg>
-    """
-  end
-
-  defp stats_icon(%{name: "server"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"
-      />
-    </svg>
-    """
-  end
-
-  defp stats_icon(%{name: "signal"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"
-      />
-    </svg>
-    """
-  end
-
-  defp stats_icon(%{name: "key"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"
-      />
-    </svg>
-    """
-  end
-
-  defp stats_icon(assigns) do
-    ~H"""
-    <svg class={@class} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-      />
-    </svg>
-    """
-  end
-
-  defp empty_icon(%{name: "inbox"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4"
-      />
-    </svg>
-    """
-  end
-
-  defp empty_icon(%{name: "server"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"
-      />
-    </svg>
-    """
-  end
-
-  defp empty_icon(assigns) do
-    ~H"""
-    <svg class={@class} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M9.172 16.172a4 4 0 015.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-      />
-    </svg>
-    """
-  end
+  def capability_icon(:shell), do: "ui:terminal"
+  def capability_icon(:files), do: "ui:folder"
+  def capability_icon(:processes), do: "ui:cpu"
+  def capability_icon(:system_info), do: "ui:info-circle"
+  def capability_icon(:logs), do: "ui:logs"
+  def capability_icon(:metrics), do: "ui:chart-bar"
+  def capability_icon(:services), do: "ui:settings"
+  def capability_icon(:browser_control), do: "ui:globe"
+  def capability_icon(:resize), do: "ui:expand"
+  def capability_icon(_), do: "ui:help-circle"
 
   # Helper Functions
 

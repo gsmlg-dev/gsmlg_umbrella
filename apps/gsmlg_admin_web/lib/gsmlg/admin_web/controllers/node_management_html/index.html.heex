@@ -60,19 +60,19 @@
       >
         <el-dm-tab tab-id="cluster-topology" active>
           <span class="inline-flex items-center gap-2">
-            <.dm_mdi name="lan" class="h-4 w-4" />
+            <.dm_icon name="ui:network" class="h-4 w-4" />
             <span>Cluster Topology</span>
           </span>
         </el-dm-tab>
         <el-dm-tab tab-id="manual-node-controls">
           <span class="inline-flex items-center gap-2">
-            <.dm_mdi name="server-network" class="h-4 w-4" />
+            <.dm_icon name="ui:server-network" class="h-4 w-4" />
             <span>Manual Node Controls</span>
           </span>
         </el-dm-tab>
         <el-dm-tab tab-id="libcluster-config">
           <span class="inline-flex items-center gap-2">
-            <.dm_mdi name="cog-transfer" class="h-4 w-4" />
+            <.dm_icon name="ui:settings" class="h-4 w-4" />
             <span>Libcluster Configuration</span>
           </span>
         </el-dm-tab>
@@ -82,7 +82,7 @@
             <:title>
               <div class="flex items-center justify-between gap-3">
                 <div class="flex min-w-0 items-center gap-2">
-                  <.dm_mdi name="lan" class="h-5 w-5 text-primary" />
+                  <.dm_icon name="ui:network" class="h-5 w-5 text-primary" />
                   <span class="text-lg font-semibold">Cluster Topology</span>
                 </div>
                 <.dm_badge
@@ -171,7 +171,7 @@
           <.dm_card variant="bordered" class="bg-surface-container" body_class="space-y-4">
             <:title>
               <div class="flex items-center gap-2">
-                <.dm_mdi name="server-network" class="h-5 w-5 text-primary" />
+                <.dm_icon name="ui:server-network" class="h-5 w-5 text-primary" />
                 <span class="text-lg font-semibold">Manual Node Controls</span>
               </div>
             </:title>
@@ -204,7 +204,9 @@
                         data-node-control="start"
                         disabled={@lifecycle_locked?}
                       >
-                        <:prefix><.dm_mdi name="play" class="h-4 w-4" /></:prefix>
+                        <:prefix>
+                          <.dm_icon name="ui:play" variant="solid" class="h-4 w-4" />
+                        </:prefix>
                         Start
                       </.dm_btn>
                     </:actions>
@@ -220,7 +222,9 @@
                         data-node-control="stop"
                         disabled={@lifecycle_locked?}
                       >
-                        <:prefix><.dm_mdi name="stop" class="h-4 w-4" /></:prefix>
+                        <:prefix>
+                          <.dm_icon name="ui:stop" variant="solid" class="h-4 w-4" />
+                        </:prefix>
                         Stop
                       </.dm_btn>
                     </:actions>
@@ -254,7 +258,7 @@
                       data-node-control="set-cookie"
                       disabled={@identity_locked?}
                     >
-                      <:prefix><.dm_mdi name="cookie" class="h-4 w-4" /></:prefix>
+                      <:prefix><.dm_icon name="ui:cookie" class="h-4 w-4" /></:prefix>
                       Set Cookie
                     </.dm_btn>
                   </:actions>
@@ -288,7 +292,7 @@
                       data-node-control="connect"
                       disabled={@identity_locked?}
                     >
-                      <:prefix><.dm_mdi name="connection" class="h-4 w-4" /></:prefix>
+                      <:prefix><.dm_icon name="ui:connection" class="h-4 w-4" /></:prefix>
                       Connect
                     </.dm_btn>
                   </:actions>
@@ -339,7 +343,7 @@
           <.dm_card variant="bordered" class="bg-surface-container" body_class="space-y-4">
             <:title>
               <div class="flex items-center gap-2">
-                <.dm_mdi name="cog-transfer" class="h-5 w-5 text-primary" />
+                <.dm_icon name="ui:settings" class="h-5 w-5 text-primary" />
                 <span class="text-lg font-semibold">Libcluster Configuration</span>
               </div>
             </:title>
@@ -438,7 +442,7 @@
                     data-node-control="configure-cluster"
                     disabled={@identity_locked?}
                   >
-                    <:prefix><.dm_mdi name="content-save" class="h-4 w-4" /></:prefix>
+                    <:prefix><.dm_icon name="ui:save" class="h-4 w-4" /></:prefix>
                     Apply Cluster Configuration
                   </.dm_btn>
                 </:actions>

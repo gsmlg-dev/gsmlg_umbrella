@@ -15,6 +15,12 @@ defmodule GSMLG.Web.BlogControllerTest do
   end
 
   describe "index (HTML — locale-aware)" do
+    test "marks an empty blog with a decorative DuskMoon icon" do
+      document = build_conn() |> get(~p"/blogs") |> html_response(200) |> Floki.parse_document!()
+
+      assert [_icon] = Floki.find(document, "svg[data-icon='ui:edit-off'][aria-hidden=true]")
+    end
+
     test "renders blog list page successfully" do
       blog = blog_fixture()
       conn = build_conn() |> get(~p"/blogs")

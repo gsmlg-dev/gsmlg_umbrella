@@ -38,6 +38,11 @@ defmodule GSMLG.AdminWeb.Components.AdminNavigationTest do
       html = render_component(&AdminNavigation.left_menu/1, active_menu: "gao_knowledge_files")
       document = Floki.parse_fragment!(html)
 
+      # HTML parsers silently collapse duplicate attributes, so check the raw SVG tags.
+      for [tag] <- Regex.scan(~r/<svg\b[^>]*>/, html) do
+        assert length(Regex.scan(~r/\saria-hidden=/, tag)) == 1
+      end
+
       assert [navigation] =
                Floki.find(document, ~s(#admin-sidebar[phx-hook="DuskmoonLeftMenu"]))
 
@@ -52,10 +57,15 @@ defmodule GSMLG.AdminWeb.Components.AdminNavigationTest do
       for item <- GSMLG.AdminWeb.AdminMenu.enabled_items() do
         assert [link] = Floki.find(navigation, ~s(a[href="#{item.path}"]))
         assert Floki.attribute(link, "aria-label") == [item.label]
-        assert [_icon] = Floki.find(link, "svg")
+        assert [icon] = Floki.find(link, "svg")
+        assert ["ui:" <> _ = id] = Floki.attribute(icon, "data-icon")
+        assert id == item.icon
+        assert Floki.attribute(icon, "aria-hidden") == ["true"]
         assert [_label] = Floki.find(link, "[data-left-menu-label]")
         assert [_hint] = Floki.attribute(link, "data-left-menu-tooltip")
       end
+
+      assert Floki.find(navigation, "[data-icon-missing], [data-icon-provider]") == []
     end
 
     test "renders the active branch and current page state" do

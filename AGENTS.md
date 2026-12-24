@@ -159,7 +159,8 @@ This project uses the DuskMoon UI system for all UI.
 
 This project uses the DuskMoon UI system:
 
-- **`duskmoon_phoenix`** — Phoenix LiveView UI component library (primary web UI, Duskmoon Web 2.6.0)
+- **`duskmoon_phoenix`** — Phoenix LiveView UI component library (primary web UI, Duskmoon Web 2.8)
+- **`duskmoon_icons`** — Use original DuskMoon icons through `<.dm_icon name="ui:search" />`. Request missing icons in [DuskMoon Design](https://github.com/duskmoon-dev/design/issues) with the `internal request` label. Do not use third-party icons.
 - **`@duskmoon-dev/core`** — Core Tailwind CSS plugin and utilities
 - **`@duskmoon-dev/elements`** — Base web components
 - **`@duskmoon-dev/art-elements`** — Art/decorative web components

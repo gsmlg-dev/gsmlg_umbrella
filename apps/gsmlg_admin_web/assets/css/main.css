@@ -1129,9 +1129,9 @@ html[data-admin-auth-method="client_certificate"] .admin-sign-out {
   border-radius: 0 0 0 .25rem;
   background: linear-gradient(225deg, transparent 50%, #c1cfdf 51%, #e5edf7);
 }
-.knowledge-file-icon[data-type="file-pdf-box"] { color: #b42332; }
-.knowledge-file-icon[data-type="image-outline"] { color: #147553; }
-.knowledge-file-icon:is([data-type="music-note"], [data-type="filmstrip"]) { color: #8543aa; }
+.knowledge-file-icon[data-type="ui:file-pdf"] { color: #b42332; }
+.knowledge-file-icon[data-type="ui:file-image"] { color: #147553; }
+.knowledge-file-icon:is([data-type="ui:file-audio"], [data-type="ui:file-video"]) { color: #8543aa; }
 
 @media (width < 1024px) {
   .knowledge-mobile-browser { display: flex; align-items: center; gap: .5rem; padding: .5rem; font-weight: 600; cursor: pointer; }

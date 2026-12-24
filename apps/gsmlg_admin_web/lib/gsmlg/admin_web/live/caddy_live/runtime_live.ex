@@ -163,17 +163,17 @@ defmodule GSMLG.AdminWeb.CaddyLive.RuntimeLive do
           <h1 class="text-3xl font-bold">Runtime Configuration</h1>
           <div class="flex gap-2">
             <button phx-click="rollback" class="btn btn-warning btn-sm" disabled={not @enabled}>
-              <.dm_mdi name="arrow-u-left-top" class="size-4" /> Rollback
+              <.dm_icon name="ui:undo" class="size-4" /> Rollback
             </button>
             <button phx-click="refresh" class="btn btn-primary btn-sm">
-              <.dm_mdi name="refresh" class="size-4" /> Refresh
+              <.dm_icon name="ui:refresh" class="size-4" /> Refresh
             </button>
           </div>
         </div>
 
         <%= if not @enabled do %>
           <div class="alert alert-warning">
-            <.dm_mdi name="alert-outline" class="size-6 shrink-0" />
+            <.dm_icon name="ui:warning-triangle" class="size-6 shrink-0" />
             <div>
               <p class="font-semibold">Caddy module is disabled</p>
               <p class="text-sm mt-1">
@@ -211,7 +211,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.RuntimeLive do
           </div>
 
           <div :if={@error} class="alert alert-error">
-            <.dm_mdi name="alert-outline" class="size-5" />
+            <.dm_icon name="ui:warning-triangle" class="size-5" />
             <span>{format_error(@error)}</span>
           </div>
 
@@ -243,7 +243,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.RuntimeLive do
                   placeholder='{"key": "value"}'
                 >{@apply_json}</textarea>
                 <button type="submit" class="btn btn-warning btn-sm mt-2">
-                  <.dm_mdi name="lightning-bolt" class="size-4" /> Apply to Caddy
+                  <.dm_icon name="ui:bolt" variant="solid" class="size-4" /> Apply to Caddy
                 </button>
               </form>
               <div

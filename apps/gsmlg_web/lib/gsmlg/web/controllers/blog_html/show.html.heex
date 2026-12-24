@@ -24,7 +24,7 @@
         }
         class="mt-2 flex items-center gap-1 text-sm opacity-70"
       >
-        <.dm_mdi name="translate" class="w-4 h-4" />
+        <.dm_icon name="ui:language" class="w-4 h-4" />
         <span>{gettext("AI translated")}</span>
       </div>
 
@@ -32,7 +32,7 @@
         :if={@translation && @translation.status in ["pending", "in_progress"]}
         class="mt-2 flex items-center gap-1 text-sm opacity-70"
       >
-        <.dm_mdi name="loading" class="w-4 h-4 animate-spin" />
+        <.dm_icon name="ui:loading" class="w-4 h-4 animate-spin" />
         <span>{gettext("translation in progress")}</span>
       </div>
     </div>

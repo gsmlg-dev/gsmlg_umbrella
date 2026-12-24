@@ -133,6 +133,8 @@ defmodule GSMLG.AdminWeb.StorageLive.IndexTest do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false])
     {:ok, {_, port}} = :inet.sockname(listener)
     :ok = :gen_tcp.close(listener)
+
+    # TODO(upstream): gsmlg-dev/gaoxy#33 — verify listener startup after Node.start/1 on an unnamed VM.
     start_supervised!({Gaoxy.HTTP, plug: {S3Stub, []}, port: port})
 
     Application.put_env(:gsmlg_storage, :s3_bucket, "current-bucket")
@@ -411,10 +413,14 @@ defmodule GSMLG.AdminWeb.StorageLive.IndexTest do
     assert_receive {:s3_list, "/current-bucket"}, 2_000
     toggle = "##{folder_id("gaonote/")}-toggle"
     assert eventually(fn -> has_element?(view, toggle <> "[aria-expanded='false']") end)
+    assert has_element?(view, toggle <> " svg[data-icon='ui:chevron-right']")
+    assert has_element?(view, "##{folder_id("gaonote/")} svg[data-icon='ui:folder']")
     refute has_element?(view, "##{folder_id("gaonote/note/")}")
 
     view |> element(toggle) |> render_click()
     assert has_element?(view, toggle <> "[aria-expanded='true']")
+    assert has_element?(view, toggle <> " svg[data-icon='ui:chevron-down']")
+    assert has_element?(view, "##{folder_id("gaonote/")} svg[data-icon='ui:folder-open']")
     assert has_element?(view, "##{folder_id("gaonote/note/")}")
     assert has_element?(view, "#storage-root-folder[aria-current='page']")
     assert has_element?(view, "#storage-objects", "outside.txt")

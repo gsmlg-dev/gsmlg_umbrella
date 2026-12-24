@@ -152,17 +152,17 @@ defmodule GSMLG.AdminWeb.CaddyLive.MetricsLive do
           </div>
           <div class="flex gap-2">
             <button phx-click="refresh" class="btn btn-primary btn-sm gap-2">
-              <.dm_mdi name="refresh" class="size-4" /> Refresh
+              <.dm_icon name="ui:refresh" class="size-4" /> Refresh
             </button>
             <button phx-click="toggle_raw" class={["btn btn-sm", @show_raw && "btn-active"]}>
-              <.dm_mdi name="code-brackets" class="size-4" />
+              <.dm_icon name="ui:code" class="size-4" />
               {if @show_raw, do: "Hide Raw", else: "Show Raw"}
             </button>
           </div>
         </div>
 
         <div :if={@metrics_error} class="alert alert-warning">
-          <.dm_mdi name="alert-outline" class="size-5" />
+          <.dm_icon name="ui:warning-triangle" class="size-5" />
           <div>
             <h3 class="font-bold">Metrics Unavailable</h3>
             <div class="text-sm">{@metrics_error}</div>
@@ -220,7 +220,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.MetricsLive do
           <div class="card bg-base-100 shadow mt-6">
             <div class="card-body">
               <h2 class="card-title">
-                <.dm_mdi name="chip" class="size-5" /> Process Metrics
+                <.dm_icon name="ui:cpu" class="size-5" /> Process Metrics
               </h2>
               <div class="stats stats-vertical lg:stats-horizontal shadow-sm">
                 <div class="stat">
@@ -251,7 +251,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.MetricsLive do
             >
               <:toolbar>
                 <h2 class="flex items-center gap-2 font-semibold">
-                  <.dm_mdi name="server" class="size-5" /> Upstream Health
+                  <.dm_icon name="ui:server" class="size-5" /> Upstream Health
                 </h2>
               </:toolbar>
               <:col :let={{labels, _value}} label="Upstream">
@@ -272,20 +272,20 @@ defmodule GSMLG.AdminWeb.CaddyLive.MetricsLive do
           <div :if={@show_raw} class="card bg-base-100 shadow mt-6">
             <div class="card-body">
               <h2 class="card-title">
-                <.dm_mdi name="text-box-outline" class="size-5" /> Raw Prometheus Metrics
+                <.dm_icon name="ui:file-text" class="size-5" /> Raw Prometheus Metrics
               </h2>
               <div :if={@raw_metrics}>
                 <pre class="bg-base-200 p-4 rounded-lg overflow-x-auto text-xs"><code>{@raw_metrics}</code></pre>
               </div>
               <div :if={!@raw_metrics} class="alert alert-info">
-                <.dm_mdi name="information-outline" class="size-5" /> <span>Loading...</span>
+                <.dm_icon name="ui:info-circle" class="size-5" /> <span>Loading...</span>
               </div>
             </div>
           </div>
         </div>
 
         <div class="text-xs text-base-content/50 text-center">
-          <.dm_mdi name="refresh" class="size-3 inline" />
+          <.dm_icon name="ui:refresh" class="size-3 inline" />
           Auto-refreshing every {div(@refresh_interval, 1000)} seconds
         </div>
       </div>

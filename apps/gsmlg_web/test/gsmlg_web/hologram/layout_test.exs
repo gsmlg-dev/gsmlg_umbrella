@@ -30,6 +30,8 @@ defmodule GSMLG.Web.Hologram.LayoutTest do
 
       assert Floki.find(document, "[phx-hook=ThemeSwitcher]") != []
       assert Floki.find(document, "header svg path") != []
+      assert Floki.find(document, "header svg[data-icon='ui:external-link']") != []
+      assert Floki.find(document, "[data-icon-missing], [data-icon-provider]") == []
       assert Floki.find(document, "main h1") == []
       assert [_sign_in] = Floki.find(document, "footer a[href='/sign_in']")
       assert [_tool_link] = Floki.find(document, "footer a[href='/toolbox/ip_geo']")
@@ -47,6 +49,7 @@ defmodule GSMLG.Web.Hologram.LayoutTest do
     document = conn |> get("/toolbox?lang=en") |> html_response(200) |> Floki.parse_document!()
 
     assert document |> Floki.find("header") |> Floki.text() =~ "Developer Utilities"
+    assert [_tool] = Floki.find(document, "header svg[data-icon='ui:tool']")
     assert document |> Floki.find("header") |> Floki.text() =~ "7 tools available"
     assert length(Floki.find(document, "main article")) == 7
   end

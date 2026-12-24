@@ -10,18 +10,18 @@
     >
       <:toolbar>
         <div class="flex items-center gap-3">
-          <.dm_mdi name="post-outline" class="w-5 h-5 text-primary" />
+          <.dm_icon name="ui:file-text" class="w-5 h-5 text-primary" />
           <h1 class="font-semibold">Blog Posts</h1>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <.link class="btn btn-ghost btn-sm" navigate={~p"/blogs/import"}>
-            <.dm_mdi name="database-import-outline" class="w-4 h-4" /> Import
+            <.dm_icon name="ui:import" class="w-4 h-4" /> Import
           </.link>
           <.link class="btn btn-ghost btn-sm" navigate={~p"/blogs/settings"}>
-            <.dm_mdi name="cog-outline" class="w-4 h-4" /> Translate Settings
+            <.dm_icon name="ui:settings" class="w-4 h-4" /> Translate Settings
           </.link>
           <.link class="btn btn-primary btn-sm" patch={~p"/blogs/new"}>
-            <.dm_mdi name="pencil-plus-outline" class="w-4 h-4" /> Compose
+            <.dm_icon name="ui:file-add" class="w-4 h-4" /> Compose
           </.link>
         </div>
       </:toolbar>
@@ -43,14 +43,14 @@
       <:col :let={b} label="Actions">
         <div class="flex items-center gap-1.5">
           <.link patch={~p"/blogs/#{b.id}"} class="btn btn-ghost btn-xs" aria-label="View post">
-            <.dm_mdi name="eye-outline" class="w-3.5 h-3.5" />
+            <.dm_icon name="ui:eye" class="w-3.5 h-3.5" />
           </.link>
           <.link
             patch={~p"/blogs/#{b.id}/edit"}
             class="btn btn-ghost btn-xs"
             aria-label="Edit post"
           >
-            <.dm_mdi name="pencil-outline" class="w-3.5 h-3.5" />
+            <.dm_icon name="ui:file-edit" class="w-3.5 h-3.5" />
           </.link>
           <.link
             navigate={~p"/blogs/#{b.id}/translations"}
@@ -58,7 +58,7 @@
             aria-label="Translations"
             title="Translations"
           >
-            <.dm_mdi name="translate" class="w-3.5 h-3.5" />
+            <.dm_icon name="ui:language" class="w-3.5 h-3.5" />
           </.link>
           <.dm_btn
             id={"blog-del-#{b.id}"}
@@ -71,7 +71,7 @@
             confirm_title="Delete Post"
             aria-label="Delete post"
           >
-            <.dm_mdi name="trash-can-outline" class="w-3.5 h-3.5" />
+            <.dm_icon name="ui:trash" class="w-3.5 h-3.5" />
             <:confirm_action>
               <form method="dialog">
                 <.dm_btn
@@ -94,8 +94,8 @@
     class="flex flex-col gap-4 p-6 w-full"
   >
     <div class="flex items-center gap-3">
-      <.dm_mdi
-        name={if @live_action == :new, do: "pencil-plus-outline", else: "pencil-outline"}
+      <.dm_icon
+        name={if @live_action == :new, do: "ui:file-add", else: "ui:file-edit"}
         class="w-5 h-5 text-primary"
       />
       <h1 class="font-semibold text-base-content">{@page_title}</h1>
@@ -104,12 +104,12 @@
     <div class="flex gap-2">
       <.link patch={~p"/blogs"}>
         <.dm_btn size="sm" variant="ghost">
-          <.dm_mdi name="arrow-left" class="w-4 h-4" /> All Blogs
+          <.dm_icon name="ui:arrow-left" class="w-4 h-4" /> All Blogs
         </.dm_btn>
       </.link>
       <.link :if={!is_nil(@blog.id)} patch={~p"/blogs/#{@blog.id}"}>
         <.dm_btn size="sm" variant="ghost">
-          <.dm_mdi name="eye-outline" class="w-4 h-4" /> View Post
+          <.dm_icon name="ui:eye" class="w-4 h-4" /> View Post
         </.dm_btn>
       </.link>
     </div>
@@ -143,19 +143,19 @@
   <%!-- ── SHOW ─────────────────────────────────────────────── --%>
   <div :if={@live_action == :show} class="flex flex-col gap-4 p-6 w-full max-w-4xl">
     <div class="flex items-center gap-3">
-      <.dm_mdi name="post-outline" class="w-5 h-5 text-primary" />
+      <.dm_icon name="ui:file-text" class="w-5 h-5 text-primary" />
       <h1 class="font-semibold text-base-content">{@blog.title}</h1>
     </div>
 
     <div class="flex gap-2">
       <.link patch={~p"/blogs"}>
         <.dm_btn size="sm" variant="ghost">
-          <.dm_mdi name="arrow-left" class="w-4 h-4" /> All Blogs
+          <.dm_icon name="ui:arrow-left" class="w-4 h-4" /> All Blogs
         </.dm_btn>
       </.link>
       <.link patch={~p"/blogs/#{@blog.id}/edit"}>
         <.dm_btn size="sm" variant="ghost">
-          <.dm_mdi name="pencil-outline" class="w-4 h-4" /> Edit
+          <.dm_icon name="ui:file-edit" class="w-4 h-4" /> Edit
         </.dm_btn>
       </.link>
     </div>
@@ -190,14 +190,14 @@
   <%!-- ── TRANSLATION PROVIDER SETTINGS ──────────────────────── --%>
   <div :if={@live_action == :settings} class="flex flex-col gap-4 p-6 w-full max-w-2xl">
     <div class="flex items-center gap-3">
-      <.dm_mdi name="cog-outline" class="w-5 h-5 text-primary" />
+      <.dm_icon name="ui:settings" class="w-5 h-5 text-primary" />
       <h1 class="font-semibold text-base-content">Translation Provider Settings</h1>
     </div>
 
     <div class="flex gap-2">
       <.link navigate={~p"/blogs"}>
         <.dm_btn size="sm" variant="ghost">
-          <.dm_mdi name="arrow-left" class="w-4 h-4" /> All Blogs
+          <.dm_icon name="ui:arrow-left" class="w-4 h-4" /> All Blogs
         </.dm_btn>
       </.link>
     </div>

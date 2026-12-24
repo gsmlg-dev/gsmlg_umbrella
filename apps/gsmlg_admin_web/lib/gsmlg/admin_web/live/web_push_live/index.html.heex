@@ -8,7 +8,7 @@
     >
       <:toolbar>
         <div class="flex items-center gap-3">
-          <.dm_mdi name="bell-outline" class="w-5 h-5 text-primary" />
+          <.dm_icon name="ui:bell" class="w-5 h-5 text-primary" />
           <h1 class="font-semibold">Web Push Subscriptions</h1>
           <.dm_badge variant="ghost" size="sm" class="font-mono tabular-nums">
             {length(@web_push)}
@@ -21,7 +21,7 @@
               size="sm"
               onclick={"document.getElementById('#{dialog_id}').showModal()"}
             >
-              <.dm_mdi name="broadcast" class="w-4 h-4" /> Broadcast
+              <.dm_icon name="ui:broadcast" class="w-4 h-4" /> Broadcast
             </.dm_btn>
           </:trigger>
           <:title>Broadcast Message</:title>
@@ -48,7 +48,7 @@
                 required
               />
               <.dm_btn variant="primary" type="submit">
-                <.dm_mdi name="send-outline" class="w-4 h-4" /> Send
+                <.dm_icon name="ui:send" class="w-4 h-4" /> Send
               </.dm_btn>
             </.dm_form>
           </:body>
@@ -107,7 +107,7 @@
                 aria-label="Send push message"
                 onclick={"document.getElementById('#{dialog_id}').showModal()"}
               >
-                <.dm_mdi name="send-outline" class="w-3.5 h-3.5" />
+                <.dm_icon name="ui:send" class="w-3.5 h-3.5" />
               </.dm_btn>
             </:trigger>
             <:title>Push Message</:title>
@@ -135,7 +135,7 @@
                   required
                 />
                 <.dm_btn variant="primary" type="submit">
-                  <.dm_mdi name="send-outline" class="w-4 h-4" /> Send
+                  <.dm_icon name="ui:send" class="w-4 h-4" /> Send
                 </.dm_btn>
               </.dm_form>
             </:body>
@@ -151,7 +151,7 @@
             confirm_title="Attention!"
             aria-label={dgettext("webpush", "Delete subscription")}
           >
-            <.dm_mdi name="trash-can-outline" class="w-3.5 h-3.5" />
+            <.dm_icon name="ui:trash" class="w-3.5 h-3.5" />
             <:confirm_action>
               <form method="dialog">
                 <.dm_btn

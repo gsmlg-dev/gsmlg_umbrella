@@ -47,7 +47,7 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Finder do
         }
         disabled={@busy || (action == "edit" && !edit_candidate?(@entry))}
       >
-        <.dm_mdi name={action_icon(action)} class="size-4" />
+        <.dm_icon name={action_icon(action)} class="size-4" />
       </button>
     </div>
     """
@@ -79,7 +79,7 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Finder do
       title={action_label(action)}
       disabled={@disabled || !available?(action, @selection, @listing)}
     >
-      <.dm_mdi name={action_icon(action)} class="size-5" />
+      <.dm_icon name={action_icon(action)} class="size-5" />
     </button>
     <button
       class="btn btn-sm btn-square btn-ghost"
@@ -89,7 +89,7 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Finder do
       title={gettext("Clear selection")}
       disabled={@disabled}
     >
-      <.dm_mdi name="close" class="size-5" />
+      <.dm_icon name="ui:close" class="size-5" />
     </button>
     """
   end
@@ -289,12 +289,12 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Finder do
     put_flash(socket, :error, message)
   end
 
-  defp action_icon("rename"), do: "form-textbox"
-  defp action_icon("move"), do: "file-move-outline"
-  defp action_icon("copy"), do: "content-copy"
-  defp action_icon("delete"), do: "delete-outline"
-  defp action_icon("history"), do: "history"
-  defp action_icon("edit"), do: "pencil-outline"
+  defp action_icon("rename"), do: "ui:rename"
+  defp action_icon("move"), do: "ui:file-move"
+  defp action_icon("copy"), do: "ui:copy"
+  defp action_icon("delete"), do: "ui:trash"
+  defp action_icon("history"), do: "ui:history"
+  defp action_icon("edit"), do: "ui:file-edit"
 
   defp action_label("history"), do: gettext("Version history")
   defp action_label("edit"), do: gettext("Edit")

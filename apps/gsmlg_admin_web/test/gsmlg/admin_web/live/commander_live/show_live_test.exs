@@ -87,6 +87,18 @@ defmodule GSMLG.AdminWeb.CommanderLive.ShowLiveTest do
     html = render_async(view)
     assert html =~ "shell-host"
     assert html =~ ~s(href="/commander/#{agent_id}/shell")
+
+    assert has_element?(
+             view,
+             "button[aria-label='Refresh commander'] svg[data-icon='ui:refresh']"
+           )
+
+    assert has_element?(
+             view,
+             "a[href='/commander/#{agent_id}/shell'] svg[data-icon='ui:terminal']"
+           )
+
+    refute has_element?(view, "[data-icon-missing], [data-icon-provider]")
   end
 
   test "browser tab is shown only after browser.control/v1 is advertised", %{

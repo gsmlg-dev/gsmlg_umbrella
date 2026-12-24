@@ -26,7 +26,7 @@ defmodule GSMLG.AdminWeb.StorageLive.FolderTree do
         aria-current={@prefix == "" && "page"}
         class="menu-item min-w-0 px-2 mb-2"
       >
-        <.dm_mdi name="folder-multiple-outline" class="w-4 h-4 shrink-0" />
+        <.dm_icon name="ui:file-tree" class="w-4 h-4 shrink-0" />
         <span class="min-w-0 flex-1 truncate">All Files</span>
         <span class="text-xs tabular-nums opacity-60" title="Files in this bucket">
           {@total_files}
@@ -74,7 +74,7 @@ defmodule GSMLG.AdminWeb.StorageLive.FolderTree do
           aria-expanded={to_string(@open)}
           aria-controls={@id <> "-children"}
         >
-          <.dm_mdi name={if @open, do: "chevron-down", else: "chevron-right"} class="w-4 h-4" />
+          <.dm_icon name={if @open, do: "ui:chevron-down", else: "ui:chevron-right"} class="w-4 h-4" />
         </button>
         <span :if={@node.children == []} class="w-6 shrink-0" aria-hidden="true"></span>
         <.link
@@ -84,10 +84,8 @@ defmodule GSMLG.AdminWeb.StorageLive.FolderTree do
           aria-current={@prefix == @node.prefix && "page"}
           class="menu-item min-w-0 flex-1 px-2 py-1.5"
         >
-          <.dm_mdi
-            name={
-              if @open or @prefix == @node.prefix, do: "folder-open-outline", else: "folder-outline"
-            }
+          <.dm_icon
+            name={if @open or @prefix == @node.prefix, do: "ui:folder-open", else: "ui:folder"}
             class="w-4 h-4 shrink-0 text-primary"
           />
           <span class="min-w-0 flex-1 truncate whitespace-pre">{if @node.name == "",
@@ -144,7 +142,7 @@ defmodule GSMLG.AdminWeb.StorageLive.FolderTree do
     <.dm_dropdown id={@id <> "-actions"} class="shrink-0">
       <:trigger class="btn btn-ghost btn-xs w-8 h-8 min-h-0 rounded">
         <span class="sr-only">Actions for {@node.prefix}</span>
-        <.dm_mdi name="dots-vertical" class="w-4 h-4" aria-hidden="true" />
+        <.dm_icon name="ui:more-vertical" class="w-4 h-4" />
       </:trigger>
       <:content>
         <button
@@ -157,7 +155,7 @@ defmodule GSMLG.AdminWeb.StorageLive.FolderTree do
           phx-value-prefix={@encoded_prefix}
           phx-value-action="rename"
         >
-          <.dm_mdi name="pencil-outline" class="w-4 h-4" aria-hidden="true" /> Edit
+          <.dm_icon name="ui:edit" class="w-4 h-4" /> Edit
         </button>
         <button
           type="button"
@@ -169,7 +167,7 @@ defmodule GSMLG.AdminWeb.StorageLive.FolderTree do
           phx-value-prefix={@encoded_prefix}
           phx-value-action="delete"
         >
-          <.dm_mdi name="delete-outline" class="w-4 h-4" aria-hidden="true" /> Delete
+          <.dm_icon name="ui:trash" class="w-4 h-4" /> Delete
         </button>
       </:content>
     </.dm_dropdown>

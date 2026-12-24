@@ -41,17 +41,25 @@ are recorded in `mix.lock`.
 The SVG-to-React toolbox entry and page remain available, with conversion
 temporarily disabled and Babel/SVGR dependencies removed.
 
-Toolbox pages use `duskmoon_hologram` 10.1.16 with the existing `Hologram.*` API,
+Toolbox pages use `duskmoon_hologram` 10.1 with the existing `Hologram.*` API,
 `:hologram` compiler and `/hologram/` routes. Configure the fork under
 `:duskmoon_hologram`; the upstream `hologram` package must not be installed
 alongside it. `mix phx.server` and `mix test` enable it with `HOLOGRAM_START=1`
 from either the umbrella root or `apps/gsmlg_web`.
 
-UI components use `duskmoon_phoenix` and `@duskmoon-dev/core` at `2.6.0` from
-[Duskmoon Web](https://github.com/duskmoon-dev/duskmoon-web). Hex and npm Web
-packages are pinned to the same release; the public app uses native HTML/HEEx.
+UI components use `duskmoon_phoenix` and `@duskmoon-dev/core` from
+[Duskmoon Web](https://github.com/duskmoon-dev/duskmoon-web). Keep the resolved
+Hex and npm Web versions in sync. The public app uses native HTML/HEEx.
 
-Both web apps use `duskmoon_bundler` 10.1.16 for JavaScript, Tailwind CSS v4 and
+Use `<.dm_icon name="ui:search" />` with canonical IDs from the
+[DuskMoon icon catalog](https://duskmoon-dev.github.io/design/icons/).
+Request missing artwork in [DuskMoon Design](https://github.com/duskmoon-dev/design/issues)
+with the `internal request` label. Keep the control labeled and use a related
+original while the request is open. The [UI artwork](https://github.com/duskmoon-dev/design/tree/main/icons/ui)
+by Duskmoon design / OpenAI is licensed under
+[CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).
+
+Both web apps use `duskmoon_bundler` 10.1 for JavaScript, Tailwind CSS v4 and
 development HMR. Run `mix npm.install` at the umbrella root to install the
 workspace dependencies; commit `package-lock.json` and use `mix npm.ci` for
 frozen installs. When migrating an existing Bun checkout, remove the generated
