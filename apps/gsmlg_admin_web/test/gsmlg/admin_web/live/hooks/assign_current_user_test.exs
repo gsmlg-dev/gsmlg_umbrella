@@ -63,7 +63,7 @@ defmodule GSMLG.AdminWeb.Live.Hooks.AssignCurrentUserTest do
     refute log =~ fingerprint
     refute log =~ params_sentinel
 
-    assert %{log: false} = GSMLG.AdminWeb.ProxyRulesLive.Index.__live__()
+    assert %{log: false} = GSMLG.AdminWeb.ScoutLive.DashboardLive.__live__()
     assert %{log: false} = GSMLG.AdminWeb.GaoKnowledgeLive.Index.__live__()
     assert %{log: false} = GSMLG.AdminWeb.StorageLive.Index.__live__()
   end
@@ -211,7 +211,7 @@ defmodule GSMLG.AdminWeb.Live.Hooks.AssignCurrentUserTest do
     assert_certificate_expired(
       conn
       |> put_private(:live_view_connect_info, %{x_headers: []})
-      |> live(~p"/proxy-rules")
+      |> live(~p"/scout")
     )
   end
 

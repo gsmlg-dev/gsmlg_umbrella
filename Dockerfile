@@ -73,14 +73,13 @@ COPY --from=builder /app /app
 RUN <<EOF
 set -eu
 apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=3 update
-apt-get install -o Acquire::Retries=3 -y --no-install-recommends openssl ca-certificates procps inotify-tools
-command -v inotifywait
+apt-get install -o Acquire::Retries=3 -y --no-install-recommends openssl ca-certificates procps
 test -s /etc/ssl/certs/ca-certificates.crt
 rm -rf /var/lib/apt/lists/*
-mkdir -p /var/lib/mnesia /etc/gsmlg/proxy-rules /var/lib/gsmlg/proxy-rules
+mkdir -p /var/lib/mnesia
 EOF
 
-VOLUME ["/var/lib/mnesia", "/var/lib/gsmlg/proxy-rules"]
+VOLUME ["/var/lib/mnesia"]
 
 ENV PATH="/app/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 

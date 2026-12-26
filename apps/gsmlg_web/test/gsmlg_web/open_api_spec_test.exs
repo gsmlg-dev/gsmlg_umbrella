@@ -78,7 +78,7 @@ defmodule GSMLG.Web.OpenApiSpecTest do
     assert MapSet.disjoint?(MapSet.new(Map.keys(schemas)), MapSet.new(retired_schemas))
   end
 
-  test "documents toolbox, web push, and proxy rules operations with runtime fidelity", %{
+  test "documents toolbox and web push operations with runtime fidelity", %{
     document: document
   } do
     paths = document["paths"]
@@ -102,15 +102,11 @@ defmodule GSMLG.Web.OpenApiSpecTest do
     assert %{"post" => %{"operationId" => "sendWebPushNotification"} = send_notification} =
              paths["/api/send-notification"]
 
-    assert %{"get" => %{"operationId" => "getProxyRules"} = proxy_rules} =
-             paths["/api/proxy-rules/{list}/{format}"]
-
     for operation <- [ip_geo, whois, rdap, mac, ip_to_geomap, vapid, subscribe] do
       assert operation["security"] == [%{}, %{"bearerAuth" => []}]
     end
 
     assert send_notification["security"] == [%{"bearerAuth" => []}]
-    assert proxy_rules["security"] == []
 
     assert %{"required" => true, "schema" => %{"type" => "string"}} =
              parameter(ip_geo, "ip")
@@ -144,116 +140,13 @@ defmodule GSMLG.Web.OpenApiSpecTest do
     assert_auth_error_response(send_notification)
     assert subscribe["description"] =~ "does not enforce"
     assert send_notification["description"] =~ "dispatch attempted"
-
-    assert %{"schema" => %{"type" => "string", "enum" => ["proxy-list", "direct-list"]}} =
-             parameter(proxy_rules, "list")
-
-    assert %{"schema" => %{"type" => "string", "enum" => ["raw", "squid", "clash"]}} =
-             parameter(proxy_rules, "format")
-
-    assert %{"required" => false, "in" => "header"} = parameter(proxy_rules, "If-None-Match")
-
-    for status <- ["200", "404", "503"] do
-      assert %{
-               "content" => %{
-                 "text/plain" => %{"schema" => %{"type" => "string"}}
-               }
-             } = proxy_rules["responses"][status]
-    end
-
-    assert %{"description" => _description} = proxy_rules["responses"]["304"]
-    refute Map.has_key?(proxy_rules["responses"]["304"], "content")
-
-    for status <- ["200", "304"], header <- proxy_response_header_names() do
-      assert %{"description" => _description, "schema" => %{"type" => "string"}} =
-               proxy_rules["responses"][status]["headers"][header]
-    end
-  end
-
-  test "documents ZeroOmega exports with runtime fidelity", %{document: document} do
-    paths = document["paths"]
-
-    assert %{"get" => %{"operationId" => "getZeroOmegaSwitchy"} = switchy} =
-             paths["/rules/zeroomega/switchy"]
-
-    assert %{"get" => %{"operationId" => "getZeroOmegaPac"} = pac} =
-             paths["/rules/zeroomega/pac"]
-
-    for operation <- [switchy, pac] do
-      assert operation["security"] == []
-      assert operation["description"] =~ "HEAD mirrors GET through Plug.Head"
-      assert %{"required" => false, "in" => "header"} = parameter(operation, "If-None-Match")
-
-      for status <- ["200", "304"], header <- zero_omega_response_header_names() do
-        assert %{"description" => _description, "schema" => %{"type" => "string"}} =
-                 operation["responses"][status]["headers"][header]
-      end
-
-      assert %{"description" => _description} = operation["responses"]["304"]
-      refute Map.has_key?(operation["responses"]["304"], "content")
-    end
-
-    assert %{
-             "schema" => %{
-               "type" => "string",
-               "enum" => ["binary", "result"],
-               "default" => "binary"
-             }
-           } =
-             parameter(switchy, "mode")
-
-    for name <- ["mode", "match_profile", "default_profile"] do
-      assert %{"required" => false, "in" => "query"} = parameter(switchy, name)
-    end
-
-    assert %{"schema" => %{"type" => "string", "default" => "squid"}} =
-             parameter(switchy, "match_profile")
-
-    assert %{"schema" => %{"type" => "string", "default" => "direct"}} =
-             parameter(switchy, "default_profile")
-
-    for status <- ["200", "400", "503"] do
-      assert %{"content" => %{"text/plain" => %{"schema" => %{"type" => "string"}}}} =
-               switchy["responses"][status]
-    end
-
-    refute Map.has_key?(switchy["responses"], "404")
-
-    assert %{
-             "required" => true,
-             "in" => "query",
-             "description" => proxy_description,
-             "schema" => %{"type" => "string", "example" => "10.100.0.1:3128"}
-           } = parameter(pac, "proxy")
-
-    assert proxy_description =~ "bare host:port"
-    assert proxy_description =~ "[IPv6]:port"
-    assert proxy_description =~ "1-65535"
-    assert proxy_description =~ "schemes"
-    assert proxy_description =~ "credentials"
-    assert proxy_description =~ "whitespace"
-    assert proxy_description =~ "unsafe delimiters"
-
-    assert %{
-             "content" => %{
-               "application/x-ns-proxy-autoconfig" => %{"schema" => %{"type" => "string"}}
-             }
-           } = pac["responses"]["200"]
-
-    for status <- ["400", "503"] do
-      assert %{"content" => %{"text/plain" => %{"schema" => %{"type" => "string"}}}} =
-               pac["responses"][status]
-    end
-
-    refute Map.has_key?(pac["responses"], "404")
   end
 
   test "matches the public API router operation surface", %{document: document} do
     router_operation_pairs =
       GSMLG.Web.Router.__routes__()
       |> Enum.filter(fn route ->
-        route.path == "/api" or String.starts_with?(route.path, "/api/") or
-          route.path == "/rules/zeroomega" or String.starts_with?(route.path, "/rules/zeroomega/")
+        route.path == "/api" or String.starts_with?(route.path, "/api/")
       end)
       |> Enum.reject(&(&1.path == "/api/*request_path"))
       |> Enum.filter(&(&1.verb in [:get, :post, :put, :patch, :delete]))
@@ -261,10 +154,8 @@ defmodule GSMLG.Web.OpenApiSpecTest do
       |> MapSet.new()
 
     assert router_operation_pairs == operation_pairs(document)
-    assert MapSet.size(router_operation_pairs) == 13
+    assert MapSet.size(router_operation_pairs) == 10
     assert MapSet.member?(router_operation_pairs, {:get, "/api/openapi.json"})
-    assert MapSet.member?(router_operation_pairs, {:get, "/rules/zeroomega/switchy"})
-    assert MapSet.member?(router_operation_pairs, {:get, "/rules/zeroomega/pac"})
 
     refute Enum.any?(router_operation_pairs, fn {_verb, path} ->
              String.contains?(path, "/mcp")
@@ -323,14 +214,6 @@ defmodule GSMLG.Web.OpenApiSpecTest do
                }
              }
            } = operation["responses"][status]
-  end
-
-  defp proxy_response_header_names do
-    ["ETag", "Last-Modified", "Cache-Control", "X-Proxy-Rules-Generation"]
-  end
-
-  defp zero_omega_response_header_names do
-    ["ETag", "Last-Modified", "Cache-Control", "X-Proxy-Rules-Generation", "Content-Length"]
   end
 
   defp collect_refs(value) when is_map(value) do

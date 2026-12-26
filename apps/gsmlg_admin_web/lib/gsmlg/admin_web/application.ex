@@ -12,7 +12,6 @@ defmodule GSMLG.AdminWeb.Application do
       GSMLG.AdminWeb.Telemetry,
       # Bridge Caddy telemetry events to PubSub for LiveView consumption
       GSMLG.AdminWeb.CaddyTelemetryCollector,
-      GSMLG.AdminWeb.ProxyRulesTelemetryBridge,
       # Start the Endpoint (http/https)
       GSMLG.AdminWeb.Endpoint,
       {Guardian.DB.Sweeper, []}

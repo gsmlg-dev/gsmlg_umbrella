@@ -42,7 +42,6 @@ defmodule GSMLG.Umbrella.MixProject do
             gsmlg_gao_knowledge: :permanent,
             gsmlg_browser: :permanent,
             gsmlg_scout_server: :permanent,
-            proxy_rules: :permanent,
             gsmlg_admin_web: :permanent,
             gsmlg_web: :permanent
           ]

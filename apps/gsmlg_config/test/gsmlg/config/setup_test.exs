@@ -21,7 +21,6 @@ defmodule GSMLG.Config.SetupTest do
             {:gsmlg_browser_agent, :settings},
             {:gsmlg_web_push, :vapid_details},
             {:gsmlg_scout, :settings},
-            {:proxy_rules, :settings},
             {:gsmlg, :cluster},
             {:libcluster, :topologies},
             {:test_app, TestKey},
@@ -98,20 +97,6 @@ defmodule GSMLG.Config.SetupTest do
       Setup.setup(%{scout: config})
 
       assert Application.get_env(:gsmlg_scout, :settings) == config
-    end
-
-    test "configures proxy-rules settings when proxy-rules config is present" do
-      settings = %{
-        source_url: "https://example.test/gfwlist.txt",
-        remote_refresh_interval: 60_000,
-        local_proxy_list_path: "/tmp/proxy-list.txt",
-        local_direct_list_path: "/tmp/direct-list.txt",
-        state_directory: "/tmp/proxy-rules"
-      }
-
-      GSMLG.Config.Setup.setup(%{proxy_rules: settings})
-
-      assert Application.fetch_env!(:proxy_rules, :settings) == settings
     end
   end
 

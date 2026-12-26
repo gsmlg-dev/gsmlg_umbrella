@@ -4,10 +4,8 @@ defmodule GSMLG.Web.OpenApi.Operations do
   alias GSMLG.Web.OpenApi.{
     BlogOperations,
     Operation,
-    ProxyRulesOperations,
     ToolboxOperations,
-    WebPushOperations,
-    ZeroOmegaOperations
+    WebPushOperations
   }
 
   def paths do
@@ -15,9 +13,7 @@ defmodule GSMLG.Web.OpenApi.Operations do
       self_path(),
       BlogOperations.paths(),
       ToolboxOperations.paths(),
-      WebPushOperations.paths(),
-      ProxyRulesOperations.paths(),
-      ZeroOmegaOperations.paths()
+      WebPushOperations.paths()
     ]
     |> Enum.reduce(&deep_merge_paths/2)
   end
