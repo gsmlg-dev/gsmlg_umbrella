@@ -77,6 +77,7 @@ defmodule GSMLG.AdminWeb.ProxyRulesLiveTest do
   end
 
   test "renders the explicit not-ready dashboard state", %{conn: conn} do
+    replace_source_snapshots(%{remote: nil, local_proxy: nil, local_direct: nil})
     replace_current(nil, :not_ready, %{kind: :store, reason: :snapshot_not_found})
     {:ok, view, html} = live(conn, ~p"/proxy-rules")
 
