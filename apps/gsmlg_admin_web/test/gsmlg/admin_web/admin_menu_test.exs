@@ -66,16 +66,6 @@ defmodule GSMLG.AdminWeb.AdminMenuTest do
                %{id: "scout_dashboard", label: "Scout Dashboard", path: "/scout"}
              ] = scout.items
     end
-
-    test "includes Proxy Rules under the service section" do
-      service = Enum.find(AdminMenu.sections(), &(&1.id == "service"))
-
-      assert %{id: "proxy_rules", title: "Proxy Rules"} =
-               group = Enum.find(service.groups, &(&1.id == "proxy_rules"))
-
-      assert [%{id: "proxy_rules_dashboard", label: "Dashboard", path: "/proxy-rules"}] =
-               group.items
-    end
   end
 
   describe "removed AWS management" do
@@ -130,19 +120,9 @@ defmodule GSMLG.AdminWeb.AdminMenuTest do
       assert AdminMenu.active_id(nil, "/scout/jobs") == "scout_dashboard"
       assert AdminMenu.group_open?(AdminMenu.find_group!("scout"), "scout_dashboard")
     end
-
-    test "matches Proxy Rules routes to the service menu item" do
-      assert AdminMenu.active_id(nil, "/proxy-rules") == "proxy_rules_dashboard"
-      assert AdminMenu.group_open?(AdminMenu.find_group!("proxy_rules"), "proxy_rules_dashboard")
-    end
   end
 
   describe "router" do
-    test "exposes the Proxy Rules dashboard route" do
-      paths = GSMLG.AdminWeb.Router |> Phoenix.Router.routes() |> Enum.map(& &1.path)
-      assert "/proxy-rules" in paths
-    end
-
     test "exposes knowledge routes without the retired note interfaces" do
       paths = GSMLG.AdminWeb.Router |> Phoenix.Router.routes() |> Enum.map(& &1.path)
 

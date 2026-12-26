@@ -171,18 +171,6 @@ defmodule GSMLG.AdminWeb.AdminMenu do
           ]
         },
         %{
-          id: "proxy_rules",
-          title: "Proxy Rules",
-          items: [
-            %{
-              id: "proxy_rules_dashboard",
-              icon: "ui:route",
-              label: "Dashboard",
-              path: "/proxy-rules"
-            }
-          ]
-        },
-        %{
           id: "storage",
           title: "Storage",
           items: [

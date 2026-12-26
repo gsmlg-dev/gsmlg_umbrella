@@ -136,15 +136,15 @@ defmodule GSMLG.AdminWeb.Components.AdminNavigationTest do
       assert Floki.find(document, ~s([aria-current="page"])) == []
     end
 
-    test "renders Proxy Rules as the active service branch" do
+    test "renders Scout as the active service branch" do
       html =
         render_component(&AdminNavigation.left_menu/1,
-          active_menu: "proxy_rules_dashboard"
+          active_menu: "scout_dashboard"
         )
 
-      assert html =~ "Proxy Rules"
-      assert html =~ ~s(href="/proxy-rules")
-      assert html =~ ~r/<details(?=[^>]*data-menu-group="proxy_rules")(?=[^>]*open)/
+      assert html =~ "Scout Dashboard"
+      assert html =~ ~s(href="/scout")
+      assert html =~ ~r/<details(?=[^>]*data-menu-group="scout")(?=[^>]*open)/
       assert html =~ ~s(aria-current="page")
     end
   end

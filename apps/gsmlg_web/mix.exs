@@ -55,7 +55,6 @@ defmodule GSMLG.Web.MixProject do
       {:telemetry_poller, "~> 1.3"},
       {:gettext, "~> 1.1"},
       {:gsmlg, in_umbrella: true},
-      {:proxy_rules, in_umbrella: true},
       {:gsmlg_component, in_umbrella: true},
       {:gsmlg_web_push, in_umbrella: true},
       {:gsmlg_storage, in_umbrella: true},

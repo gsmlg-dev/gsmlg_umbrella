@@ -4,7 +4,6 @@ import KnowledgeYaml from "./hooks/knowledge_yaml";
 import TerminalHook from "./hooks/terminal_hook";
 import ClipboardHook from "./hooks/clipboard_hook";
 import AccessibleDialog, { closeDialogAndFocus } from "./hooks/accessible_dialog";
-import ProxyRulesSourceViewer from "./hooks/proxy_rules_source_viewer";
 import StorageSplitPane, { KnowledgeSplitPane } from "./hooks/storage_split_pane";
 import StorageFolderActions from "./hooks/storage_folder_actions";
 import "./custom_elements/json_viewer";
@@ -80,7 +79,6 @@ export const hooks = {
   Terminal: TerminalHook,
   Clipboard: ClipboardHook,
   AccessibleDialog,
-  ProxyRulesSourceViewer,
   StorageSplitPane,
   KnowledgeSplitPane,
   StorageFolderActions,

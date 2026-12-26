@@ -13,8 +13,6 @@ export MIX_ENV=dev
 export GSMLG_CONFIG_PATH="${GSMLG_CONFIG_PATH:-$repository_root/apps/gsmlg_config/priv/gsmlg.dev.toml}"
 
 bash scripts/bootstrap_ess.sh
-proxy_rules_state=.devenv/state/proxy-rules
-mkdir -p -- "$proxy_rules_state/sources/proxy" "$proxy_rules_state/sources/direct"
 GSMLG_GAO_KNOWLEDGE__ENABLED=false mix ecto.create --quiet
 GSMLG_GAO_KNOWLEDGE__ENABLED=false mix ecto.migrate
 

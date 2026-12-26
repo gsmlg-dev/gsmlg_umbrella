@@ -124,15 +124,6 @@ defmodule GSMLG.AdminWeb.ClientCertificateIsolationTest do
     assert json_response(conn, 401)["message"] =~ "unauthenticated"
   end
 
-  test "certificate headers do not authenticate browser JSON routes", %{conn: conn} do
-    conn =
-      conn
-      |> put_req_header("accept", "application/json")
-      |> get(~p"/proxy-rules/sources/gfwlist")
-
-    assert redirected_to(conn) == "/sign_in"
-  end
-
   test "certificate headers do not authenticate MCP", %{conn: conn} do
     conn =
       conn

@@ -118,12 +118,6 @@ defmodule GSMLG.Web.Router do
     post "/send-notification", WebPushController, :send_notification
   end
 
-  scope "/api/proxy-rules", GSMLG.Web do
-    pipe_through(:api)
-
-    get("/:list/:format", ProxyRulesController, :show)
-  end
-
   scope "/api" do
     pipe_through(:api_docs)
 
@@ -134,13 +128,6 @@ defmodule GSMLG.Web.Router do
     pipe_through(:api)
 
     get("/api-catalog", ApiCatalogController, :show)
-  end
-
-  scope "/rules/zeroomega", GSMLG.Web do
-    pipe_through(:api)
-
-    get("/switchy", ZeroOmegaRulesController, :switchy)
-    get("/pac", ZeroOmegaRulesController, :pac)
   end
 
   scope "/api", GSMLG.Web do
