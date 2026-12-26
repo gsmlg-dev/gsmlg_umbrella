@@ -4,7 +4,7 @@
   aria-labelledby="knowledge-backup-heading"
 >
   <header class="knowledge-actions">
-    <.dm_mdi name="cloud-upload-outline" class="size-6 text-primary" />
+    <.dm_icon name="ui:cloud-upload" class="size-6 text-primary" />
     <h2 id="knowledge-backup-heading" class="text-lg font-semibold">{gettext("S3 backup")}</h2>
     <span :if={@target == {:error, :backup_not_configured}} class="badge badge-outline">
       {gettext("Not configured")}
@@ -66,7 +66,7 @@
       phx-value-action="export"
       disabled={!match?({:ok, _}, @target) || @job.state == :running}
     >
-      <.dm_mdi name="cloud-upload-outline" class="size-4" />
+      <.dm_icon name="ui:cloud-upload" class="size-4" />
       {gettext("Back up to S3")}
     </button>
     <button
@@ -77,7 +77,7 @@
       phx-value-action="verify"
       disabled={!match?({:ok, _}, @target) || !@job.report || @job.state == :running}
     >
-      <.dm_mdi name="check-circle-outline" class="size-4" />
+      <.dm_icon name="ui:check-circle" class="size-4" />
       {gettext("Verify backup")}
     </button>
     <span :if={match?({:ok, _}, @target)} class="text-xs text-on-surface-variant">

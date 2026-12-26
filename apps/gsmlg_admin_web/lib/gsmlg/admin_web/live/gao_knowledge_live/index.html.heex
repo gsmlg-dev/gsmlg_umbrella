@@ -13,7 +13,10 @@
   >
     <header class="knowledge-mast">
       <div class="knowledge-identity">
-        <span class="knowledge-mark" aria-hidden="true"><.dm_mdi name="bookshelf" class="size-9" /></span>
+        <span class="knowledge-mark" aria-hidden="true"><.dm_icon
+          name="ui:book-open"
+          class="size-9"
+        /></span>
         <h1>{@page_title}</h1>
       </div>
       <div class="knowledge-actions">
@@ -23,7 +26,7 @@
             patch={split_url(@bundle, @directory, @path, @page_size)}
             aria-current={if @view == :split, do: "page"}
           >
-            <.dm_mdi name="view-split-vertical" class="size-5 shrink-0" />
+            <.dm_icon name="ui:split-view" class="size-5 shrink-0" />
             {gettext("Split view")}
           </.link>
           <.link
@@ -31,7 +34,7 @@
             patch={directory_url(@bundle, @directory, @page_size, :icons)}
             aria-current={if @view == :icons, do: "page"}
           >
-            <.dm_mdi name="view-grid-outline" class="size-5 shrink-0" />
+            <.dm_icon name="ui:grid" class="size-5 shrink-0" />
             {gettext("Icon view")}
           </.link>
         </nav>
@@ -42,7 +45,7 @@
           title={gettext("Gao Knowledge settings")}
           aria-label={gettext("Gao Knowledge settings")}
         >
-          <.dm_mdi name="cog-outline" class="size-5" />
+          <.dm_icon name="ui:settings" class="size-5" />
         </.link>
       </div>
     </header>
@@ -51,7 +54,7 @@
       id="knowledge-bundles-empty"
       class="knowledge-paper knowledge-setup"
     >
-      <.dm_mdi name="bookshelf" class="size-10 text-primary" />
+      <.dm_icon name="ui:book-open" class="size-10 text-primary" />
       <h2 class="knowledge-panel-title">{gettext("Connect a knowledge library")}</h2>
       <p>
         {gettext(
@@ -84,9 +87,12 @@
         aria-controls="knowledge-sidebar"
         aria-expanded={to_string(@browser_open?)}
       >
-        <.dm_mdi name="folder-outline" class="size-5" />
+        <.dm_icon name="ui:folder" class="size-5" />
         {gettext("Folders")}
-        <.dm_mdi name={if @browser_open?, do: "chevron-up", else: "chevron-down"} class="size-4" />
+        <.dm_icon
+          name={if @browser_open?, do: "ui:chevron-up", else: "ui:chevron-down"}
+          class="size-4"
+        />
       </button>
       <.workspace_search
         :if={@bundle}
@@ -162,7 +168,7 @@
           class="knowledge-back-folder"
           patch={directory_url(@bundle, @directory, @page_size, @view, @page)}
         >
-          <.dm_mdi name="arrow-left" class="size-4" />
+          <.dm_icon name="ui:arrow-left" class="size-4" />
           {if @directory == "", do: gettext("Root"), else: Path.basename(@directory)}
         </.link>
         <section
@@ -170,7 +176,7 @@
           class="knowledge-paper"
         >
           <div class="knowledge-location">
-            <.dm_mdi name="folder-open-outline" class="size-4" />{@bundle} / {@directory}
+            <.dm_icon name="ui:folder-open" class="size-4" />{@bundle} / {@directory}
           </div>
           <form
             :if={@panel == :new}
@@ -299,7 +305,7 @@
                   variant="primary"
                   phx-click="edit_document"
                 >
-                  <.dm_mdi name="pencil-outline" class="size-4" />{gettext("Edit document")}
+                  <.dm_icon name="ui:file-edit" class="size-4" />{gettext("Edit document")}
                 </.dm_btn>
                 <.link href={download_url(@bundle, @path)} class="btn btn-outline btn-sm">
                   {gettext("Download")}

@@ -48,8 +48,8 @@ defmodule GSMLG.AdminWeb.CaddyLive.ServerSettingsLive do
     <Layouts.app flash={@flash} page_title={@page_title} active_menu={@active_menu}>
       <div class="p-6 space-y-6">
         <div class="flex items-center gap-3">
-          <.link navigate={~p"/caddy/server"} class="btn btn-ghost btn-sm">
-            <.dm_mdi name="arrow-left" class="size-4" />
+          <.link navigate={~p"/caddy/server"} class="btn btn-ghost btn-sm" aria-label="Back to server">
+            <.dm_icon name="ui:arrow-left" class="size-4" />
           </.link>
           <h1 class="text-3xl font-bold">Server Settings</h1>
         </div>
@@ -57,7 +57,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.ServerSettingsLive do
         <div class="card bg-base-100 shadow">
           <div class="card-body space-y-4">
             <h2 class="card-title flex items-center gap-2">
-              <.dm_mdi name="terminal" class="size-5 text-primary" /> System Commands
+              <.dm_icon name="ui:terminal" class="size-5 text-primary" /> System Commands
             </h2>
             <p class="text-sm text-base-content/60">
               Shell commands executed for lifecycle operations in External mode.
@@ -68,7 +68,8 @@ defmodule GSMLG.AdminWeb.CaddyLive.ServerSettingsLive do
                 <div class="form-control">
                   <label class="label">
                     <span class="label-text font-medium">
-                      <.dm_mdi name="play" class="size-4 inline text-success" /> Start Command
+                      <.dm_icon name="ui:play" variant="solid" class="size-4 inline text-success" />
+                      Start Command
                     </span>
                   </label>
                   <input
@@ -83,7 +84,8 @@ defmodule GSMLG.AdminWeb.CaddyLive.ServerSettingsLive do
                 <div class="form-control">
                   <label class="label">
                     <span class="label-text font-medium">
-                      <.dm_mdi name="stop" class="size-4 inline text-error" /> Stop Command
+                      <.dm_icon name="ui:stop" variant="solid" class="size-4 inline text-error" />
+                      Stop Command
                     </span>
                   </label>
                   <input
@@ -98,7 +100,8 @@ defmodule GSMLG.AdminWeb.CaddyLive.ServerSettingsLive do
                 <div class="form-control">
                   <label class="label">
                     <span class="label-text font-medium">
-                      <.dm_mdi name="refresh" class="size-4 inline text-warning" /> Restart Command
+                      <.dm_icon name="ui:restart" class="size-4 inline text-warning" />
+                      Restart Command
                     </span>
                   </label>
                   <input
@@ -113,7 +116,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.ServerSettingsLive do
                 <div class="form-control">
                   <label class="label">
                     <span class="label-text font-medium">
-                      <.dm_mdi name="heart-pulse" class="size-4 inline text-info" />
+                      <.dm_icon name="ui:stethoscope" class="size-4 inline text-info" />
                       Health Check Command
                     </span>
                   </label>
@@ -129,7 +132,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.ServerSettingsLive do
 
               <div class="pt-2">
                 <button type="submit" class="btn btn-primary gap-2">
-                  <.dm_mdi name="content-save" class="size-4" /> Save Commands
+                  <.dm_icon name="ui:save" class="size-4" /> Save Commands
                 </button>
               </div>
             </.form>

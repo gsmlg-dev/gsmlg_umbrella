@@ -289,6 +289,8 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     upload(id, "index.md", "# Library index\n")
     upload(id, path, source)
     upload(id, "docs/one % 中/diagram.png", image)
+    upload(id, "docs/one % 中/metadata.json", "{}")
+    upload(id, "docs/one % 中/backup.zip", "PK")
     scan(id)
 
     conn = authenticate(conn)
@@ -314,7 +316,15 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
            )
 
     assert has_element?(view, "#knowledge-finder .knowledge-folder-icon")
-    assert has_element?(view, "#knowledge-finder .knowledge-file-icon")
+    assert has_element?(view, "#knowledge-new-action svg[data-icon='ui:file-add']")
+    assert has_element?(view, "#knowledge-select-page svg[data-icon='ui:select-all']")
+
+    assert has_element?(
+             view,
+             "#knowledge-finder .knowledge-file-icon svg[data-icon='ui:file-markdown']"
+           )
+
+    refute has_element?(view, "[data-icon-missing], [data-icon-provider]")
     assert has_element?(view, "#knowledge-finder a", "index.md")
     refute has_element?(view, "#knowledge-file")
     refute has_element?(view, "#knowledge-create")
@@ -351,6 +361,15 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
 
     assert_directory_patch(view, %{view: "files", directory: attachment_directory})
     assert has_element?(view, "#knowledge-finder a", "diagram.png")
+
+    assert has_element?(view, "[aria-label='Parent folder'] svg[data-icon='ui:folder-up']")
+
+    for icon <- ~w(ui:file-image ui:file-json ui:file-archive) do
+      assert has_element?(
+               view,
+               "#knowledge-finder .knowledge-file-icon svg[data-icon='#{icon}']"
+             )
+    end
 
     image_url =
       ~p"/gao_knowledge/download?#{%{bundle: id, path: attachment_directory <> "/diagram.png"}}"
@@ -470,6 +489,7 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
              "#knowledge-file-list.table-compact .data-grid-viewport[tabindex='0']"
            )
 
+    assert has_element?(view, "#knowledge-finder-density svg[data-icon='ui:row-density']")
     view |> element("#knowledge-finder-density[aria-pressed='true']") |> render_click()
     assert has_element?(view, "#knowledge-finder-density[aria-pressed='false']")
     refute has_element?(view, "#knowledge-file-list.table-compact")
@@ -1469,10 +1489,22 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
   end
 
   defp assert_selection_actions(view, enabled) do
-    for action <- ~w(rename move copy delete history clear) do
+    for {action, icon} <- [
+          {"rename", "ui:rename"},
+          {"move", "ui:file-move"},
+          {"copy", "ui:copy"},
+          {"delete", "ui:trash"},
+          {"history", "ui:history"},
+          {"clear", "ui:close"}
+        ] do
       button = if action == "clear", do: "[phx-click=finder_clear]", else: "#knowledge-" <> action
       state = if action in enabled, do: ":not([disabled])", else: "[disabled]"
-      assert has_element?(view, ".data-grid-toolbar-actions " <> button <> state <> " svg")
+
+      assert has_element?(
+               view,
+               ".data-grid-toolbar-actions " <>
+                 button <> state <> " svg[data-icon='#{icon}']:not([data-icon-missing])"
+             )
     end
   end
 

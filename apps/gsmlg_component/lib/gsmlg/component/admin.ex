@@ -21,7 +21,7 @@ defmodule GSMLG.Component.Admin do
           dropdown_class="popover-start w-max max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-5rem)] overflow-auto p-2 lg:hidden"
         >
           <:trigger class="btn btn-ghost btn-sm">
-            <.dm_mdi name="menu" class="w-8 h-8" />
+            <.dm_icon name="ui:menu" class="w-8 h-8" />
             <span class="sr-only">Open admin navigation</span>
           </:trigger>
           <:content>

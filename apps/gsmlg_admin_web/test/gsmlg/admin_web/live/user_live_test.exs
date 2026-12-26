@@ -52,6 +52,33 @@ defmodule GSMLG.AdminWeb.UserLiveTest do
     %{user: user}
   end
 
+  describe "user list" do
+    setup [:create_user]
+
+    test "renders distinct DuskMoon icons for account status, 2FA and row actions", %{user: user} do
+      for {active, status} <- [{true, "ui:check-circle"}, {false, "ui:close-circle"}],
+          {enabled, factor} <- [{true, "ui:shield-check"}, {false, "ui:shield-off"}] do
+        document =
+          render_component(&GSMLG.AdminWeb.UserLive.Index.render/1,
+            flash: %{},
+            page_title: "Listing Users",
+            active_menu: "user_list",
+            live_action: :index,
+            users: [%{user | is_active: active, is_2fa_enabled: enabled}]
+          )
+          |> Floki.parse_fragment!()
+
+        assert [row] = Floki.find(document, "#users tbody tr")
+
+        for id <- [status, factor, "ui:eye", "ui:edit", "ui:password-reset", "ui:trash"] do
+          assert [_] = Floki.find(row, "svg[data-icon='#{id}'][aria-hidden=true]")
+        end
+
+        assert Floki.find(row, "[data-icon-missing], [data-icon-provider]") == []
+      end
+    end
+  end
+
   # describe "Index" do
   #   setup [:create_user]
 

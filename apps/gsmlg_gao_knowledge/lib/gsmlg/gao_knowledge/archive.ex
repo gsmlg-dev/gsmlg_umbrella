@@ -64,6 +64,16 @@ defmodule GSMLG.GaoKnowledge.Archive do
     end
   end
 
+  @doc "Builds a predicate for existing files that cannot coexist with the incoming paths."
+  def displacement_filter(paths) do
+    with {:ok, namespace} <- index_existing(Enum.map(paths, &{&1, :regular})) do
+      {:ok,
+       fn path ->
+         match?({:error, [%{code: :filesystem_collision}]}, add_entry(path, :regular, namespace))
+       end}
+    end
+  end
+
   @doc "Reads exact visible bytes from a quiesced directory tree."
   def read_directory(root) do
     with {:ok, root, nodes} <- existing_tree(root),

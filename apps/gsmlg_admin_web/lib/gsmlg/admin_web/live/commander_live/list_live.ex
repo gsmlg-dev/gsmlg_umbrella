@@ -8,6 +8,8 @@ defmodule GSMLG.AdminWeb.CommanderLive.ListLive do
 
   use GSMLG.AdminWeb, :live_view
 
+  import GSMLG.AdminWeb.CommanderLive.Components, only: [capability_icon: 1]
+
   alias GSMLG.CommandPlatform.AgentRegistry
   alias Phoenix.LiveView.AsyncResult
 
@@ -112,7 +114,7 @@ defmodule GSMLG.AdminWeb.CommanderLive.ListLive do
               aria-label="Refresh commanders"
               title="Refresh commanders"
             >
-              <.dm_mdi name="refresh" class="size-5" />
+              <.dm_icon name="ui:refresh" class="size-5" />
             </button>
           </:toolbar>
 
@@ -544,11 +546,10 @@ defmodule GSMLG.AdminWeb.CommanderLive.ListLive do
       class="inline-flex items-center gap-1 whitespace-nowrap hover:underline"
     >
       {@label}
-      <.dm_mdi
+      <.dm_icon
         :if={elem(@sort, 0) == @field}
-        name={if elem(@sort, 1) == :asc, do: "arrow-up", else: "arrow-down"}
+        name={if elem(@sort, 1) == :asc, do: "ui:arrow-up", else: "ui:arrow-down"}
         class="size-4"
-        aria-hidden="true"
       />
     </button>
     """
@@ -615,117 +616,31 @@ defmodule GSMLG.AdminWeb.CommanderLive.ListLive do
   end
 
   defp capability_badge(assigns) do
-    {icon, title} =
+    title =
       case assigns.capability do
-        :shell -> {"terminal", "Shell"}
-        :files -> {"folder", "Files"}
-        :processes -> {"cpu", "Processes"}
-        :system_info -> {"info", "System Info"}
-        :logs -> {"document", "Logs"}
-        :metrics -> {"chart", "Metrics"}
-        :services -> {"cog", "Services"}
-        _ -> {"question", to_string(assigns.capability)}
+        :shell -> "Shell"
+        :files -> "Files"
+        :processes -> "Processes"
+        :system_info -> "System Info"
+        :logs -> "Logs"
+        :metrics -> "Metrics"
+        :services -> "Services"
+        _ -> to_string(assigns.capability)
       end
 
-    assigns = assign(assigns, icon: icon, title: title)
+    assigns = assign(assigns, :title, title)
 
     ~H"""
     <span
       class="inline-flex items-center justify-center w-6 h-6 bg-blue-100 dark:bg-blue-900 rounded"
       title={@title}
     >
-      <.cap_icon name={@icon} />
+      <.dm_icon
+        name={capability_icon(@capability)}
+        label={@title}
+        class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400"
+      />
     </span>
-    """
-  end
-
-  defp cap_icon(%{name: "terminal"} = assigns) do
-    ~H"""
-    <svg
-      class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400"
-      fill="none"
-      stroke="currentColor"
-      viewBox="0 0 24 24"
-    >
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
-      />
-    </svg>
-    """
-  end
-
-  defp cap_icon(%{name: "folder"} = assigns) do
-    ~H"""
-    <svg
-      class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400"
-      fill="none"
-      stroke="currentColor"
-      viewBox="0 0 24 24"
-    >
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"
-      />
-    </svg>
-    """
-  end
-
-  defp cap_icon(%{name: "cpu"} = assigns) do
-    ~H"""
-    <svg
-      class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400"
-      fill="none"
-      stroke="currentColor"
-      viewBox="0 0 24 24"
-    >
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"
-      />
-    </svg>
-    """
-  end
-
-  defp cap_icon(%{name: "info"} = assigns) do
-    ~H"""
-    <svg
-      class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400"
-      fill="none"
-      stroke="currentColor"
-      viewBox="0 0 24 24"
-    >
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-      />
-    </svg>
-    """
-  end
-
-  defp cap_icon(assigns) do
-    ~H"""
-    <svg
-      class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400"
-      fill="none"
-      stroke="currentColor"
-      viewBox="0 0 24 24"
-    >
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-      />
-    </svg>
     """
   end
 end

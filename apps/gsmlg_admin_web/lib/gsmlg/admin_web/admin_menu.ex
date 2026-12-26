@@ -15,10 +15,10 @@ defmodule GSMLG.AdminWeb.AdminMenu do
           id: "dashboard_overview",
           title: "Overview",
           items: [
-            %{id: "admin_home", icon: "home-outline", label: "Admin Home", path: "/"},
+            %{id: "admin_home", icon: "ui:home", label: "Admin Home", path: "/"},
             %{
               id: "live_dashboard",
-              icon: "chart-box-outline",
+              icon: "ui:chart-bar",
               label: "Live Dashboard",
               path: "/dashboard"
             }
@@ -34,10 +34,10 @@ defmodule GSMLG.AdminWeb.AdminMenu do
           id: "users",
           title: "Users",
           items: [
-            %{id: "user_list", icon: "account-group-outline", label: "User List", path: "/users"},
+            %{id: "user_list", icon: "ui:users", label: "User List", path: "/users"},
             %{
               id: "user_token_list",
-              icon: "account-key-outline",
+              icon: "ui:account-token",
               label: "User Tokens",
               path: "/user_tokens"
             }
@@ -47,17 +47,17 @@ defmodule GSMLG.AdminWeb.AdminMenu do
           id: "blogs",
           title: "Blogs",
           items: [
-            %{id: "blog_list", icon: "post-outline", label: "Blog List", path: "/blogs"},
-            %{id: "blog_import", icon: "import", label: "Import", path: "/blogs/import"},
+            %{id: "blog_list", icon: "ui:file-text", label: "Blog List", path: "/blogs"},
+            %{id: "blog_import", icon: "ui:import", label: "Import", path: "/blogs/import"},
             %{
               id: "blog_new",
-              icon: "text-box-plus-outline",
+              icon: "ui:file-add",
               label: "New Blog",
               path: "/blogs/new"
             },
             %{
               id: "blog_settings",
-              icon: "cog-outline",
+              icon: "ui:settings",
               label: "Settings",
               path: "/blogs/settings"
             }
@@ -69,7 +69,7 @@ defmodule GSMLG.AdminWeb.AdminMenu do
           items: [
             %{
               id: "gao_knowledge_files",
-              icon: "folder-outline",
+              icon: "ui:folder",
               label: "Library",
               path: "/gao_knowledge"
             }
@@ -79,14 +79,14 @@ defmodule GSMLG.AdminWeb.AdminMenu do
           id: "integrations",
           title: "Integrations",
           items: [
-            %{id: "web_push_list", icon: "bell-outline", label: "Web Push", path: "/web_push"},
+            %{id: "web_push_list", icon: "ui:bell", label: "Web Push", path: "/web_push"},
             %{
               id: "api_providers",
-              icon: "puzzle-outline",
+              icon: "ui:puzzle",
               label: "API Providers",
               path: "/api_providers"
             },
-            %{id: "github", icon: "github", label: "Github", path: "/github"}
+            %{id: "github", icon: "ui:git-repository", label: "Github", path: "/github"}
           ]
         }
       ]
@@ -101,7 +101,7 @@ defmodule GSMLG.AdminWeb.AdminMenu do
           items: [
             %{
               id: "node_management",
-              icon: "sitemap-outline",
+              icon: "ui:hub",
               label: "Node Management",
               path: "/node_management"
             }
@@ -113,13 +113,13 @@ defmodule GSMLG.AdminWeb.AdminMenu do
           items: [
             %{
               id: "commander_list",
-              icon: "console",
+              icon: "ui:terminal",
               label: "Commanders",
               path: "/commander/list"
             },
             %{
               id: "commander_tokens",
-              icon: "key-outline",
+              icon: "ui:key",
               label: "Agent Tokens",
               path: "/commander/tokens"
             }
@@ -131,33 +131,33 @@ defmodule GSMLG.AdminWeb.AdminMenu do
           items: [
             %{
               id: "browser_dashboard",
-              icon: "web",
+              icon: "ui:globe",
               label: "Dashboard",
               path: "/browser",
               exact: true
             },
-            %{id: "browser_nodes", icon: "lan", label: "Nodes", path: "/browser/nodes"},
+            %{id: "browser_nodes", icon: "ui:network", label: "Nodes", path: "/browser/nodes"},
             %{
               id: "browser_profiles",
-              icon: "account-box-outline",
+              icon: "ui:user",
               label: "Profiles",
               path: "/browser/profiles"
             },
             %{
               id: "browser_sessions",
-              icon: "monitor",
+              icon: "ui:monitor",
               label: "Sessions",
               path: "/browser/sessions"
             },
             %{
               id: "browser_jobs",
-              icon: "briefcase-outline",
+              icon: "ui:briefcase",
               label: "Jobs",
               path: "/browser/jobs"
             },
             %{
               id: "browser_settings",
-              icon: "cog-outline",
+              icon: "ui:settings",
               label: "Settings",
               path: "/browser/settings"
             }
@@ -167,7 +167,7 @@ defmodule GSMLG.AdminWeb.AdminMenu do
           id: "scout",
           title: "Scout",
           items: [
-            %{id: "scout_dashboard", icon: "radar", label: "Scout Dashboard", path: "/scout"}
+            %{id: "scout_dashboard", icon: "ui:radar", label: "Scout Dashboard", path: "/scout"}
           ]
         },
         %{
@@ -176,7 +176,7 @@ defmodule GSMLG.AdminWeb.AdminMenu do
           items: [
             %{
               id: "proxy_rules_dashboard",
-              icon: "routes",
+              icon: "ui:route",
               label: "Dashboard",
               path: "/proxy-rules"
             }
@@ -188,13 +188,13 @@ defmodule GSMLG.AdminWeb.AdminMenu do
           items: [
             %{
               id: "storage_files",
-              icon: "folder-outline",
+              icon: "ui:folder",
               label: "File Browser",
               path: "/storage"
             },
             %{
               id: "storage_config",
-              icon: "cloud-outline",
+              icon: "ui:bucket",
               label: "S3 Configuration",
               path: "/storage/config"
             }

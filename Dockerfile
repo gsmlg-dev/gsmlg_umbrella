@@ -71,8 +71,11 @@ COPY apps/gsmlg_config/priv/gsmlg.toml /etc/gsmlg_umbrella.toml
 COPY --from=builder /app /app
 
 RUN <<EOF
-apt-get update
-apt-get install -y --no-install-recommends openssl ca-certificates procps inotify-tools
+set -eu
+apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=3 update
+apt-get install -o Acquire::Retries=3 -y --no-install-recommends openssl ca-certificates procps inotify-tools
+command -v inotifywait
+test -s /etc/ssl/certs/ca-certificates.crt
 rm -rf /var/lib/apt/lists/*
 mkdir -p /var/lib/mnesia /etc/gsmlg/proxy-rules /var/lib/gsmlg/proxy-rules
 EOF

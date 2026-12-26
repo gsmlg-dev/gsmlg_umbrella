@@ -3,7 +3,7 @@
   "version": "5.13.12",
   "type": "module",
   "dependencies": {
-    "duskmoon_phoenix": "2.6.0",
+    "duskmoon_phoenix": "2.8.0",
     "gsmlg_component": "file:../gsmlg_component",
     "phoenix": "file:../../deps/phoenix",
     "phoenix_html": "file:../../deps/phoenix_html",

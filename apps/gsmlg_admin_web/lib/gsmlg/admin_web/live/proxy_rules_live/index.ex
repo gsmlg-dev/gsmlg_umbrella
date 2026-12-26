@@ -169,7 +169,7 @@ defmodule GSMLG.AdminWeb.ProxyRulesLive.Index do
               aria-disabled={to_string(!refresh_enabled?(@state))}
               aria-describedby="proxy-rules-refresh-help"
             >
-              <.dm_mdi name="refresh" class="h-4 w-4" /> Refresh remote source
+              <.dm_icon name="ui:refresh" class="h-4 w-4" /> Refresh remote source
             </.dm_btn>
             <p id="proxy-rules-refresh-help" class="text-sm text-on-surface-variant">
               {refresh_help(@state)}

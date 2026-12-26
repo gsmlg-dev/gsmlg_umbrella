@@ -70,12 +70,12 @@ defmodule GSMLG.AdminWeb.StorageLive.Helpers do
   def error_to_string(:not_accepted), do: "File type not accepted"
   def error_to_string(err), do: inspect(err)
 
-  def type_icon("image"), do: "image-outline"
-  def type_icon("video"), do: "video-outline"
-  def type_icon("audio"), do: "music-note-outline"
-  def type_icon("document"), do: "file-document-outline"
-  def type_icon("pdf"), do: "file-pdf-box"
-  def type_icon(_), do: "file-outline"
+  def type_icon("image"), do: "ui:file-image"
+  def type_icon("video"), do: "ui:file-video"
+  def type_icon("audio"), do: "ui:file-audio"
+  def type_icon("document"), do: "ui:file-text"
+  def type_icon("pdf"), do: "ui:file-pdf"
+  def type_icon(_), do: "ui:file"
 
   def month_name(1), do: "Jan"
   def month_name(2), do: "Feb"

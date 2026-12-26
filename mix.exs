@@ -16,7 +16,7 @@ defmodule GSMLG.Umbrella.MixProject do
       dialyzer: [plt_add_apps: [:ex_storage_service, :ex_storage_service_s3, :mix]],
       releases: [
         gsmlg_commander: [
-          include_executables_for: [:unix, :windows],
+          include_executables_for: [:unix],
           steps: [:assemble, :tar],
           applications: [
             gsmlg_commander_protocol: :permanent,
@@ -68,7 +68,7 @@ defmodule GSMLG.Umbrella.MixProject do
       {:jason, "~> 1.4"},
       {:phoenix, "~> 1.8"},
       {:phoenix_live_view, "~> 1.2"},
-      {:websock_adapter, "~> 0.16.8", hex: :gaoxy_websock_adapter, override: true},
+      {:websock_adapter, "~> 0.16", hex: :gaoxy_websock_adapter, override: true},
       {:telemetry, "~> 1.4", override: true}
     ]
   end

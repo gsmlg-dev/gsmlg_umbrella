@@ -68,7 +68,7 @@ defmodule GSMLG.AdminWeb.CommanderLive.TokensLive do
         >
           <:toolbar>
             <.link patch={~p"/commander/tokens/new"} class="btn btn-primary btn-sm">
-              <.dm_mdi name="plus" class="size-4" /> Generate New Token
+              <.dm_icon name="ui:key-add" class="size-4" /> Generate New Token
             </.link>
           </:toolbar>
           <:col :let={token} label="Name" class="whitespace-nowrap">
@@ -239,13 +239,7 @@ defmodule GSMLG.AdminWeb.CommanderLive.TokensLive do
               <div class="bg-yellow-50 dark:bg-yellow-900/30 border-l-4 border-yellow-400 p-4">
                 <div class="flex">
                   <div class="flex-shrink-0">
-                    <svg class="h-5 w-5 text-yellow-400" viewBox="0 0 20 20" fill="currentColor">
-                      <path
-                        fill-rule="evenodd"
-                        d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z"
-                        clip-rule="evenodd"
-                      />
-                    </svg>
+                    <.dm_icon name="ui:warning-triangle" class="h-5 w-5 text-yellow-400" />
                   </div>
                   <div class="ml-3">
                     <p class="text-sm text-yellow-700 dark:text-yellow-200">
@@ -267,22 +261,11 @@ defmodule GSMLG.AdminWeb.CommanderLive.TokensLive do
                   type="button"
                   phx-hook="Clipboard"
                   id="copy-token-btn"
+                  aria-label="Copy token"
                   data-clipboard-target="#generated-token"
                   class="absolute right-2 top-1/2 -translate-y-1/2 p-1 hover:bg-gray-200 dark:hover:bg-gray-600 rounded"
                 >
-                  <svg
-                    class="w-5 h-5 text-gray-500"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"
-                    />
-                  </svg>
+                  <.dm_icon name="ui:copy" class="w-5 h-5 text-gray-500" />
                 </button>
               </div>
 
@@ -688,16 +671,10 @@ defmodule GSMLG.AdminWeb.CommanderLive.TokensLive do
             <button
               type="button"
               class="text-gray-400 hover:text-gray-500"
+              aria-label="Close"
               phx-click={@on_cancel}
             >
-              <svg class="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M6 18L18 6M6 6l12 12"
-                />
-              </svg>
+              <.dm_icon name="ui:close" class="h-6 w-6" />
             </button>
           </div>
           {render_slot(@inner_block)}

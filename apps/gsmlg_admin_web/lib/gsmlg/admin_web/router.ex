@@ -64,14 +64,14 @@ defmodule GSMLG.AdminWeb.Router do
     plug(GSMLG.AdminWeb.Plugs.BrowserBearerAuth)
   end
 
-  pipeline :mcp_admin_api do
-    plug(:accepts, ["json"])
+  pipeline :gao_knowledge_access do
+    plug(:put_knowledge_headers)
     plug(GSMLG.AdminWeb.Plugs.MCPAuth)
     plug(GSMLG.AdminWeb.Plugs.VerifyMCPOrigin)
   end
 
   pipeline :gao_knowledge_sync_api do
-    plug(:put_knowledge_sync_headers)
+    plug(:put_knowledge_headers)
     plug(:accepts, ["json"])
     plug(GSMLG.AdminWeb.Plugs.AdminBearerAuth, token_type: "gao_knowledge_sync")
   end
@@ -250,9 +250,16 @@ defmodule GSMLG.AdminWeb.Router do
   end
 
   scope "/mcp" do
-    pipe_through(:mcp_admin_api)
+    # Streamable HTTP negotiates JSON and SSE according to the request method.
+    pipe_through(:gao_knowledge_access)
 
-    forward("/gao_knowledge", GSMLG.GaoKnowledge.MCP.Plug)
+    forward("/gao_knowledge", GSMLG.GaoKnowledge.MCP.Plug, [], log: false)
+  end
+
+  scope "/api/gao_knowledge", GSMLG.AdminWeb do
+    pipe_through([:gao_knowledge_access, :api])
+
+    post("/graphql", GaoKnowledgeGraphQLController, :execute, log: false)
   end
 
   scope "/api/gao_knowledge/sync/v1/:bundle", GSMLG.AdminWeb do
@@ -292,7 +299,7 @@ defmodule GSMLG.AdminWeb.Router do
     end
   end
 
-  def put_knowledge_sync_headers(conn, _) do
+  def put_knowledge_headers(conn, _) do
     conn
     |> put_resp_header("cache-control", "private, no-store")
     |> put_resp_header("x-content-type-options", "nosniff")

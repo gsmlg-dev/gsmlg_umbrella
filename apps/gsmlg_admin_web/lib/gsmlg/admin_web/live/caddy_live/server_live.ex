@@ -241,7 +241,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.ServerLive do
                       else: @commands.start
                   }
                 >
-                  <.dm_mdi name="play" class="size-4" /> Start
+                  <.dm_icon name="ui:play" variant="solid" class="size-4" /> Start
                 </button>
                 <button
                   class="btn btn-error btn-sm"
@@ -254,7 +254,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.ServerLive do
                       else: @commands.stop
                   }
                 >
-                  <.dm_mdi name="stop" class="size-4" /> Stop
+                  <.dm_icon name="ui:stop" variant="solid" class="size-4" /> Stop
                 </button>
                 <button
                   class="btn btn-warning btn-sm"
@@ -267,19 +267,19 @@ defmodule GSMLG.AdminWeb.CaddyLive.ServerLive do
                       else: @commands.restart
                   }
                 >
-                  <.dm_mdi name="refresh" class="size-4" /> Restart
+                  <.dm_icon name="ui:restart" class="size-4" /> Restart
                 </button>
                 <.link
                   navigate={~p"/caddy/server/settings"}
                   class="btn btn-ghost btn-sm gap-1 text-base-content/50"
                 >
-                  <.dm_mdi name="cog-outline" class="size-4" /> Settings
+                  <.dm_icon name="ui:settings" class="size-4" /> Settings
                 </.link>
               </div>
               <div class="divider">Health & Diagnostics</div>
               <div class="flex gap-2 flex-wrap items-center">
                 <button class="btn btn-info btn-sm" phx-click="health_check">
-                  <.dm_mdi name="heart-pulse" class="size-4" /> API Health Check
+                  <.dm_icon name="ui:stethoscope" class="size-4" /> API Health Check
                 </button>
                 <button
                   class="btn btn-info btn-sm btn-outline"
@@ -292,7 +292,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.ServerLive do
                       else: @commands.health_check
                   }
                 >
-                  <.dm_mdi name="console" class="size-4" /> Run Health Check Command
+                  <.dm_icon name="ui:terminal" class="size-4" /> Run Health Check Command
                 </button>
               </div>
             </div>
@@ -303,10 +303,10 @@ defmodule GSMLG.AdminWeb.CaddyLive.ServerLive do
               <h2 class="card-title">Embedded Mode Controls</h2>
               <div class="flex gap-2 flex-wrap">
                 <button class="btn btn-warning btn-sm" phx-click="restart_server">
-                  <.dm_mdi name="refresh" class="size-4" /> Restart Server
+                  <.dm_icon name="ui:restart" class="size-4" /> Restart Server
                 </button>
                 <button class="btn btn-error btn-sm" phx-click="stop_server">
-                  <.dm_mdi name="stop" class="size-4" /> Stop Server
+                  <.dm_icon name="ui:stop" variant="solid" class="size-4" /> Stop Server
                 </button>
               </div>
             </div>
@@ -317,10 +317,10 @@ defmodule GSMLG.AdminWeb.CaddyLive.ServerLive do
           <div class="card-body">
             <div class="flex items-center justify-between">
               <h2 class="card-title">
-                <.dm_mdi name="information-outline" class="size-5 text-primary" /> Server Information
+                <.dm_icon name="ui:info-circle" class="size-5 text-primary" /> Server Information
               </h2>
               <button class="btn btn-sm btn-outline" phx-click="refresh_server_info">
-                <.dm_mdi name="refresh" class="size-4" /> Refresh
+                <.dm_icon name="ui:refresh" class="size-4" /> Refresh
               </button>
             </div>
             <%= if @server_info do %>

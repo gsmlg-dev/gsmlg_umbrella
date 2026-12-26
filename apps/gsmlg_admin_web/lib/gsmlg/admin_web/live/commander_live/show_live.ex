@@ -13,6 +13,8 @@ defmodule GSMLG.AdminWeb.CommanderLive.ShowLive do
 
   use GSMLG.AdminWeb, :live_view
 
+  import GSMLG.AdminWeb.CommanderLive.Components, only: [capability_icon: 1]
+
   alias GSMLG.CommandPlatform.{AgentRegistry, CommandDispatcher}
   alias Phoenix.LiveView.AsyncResult
 
@@ -60,16 +62,10 @@ defmodule GSMLG.AdminWeb.CommanderLive.ShowLive do
               <div class="flex items-center space-x-4">
                 <.link
                   navigate={~p"/commander/list"}
+                  aria-label="Back to Commander List"
                   class="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
                 >
-                  <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      d="M10 19l-7-7m0 0l7-7m-7 7h18"
-                    />
-                  </svg>
+                  <.dm_icon name="ui:arrow-left" class="w-6 h-6" />
                 </.link>
                 <div>
                   <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
@@ -84,16 +80,10 @@ defmodule GSMLG.AdminWeb.CommanderLive.ShowLive do
                 <.status_badge status={commander.status} />
                 <button
                   phx-click="refresh"
+                  aria-label="Refresh commander"
                   class="p-2 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 border border-gray-300 dark:border-gray-600 rounded-md"
                 >
-                  <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-                    />
-                  </svg>
+                  <.dm_icon name="ui:refresh" class="w-5 h-5" />
                 </button>
               </div>
             </div>
@@ -144,19 +134,7 @@ defmodule GSMLG.AdminWeb.CommanderLive.ShowLive do
             </div>
           <% else %>
             <div class="text-center py-12">
-              <svg
-                class="mx-auto h-12 w-12 text-gray-400"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M9.172 16.172a4 4 0 015.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                />
-              </svg>
+              <.dm_icon name="ui:connection-off" class="mx-auto h-12 w-12 text-gray-400" />
               <h3 class="mt-2 text-lg font-medium text-gray-900 dark:text-white">
                 Commander not found
               </h3>
@@ -619,27 +597,11 @@ defmodule GSMLG.AdminWeb.CommanderLive.ShowLive do
               patch={~p"/commander/#{@commander.id}/shell"}
               class="inline-flex items-center px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700"
             >
-              <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
-                />
-              </svg>
-              Open Shell
+              <.dm_icon name="ui:terminal" class="w-5 h-5 mr-2" /> Open Shell
             </.link>
           <% end %>
           <button class="inline-flex items-center px-4 py-2 border border-red-300 dark:border-red-600 text-red-600 dark:text-red-400 rounded-md hover:bg-red-50 dark:hover:bg-red-900/20">
-            <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"
-              />
-            </svg>
-            Disconnect
+            <.dm_icon name="ui:connection-off" class="w-5 h-5 mr-2" /> Disconnect
           </button>
         </div>
       </div>
@@ -708,19 +670,7 @@ defmodule GSMLG.AdminWeb.CommanderLive.ShowLive do
       <% else %>
         <div class="h-96 bg-gray-100 dark:bg-gray-700 rounded-md flex items-center justify-center">
           <div class="text-center">
-            <svg
-              class="mx-auto h-12 w-12 text-gray-400"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
-              />
-            </svg>
+            <.dm_icon name="ui:terminal" class="mx-auto h-12 w-12 text-gray-400" />
             <p class="mt-2 text-gray-500 dark:text-gray-400">
               Click "New Session" to start a terminal
             </p>
@@ -732,19 +682,19 @@ defmodule GSMLG.AdminWeb.CommanderLive.ShowLive do
   end
 
   defp capability_card(assigns) do
-    {icon, label} =
+    label =
       case assigns.capability do
-        :shell -> {"terminal", "Shell"}
-        :files -> {"folder", "File Browser"}
-        :processes -> {"cpu", "Process Manager"}
-        :system_info -> {"info", "System Info"}
-        :logs -> {"document", "Log Viewer"}
-        :metrics -> {"chart", "Metrics"}
-        :services -> {"cog", "Service Manager"}
-        _ -> {"question", to_string(assigns.capability)}
+        :shell -> "Shell"
+        :files -> "File Browser"
+        :processes -> "Process Manager"
+        :system_info -> "System Info"
+        :logs -> "Log Viewer"
+        :metrics -> "Metrics"
+        :services -> "Service Manager"
+        _ -> to_string(assigns.capability)
       end
 
-    assigns = assign(assigns, icon: icon, label: label)
+    assigns = assign(assigns, :label, label)
 
     ~H"""
     <div class={"p-3 rounded-lg border " <>
@@ -760,7 +710,13 @@ defmodule GSMLG.AdminWeb.CommanderLive.ShowLive do
           else
             "bg-gray-100 dark:bg-gray-700"
           end}>
-          <.cap_icon name={@icon} enabled={@enabled} />
+          <.dm_icon
+            name={capability_icon(@capability)}
+            class={[
+              "w-4 h-4",
+              if(@enabled, do: "text-green-600 dark:text-green-400", else: "text-gray-400")
+            ]}
+          />
         </div>
         <div>
           <p class={"text-sm font-medium " <>
@@ -782,54 +738,6 @@ defmodule GSMLG.AdminWeb.CommanderLive.ShowLive do
         </div>
       </div>
     </div>
-    """
-  end
-
-  defp cap_icon(%{name: "terminal", enabled: enabled} = assigns) do
-    color = if enabled, do: "text-green-600 dark:text-green-400", else: "text-gray-400"
-    assigns = assign(assigns, :color, color)
-
-    ~H"""
-    <svg class={"w-4 h-4 #{@color}"} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
-      />
-    </svg>
-    """
-  end
-
-  defp cap_icon(%{name: "folder", enabled: enabled} = assigns) do
-    color = if enabled, do: "text-green-600 dark:text-green-400", else: "text-gray-400"
-    assigns = assign(assigns, :color, color)
-
-    ~H"""
-    <svg class={"w-4 h-4 #{@color}"} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"
-      />
-    </svg>
-    """
-  end
-
-  defp cap_icon(%{enabled: enabled} = assigns) do
-    color = if enabled, do: "text-green-600 dark:text-green-400", else: "text-gray-400"
-    assigns = assign(assigns, :color, color)
-
-    ~H"""
-    <svg class={"w-4 h-4 #{@color}"} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M13 10V3L4 14h7v7l9-11h-7z"
-      />
-    </svg>
     """
   end
 

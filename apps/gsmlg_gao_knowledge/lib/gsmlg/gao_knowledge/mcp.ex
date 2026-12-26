@@ -3,11 +3,10 @@ defmodule GSMLG.GaoKnowledge.MCP do
 
   alias Backplane.McpProtocol.Server.Response
   alias GSMLG.GaoKnowledge
+  alias GSMLG.GaoKnowledge.API
 
   def execute(fun, params, %{assigns: %{actor: %{id: _} = actor}} = frame) do
-    params = stringify(params)
-
-    case fun.(actor, params) do
+    case fun.(actor, API.params(params)) do
       {:ok, data} -> {:reply, Response.structured(Response.tool(), data), frame}
       {:error, reason} -> tool_error(reason, frame)
     end
@@ -16,23 +15,9 @@ defmodule GSMLG.GaoKnowledge.MCP do
   def execute(_fun, _params, frame), do: tool_error(:forbidden, frame)
 
   defp tool_error(reason, frame) do
-    data =
-      case reason do
-        {:operation_pending, id} -> %{code: "operation_pending", operation_id: id}
-        atom when is_atom(atom) -> %{code: Atom.to_string(atom)}
-        _ -> %{code: "storage_unavailable"}
-      end
-
-    result = Response.tool() |> Response.structured(data) |> Map.put(:isError, true)
+    result = Response.tool() |> Response.structured(API.error(reason)) |> Map.put(:isError, true)
     {:reply, result, frame}
   end
-
-  defp stringify(values) when is_list(values), do: Enum.map(values, &stringify/1)
-
-  defp stringify(value) when is_map(value),
-    do: Map.new(value, fn {k, v} -> {to_string(k), stringify(v)} end)
-
-  defp stringify(value), do: value
 
   defmodule Read do
     @moduledoc "Read an exact text range of an existing knowledge file."
@@ -104,6 +89,9 @@ defmodule GSMLG.GaoKnowledge.MCP do
     def init(opts), do: StreamableHTTP.Plug.init(Keyword.put(opts, :server, Server))
 
     @impl true
-    def call(conn, opts), do: StreamableHTTP.Plug.call(conn, opts)
+    def call(conn, opts) do
+      allowed = Map.get(conn.private, :mcp_allowed_origins, opts.allowed_origins)
+      StreamableHTTP.Plug.call(conn, %{opts | allowed_origins: allowed})
+    end
   end
 end

@@ -736,6 +736,76 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     assert {:ok, %{entries: [^latest]}} = Sync.request(peer, bundle, :baseline, %{})
   end
 
+  test "a lost create receipt precedes a replacement at a conflicting path", ctx do
+    bundle = ctx.source.id
+    scan(bundle)
+    {:ok, %{scope: scope, cursor: checkpoint}} = Sync.request(@actor, bundle, :baseline, %{})
+    first = staged(ctx, @actor, scope, "create-file", "reports", "one")
+    lose_sync_receipt(bundle, first)
+    assert :ok = Files.delete(bundle, "reports")
+    second = staged(ctx, @actor, scope, "create-child", "reports/two", "two")
+
+    assert {:ok, %{"operation_id" => child}} = Sync.request(@actor, bundle, :commit, second)
+
+    assert {:ok, %{"operation_id" => parent}} =
+             Sync.request(@actor, bundle, :receipt, Map.take(first, ~w(scope request_id)))
+
+    scan(bundle)
+
+    assert {:ok,
+            %{
+              complete: true,
+              entries: [
+                %{"path" => "reports", "kind" => "upsert", "operation_id" => ^parent},
+                %{"path" => "reports", "kind" => "delete"},
+                %{"path" => "reports/two", "kind" => "upsert", "operation_id" => ^child}
+              ]
+            }} = Sync.request(@actor, bundle, :changes, %{"cursor" => checkpoint})
+  end
+
+  for restore <- [:s3, :sync] do
+    test "a lost child receipt survives the parent file being restored via #{restore}", ctx do
+      bundle = ctx.source.id
+      put(ctx, "reports", "before")
+      scan(bundle)
+      {:ok, %{scope: scope, cursor: checkpoint}} = Sync.request(@actor, bundle, :baseline, %{})
+      assert :ok = Files.delete(bundle, "reports")
+      first = staged(ctx, @actor, scope, "create-child", "reports/two", "two")
+      lose_sync_receipt(bundle, first)
+      assert :ok = Files.delete(bundle, "reports/two")
+
+      case unquote(restore) do
+        :s3 ->
+          put(ctx, "reports", "after")
+
+        :sync ->
+          request = staged(ctx, @actor, scope, "restore-parent", "reports", "after")
+          assert {:ok, %{"committed" => true}} = Sync.request(@actor, bundle, :commit, request)
+      end
+
+      receipt = Map.take(first, ~w(scope request_id))
+
+      assert {:ok, %{"committed" => true, "operation_id" => child} = original} =
+               Sync.request(@actor, bundle, :receipt, receipt)
+
+      scan(bundle)
+      assert {:ok, ^original} = Sync.request(@actor, bundle, :receipt, receipt)
+
+      assert {:ok,
+              %{
+                entries: [
+                  %{"path" => "reports", "kind" => "delete"},
+                  %{"path" => "reports/two", "kind" => "upsert", "operation_id" => ^child},
+                  %{"path" => "reports/two", "kind" => "delete"},
+                  %{"path" => "reports", "kind" => "upsert"} = latest
+                ]
+              }} = Sync.request(@actor, bundle, :changes, %{"cursor" => checkpoint})
+
+      assert latest["sha256"] == digest("after")
+      assert {:ok, %{entries: [^latest]}} = Sync.request(@actor, bundle, :baseline, %{})
+    end
+  end
+
   test "a lost delete receipt precedes a recreation with the same bytes", ctx do
     bundle = ctx.source.id
     peer = %{id: "peer"}
@@ -894,6 +964,19 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
 
     refute File.exists?(Path.join(b.root, "index/第一张.bin"))
     scan(ctx.source.id)
+
+    # Exercise both directions of a file/directory transition on real local
+    # paths, with only one entry per change page.
+    assert :ok = Files.delete(ctx.source.id, "new.bin")
+    put(ctx, "new.bin/nested/file.txt", "nested")
+    scan(ctx.source.id)
+    [a, b] = pull_both(a, b)
+    assert TestReplica.contents(a)["new.bin/nested/file.txt"] == "nested"
+    assert :ok = Files.delete(ctx.source.id, "new.bin/nested/file.txt")
+    put(ctx, "new.bin", "back")
+    scan(ctx.source.id)
+    [a, b] = pull_both(a, b)
+    assert TestReplica.contents(a)["new.bin"] == "back"
 
     baseline = ctx |> TestReplica.new(port) |> TestReplica.pull()
 

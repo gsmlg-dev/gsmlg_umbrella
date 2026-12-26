@@ -23,13 +23,13 @@
   </:toolbar>
   <:state :if={match?({:error, _}, @listing)}>
     <div class="data-grid-state data-grid-state-error" role="status">
-      <.dm_mdi name="alert-circle-outline" aria-hidden="true" />
+      <.dm_icon name="ui:error-circle" />
       <p>{error_message(elem(@listing, 1))}</p>
     </div>
   </:state>
   <:state :if={match?({:ok, %{total_entries: 0}}, @listing)}>
     <div class="data-grid-state" role="status">
-      <.dm_mdi name="folder-open-outline" aria-hidden="true" />
+      <.dm_icon name="ui:folder-open" />
       <p>
         {if @has_folders,
           do: gettext("Choose a folder to view its files."),
@@ -61,7 +61,7 @@
         class="knowledge-finder-entry"
       >
         <span class="knowledge-finder-icon" aria-hidden="true">
-          <.dm_mdi name={file_icon(entry.path)} class="size-5" />
+          <.dm_icon name={file_icon(entry.path)} class="size-5" />
         </span>
         <span class="knowledge-finder-name">
           {Path.basename(entry.path)}
@@ -172,7 +172,7 @@
         <span class="knowledge-icon-stage" aria-hidden="true">
           <span :if={entry.folder?} class="knowledge-folder-icon"></span>
           <span :if={!entry.folder?} class="knowledge-file-icon" data-type={file_icon(entry.path)}>
-            <.dm_mdi name={file_icon(entry.path)} class="size-8" />
+            <.dm_icon name={file_icon(entry.path)} class="size-8" />
           </span>
         </span>
         <span class="knowledge-tile-name">{Path.basename(entry.path)}</span>

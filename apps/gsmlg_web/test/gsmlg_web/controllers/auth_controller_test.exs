@@ -28,20 +28,31 @@ defmodule GSMLG.Web.AuthControllerTest do
                "localhost"
              )
 
-    # Supply themes explicitly: the existing controller omits this required template assign.
     document =
-      GSMLG.Web.MagicLinkHTML
-      |> Phoenix.Template.render_to_string("new", "html",
-        conn: conn,
-        email: nil,
-        error: nil,
-        themes: []
-      )
+      conn
+      |> get(~p"/auth/magic-link/new")
+      |> html_response(200)
       |> Floki.parse_document!()
 
     assert [_form] = Floki.find(document, "form[action='/auth/magic-link'][method=post]")
     assert [_email] = Floki.find(document, "input[name=email][type=email]")
+    assert [_info] = Floki.find(document, ".alert svg[data-icon='ui:info-circle']")
+
+    assert [_theme] =
+             Floki.find(
+               document,
+               "summary[aria-label] svg[data-icon='ui:palette'][aria-hidden=true]"
+             )
+
+    assert Floki.find(document, "[data-icon-missing], [data-icon-provider]") == []
     assert Floki.find(document, "a[href='/auth/github']") == []
+  end
+
+  test "magic link confirmation shows the DuskMoon check mark", %{conn: conn} do
+    document =
+      conn |> get(~p"/auth/magic-link/sent") |> html_response(200) |> Floki.parse_document!()
+
+    assert [_check] = Floki.find(document, "svg[data-icon='ui:check'][aria-hidden=true]")
   end
 
   test "retired GitHub sign-in and callback routes return 404", %{conn: conn} do

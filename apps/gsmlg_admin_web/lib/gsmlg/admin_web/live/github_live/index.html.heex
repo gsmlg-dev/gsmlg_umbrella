@@ -4,7 +4,7 @@
     <.dm_async_card :let={repos} assign={@repos} skeleton_class="min-h-48">
       <:title>
         <div class="flex items-center gap-2">
-          <.dm_mdi name="github" class="w-5 h-5 text-primary" />
+          <.dm_icon name="ui:git-repository" class="w-5 h-5 text-primary" />
           <h3 class="font-semibold text-base-content">GSMLG Repos</h3>
         </div>
       </:title>
@@ -23,7 +23,7 @@
       <.dm_card :for={{org, repos} <- org_repos} class="w-full">
         <:title>
           <div class="flex items-center gap-2">
-            <.dm_mdi name="account-group-outline" class="w-5 h-5 text-secondary" />
+            <.dm_icon name="ui:users" class="w-5 h-5 text-secondary" />
             <h3 class="font-semibold text-base-content">{org}</h3>
             <.dm_badge variant="ghost" size="sm" class="font-mono tabular-nums">
               {length(repos)}

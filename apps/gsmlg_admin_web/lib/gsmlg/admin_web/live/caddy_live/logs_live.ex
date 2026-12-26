@@ -246,7 +246,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.LogsLive do
               {length(@filtered_lines)} / {length(@log_lines)} lines
             </div>
             <button phx-click="refresh_sources" class="btn btn-ghost btn-sm">
-              <.dm_mdi name="refresh" class="size-4" /> Discover
+              <.dm_icon name="ui:refresh" class="size-4" /> Discover
             </button>
           </div>
         </div>
@@ -257,7 +257,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.LogsLive do
             <div class="card bg-base-100 shadow">
               <div class="card-body p-4">
                 <h2 class="card-title text-sm">
-                  <.dm_mdi name="file-multiple-outline" class="size-4" /> Log Sources
+                  <.dm_icon name="ui:layers" class="size-4" /> Log Sources
                 </h2>
 
                 <div :if={@log_sources == []} class="text-sm text-base-content/50 py-2">
@@ -302,7 +302,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.LogsLive do
             <%!-- No source selected --%>
             <div :if={is_nil(@selected_source)} class="card bg-base-100 shadow">
               <div class="card-body text-center py-16 text-base-content/50">
-                <.dm_mdi name="file-search-outline" class="size-12 mx-auto mb-4 opacity-50" />
+                <.dm_icon name="ui:logs" class="size-12 mx-auto mb-4 opacity-50" />
                 <p class="text-lg font-semibold">Select a log source</p>
                 <p class="text-sm mt-2">
                   Choose a source from the left to view its log output.
@@ -317,7 +317,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.LogsLive do
                 <div class="card-body p-4">
                   <div class="flex items-center justify-between mb-3">
                     <h2 class="card-title text-sm">
-                      <.dm_mdi name="tune-vertical" class="size-4" /> Controls
+                      <.dm_icon name="ui:sliders" class="size-4" /> Controls
                     </h2>
                     <div
                       :if={@selected_source.type == :file and @file_size}
@@ -343,8 +343,13 @@ defmodule GSMLG.AdminWeb.CaddyLive.LogsLive do
                             class="input input-bordered input-sm join-item flex-1"
                             phx-change="update_tail_lines"
                           />
-                          <button class="btn btn-primary btn-sm join-item" phx-click="refresh">
-                            <.dm_mdi name="refresh" class="size-4" />
+                          <button
+                            type="button"
+                            class="btn btn-primary btn-sm join-item"
+                            phx-click="refresh"
+                            aria-label="Refresh logs"
+                          >
+                            <.dm_icon name="ui:refresh" class="size-4" />
                           </button>
                         </div>
                       </div>
@@ -383,7 +388,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.LogsLive do
 
               <%!-- Error --%>
               <div :if={@error} class="alert alert-warning">
-                <.dm_mdi name="alert-outline" class="size-5" />
+                <.dm_icon name="ui:warning-triangle" class="size-5" />
                 <span>{@error}</span>
               </div>
 
@@ -391,7 +396,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.LogsLive do
               <div class="card bg-base-100 shadow">
                 <div class="card-body p-4">
                   <h2 class="card-title text-sm">
-                    <.dm_mdi name="text-box-outline" class="size-4" /> Log Output —
+                    <.dm_icon name="ui:file-text" class="size-4" /> Log Output —
                     <span class="font-normal text-base-content/60">{@selected_source.name}</span>
                   </h2>
 
@@ -399,7 +404,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.LogsLive do
                     :if={Enum.empty?(@filtered_lines)}
                     class="text-center py-10 text-base-content/50"
                   >
-                    <.dm_mdi name="file-search-outline" class="size-10 mx-auto mb-3 opacity-50" />
+                    <.dm_icon name="ui:logs" class="size-10 mx-auto mb-3 opacity-50" />
                     <p class="text-sm font-semibold">
                       {if @search_query != "", do: "No matching lines", else: "No log output"}
                     </p>

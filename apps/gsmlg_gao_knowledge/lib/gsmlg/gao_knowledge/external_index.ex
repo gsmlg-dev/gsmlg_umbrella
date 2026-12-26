@@ -89,21 +89,23 @@ defmodule GSMLG.GaoKnowledge.ExternalIndex do
 
   def search(_bundle, _query, _limit, _label), do: {:error, :invalid_query}
 
-  def status(bundle, path) do
-    with true <- configured?(),
-         backend_id when is_binary(backend_id) <- Bundle.backend_identity(bundle) do
+  def status(nil), do: %{status: if(configured?(), do: "queued", else: "unavailable")}
+
+  def status(%File{kind: "concept", body: body} = file) when is_binary(body) do
+    if configured?() do
       Repo.one(
         from(i in Index,
-          join: f in File,
-          on: f.id == i.file_id and not f.deleted,
-          where: f.bundle == ^bundle and f.path == ^path and f.backend_id == ^backend_id,
+          where: i.file_id == ^file.id and i.desired_revision == ^file.revision,
+          where: i.profile == @profile,
           select: map(i, [:status, :desired_revision, :indexed_revision, :error])
         )
       ) || %{status: "queued"}
     else
-      _ -> %{status: "unavailable"}
+      %{status: "unavailable"}
     end
   end
+
+  def status(%File{}), do: %{status: "unavailable"}
 
   defp desired(file, head) do
     hash =

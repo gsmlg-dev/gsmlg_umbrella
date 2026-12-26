@@ -32,7 +32,7 @@ defmodule GSMLG.Browser.MixProject do
       {:gsmlg_commander_protocol, in_umbrella: true},
       {:gsmlg_storage, in_umbrella: true},
       {:ecto_sql, "~> 3.15"},
-      {:styx, "~> 0.1"}
+      {:styx, "~> 0.2"}
     ]
   end
 end

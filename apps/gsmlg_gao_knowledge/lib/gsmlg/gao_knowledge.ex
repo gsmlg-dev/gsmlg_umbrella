@@ -12,21 +12,23 @@ defmodule GSMLG.GaoKnowledge do
          {:ok, key} <- Bundle.key(bundle, path),
          {:ok, revision, selection, line_count, max_bytes} <- selection(params, bundle, key),
          {:ok, source} <- EmbeddedESS.read(bundle.backend, key, revision, @read_limit),
-         {:ok, page} <- Text.read(source.bytes, selection, line_count, max_bytes) do
-      read_result(bundle, path, source, page, line_count, max_bytes)
+         {:ok, page} <- Text.read(source.bytes, selection, line_count, max_bytes),
+         {:ok, result} <- read_result(bundle, source, page, line_count, max_bytes) do
+      {:ok, Map.merge(result, read_diagnostics(selection, path, source.bytes))}
     end
   end
 
   def read(_actor, _params), do: {:error, :invalid_input}
 
-  @doc "Admin editor read. MCP continues to use the bounded read/2 interface."
+  @doc "Admin editor read. MCP and GraphQL use the bounded read/2 interface."
   def read_document(actor, id, path) do
     with {:ok, _actor_id} <- actor_id(actor),
          {:ok, bundle} <- Bundle.capture(id),
          {:ok, key} <- Bundle.key(bundle, path),
          {:ok, source} <- EmbeddedESS.read(bundle.backend, key, nil, @read_limit),
-         {:ok, page} <- Text.document(source.bytes) do
-      read_result(bundle, path, source, page, 10_000, 262_144)
+         {:ok, page} <- Text.document(source.bytes),
+         {:ok, result} <- read_result(bundle, source, page, 10_000, 262_144) do
+      {:ok, Map.put(result, :diagnostics, Okf.parse(path, source.bytes).diagnostics)}
     end
   end
 
@@ -88,13 +90,20 @@ defmodule GSMLG.GaoKnowledge do
     end
   end
 
-  defp read_result(bundle, path, source, page, line_count, max_bytes) do
+  defp read_diagnostics({:offset, _, _}, _, _) do
+    %{diagnostics: [], diagnostics_omitted: true, diagnostics_truncated: false}
+  end
+
+  defp read_diagnostics({:line, _}, path, bytes) do
+    {items, truncated} = Okf.bounded_diagnostics(Okf.parse(path, bytes).diagnostics)
+    %{diagnostics: items, diagnostics_omitted: false, diagnostics_truncated: truncated}
+  end
+
+  defp read_result(bundle, source, page, line_count, max_bytes) do
     revision = Bundle.revision(source)
 
     with {:ok, token} <- Token.sign(:revision, {bundle.id, revision}),
          {:ok, cursor} <- next_cursor(bundle.id, revision, page.next, line_count, max_bytes) do
-      parsed = Okf.parse(path, source.bytes)
-
       {:ok,
        page
        |> Map.delete(:next)
@@ -103,8 +112,7 @@ defmodule GSMLG.GaoKnowledge do
          cursor: cursor,
          version_id: source.version_id,
          digest: source.digest,
-         size: source.size,
-         diagnostics: parsed.diagnostics
+         size: source.size
        })}
     end
   end

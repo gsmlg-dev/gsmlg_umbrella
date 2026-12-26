@@ -76,13 +76,23 @@ Example final baseline page, with opaque values abbreviated
 
 A deletion in `changes` has the shape
 `{"kind":"delete","operation_id":"<operation>","path":"figures/a.bin"}`.
+When a file replaces a directory, a directory replaces a file, or a path
+component changes only in case or Unicode normalization, the journal records
+the conflicting paths' confirmed deletions before the new file. These events
+may span pages. Clean up empty implicit directories as needed. If a directory
+still contains local work, preserve it and surface a conflict. A baseline
+already in progress continues to use its original checkpoint.
+
 A successful sync commit records its exact ESS transition alongside the
-receipt. If the PostgreSQL transaction fails after ESS commits, a later
-observation of the same key checks for earlier committed ESS receipts in the
-same storage generation. The feed records those revisions in order before
-the newer one. Retrying the original request then returns its receipt
-without publishing another change. Admin changes, MCP edits and direct S3 writes also converge through
-reconciliation. A scan starts every 30 seconds by default, plus time for
+receipt. If the PostgreSQL transaction fails after ESS commits, later
+observations check for earlier ESS receipts on the same key and on conflicting
+paths in the same storage generation. The feed records these revisions in
+commit order. Retrying the original request then returns its receipt without
+publishing another change. This also covers a file becoming a directory and
+then a file again before the first receipt is recovered.
+
+Reconciliation picks up changes made through Admin, GraphQL, MCP and direct
+S3 writes. A scan starts every 30 seconds by default, plus time for
 listing pages, confirming absences and clearing any backlog. A scan can
 coalesce intermediate writes to the same path. An interrupted listing cannot
 produce deletions from missing entries. A subsequent full pass checks each
@@ -183,7 +193,8 @@ The test starts a loopback HTTP server for the admin routes and a separate
 signed S3 listener. Two test replicas use independent accounts, scoped S3
 identities, local directories and cursors. They pull one entry per page,
 stage offline edits, retry an interrupted pull from its saved cursor, resolve
-a stale write, exchange binary files and delete a supporting file. A fresh
+a stale write, exchange binary files, delete a supporting file and switch
+between a file and a nested directory at the same path. A fresh
 client downloads the final baseline. The test compares both replicas' inventories
 and every file on disk with that baseline. Separate failure tests abort PostgreSQL completion
 after an ESS commit and let a second writer commit before the first receipt

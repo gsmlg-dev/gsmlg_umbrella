@@ -7,12 +7,12 @@
     aria-label={gettext("Parent folder")}
     title={gettext("Parent folder")}
   >
-    <.dm_mdi name="arrow-up" class="size-5" />
+    <.dm_icon name="ui:folder-up" class="size-5" />
   </.link>
   <nav class="knowledge-finder-location" aria-label={gettext("Current directory")}>
     <ol>
       <li>
-        <.dm_mdi name="folder-outline" class="size-4 shrink-0" />
+        <.dm_icon name="ui:folder" class="size-4 shrink-0" />
         <.link
           patch={directory_url(@bundle, "", @page_size, @view)}
           data-drop-path=""
@@ -22,8 +22,8 @@
         </.link>
       </li>
       <li :for={{name, path} <- breadcrumbs(@directory)}>
-        <.dm_mdi
-          name="chevron-right"
+        <.dm_icon
+          name="ui:chevron-right"
           class="size-4 shrink-0 text-on-surface-variant"
         />
         <.link
@@ -50,7 +50,7 @@
     aria-label={gettext("New document")}
     disabled={!can_write?}
   >
-    <.dm_mdi name="plus" class="size-5" />
+    <.dm_icon name="ui:file-add" class="size-5" />
   </button>
   <button
     id="knowledge-upload-action"
@@ -62,7 +62,7 @@
     aria-label={gettext("Upload file")}
     disabled={!can_write?}
   >
-    <.dm_mdi name="upload-outline" class="size-5" />
+    <.dm_icon name="ui:upload" class="size-5" />
   </button>
   <Finder.selection_actions
     selection={@selection}
@@ -80,7 +80,7 @@
     aria-pressed={to_string(Finder.page_selected?(@listing, @selection))}
     disabled={!can_select?}
   >
-    <.dm_mdi name="select-all" class="size-5" />
+    <.dm_icon name="ui:select-all" class="size-5" />
   </button>
   <button
     :if={@view == :split}
@@ -92,7 +92,7 @@
     aria-label={gettext("Compact rows")}
     title={gettext("Compact rows")}
   >
-    <.dm_mdi name="format-line-spacing" class="size-5" />
+    <.dm_icon name="ui:row-density" class="size-5" />
   </button>
   <button
     type="button"
@@ -101,6 +101,6 @@
     aria-label={gettext("Refresh files")}
     title={gettext("Refresh files")}
   >
-    <.dm_mdi name="refresh" class="size-5" />
+    <.dm_icon name="ui:refresh" class="size-5" />
   </button>
 </div>

@@ -518,7 +518,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
           <div class="card bg-base-100 shadow">
             <div class="card-body space-y-4">
               <h2 class="card-title">
-                <.dm_mdi name="signal" class="size-5" /> External Caddy Connection
+                <.dm_icon name="ui:connection" class="size-5" /> External Caddy Connection
               </h2>
               <div class="stats shadow">
                 <div class="stat">
@@ -548,14 +548,14 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
                   />
                 </div>
                 <button type="submit" class="btn btn-primary btn-sm">
-                  <.dm_mdi name="content-save-outline" class="size-4" /> Save
+                  <.dm_icon name="ui:save" class="size-4" /> Save
                 </button>
                 <button
                   type="button"
                   phx-click="view_config_file"
                   class="btn btn-outline btn-sm gap-1"
                 >
-                  <.dm_mdi name="file-eye-outline" class="size-4" /> View File
+                  <.dm_icon name="ui:eye" class="size-4" /> View File
                 </button>
               </form>
 
@@ -563,8 +563,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
               <p class="text-sm text-base-content/60">
                 Path to the <code class="font-mono">caddy</code>
                 executable — used for <code class="font-mono">adapt</code>
-                and <code class="font-mono">validate</code>
-                operations.
+                and <code class="font-mono">validate</code> operations.
               </p>
               <form phx-submit="save_caddy_bin_path" class="flex gap-2 items-end">
                 <div class="form-control flex-1">
@@ -586,7 +585,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
                   </label>
                 </div>
                 <button type="submit" class="btn btn-primary btn-sm">
-                  <.dm_mdi name="content-save-outline" class="size-4" /> Save
+                  <.dm_icon name="ui:save" class="size-4" /> Save
                 </button>
               </form>
               <%= if @caddy_bin_status do %>
@@ -594,11 +593,11 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
                   "alert alert-sm",
                   if(elem(@caddy_bin_status, 0) == :ok, do: "alert-success", else: "alert-error")
                 ]}>
-                  <.dm_mdi
+                  <.dm_icon
                     name={
                       if(elem(@caddy_bin_status, 0) == :ok,
-                        do: "check-circle-outline",
-                        else: "alert-circle-outline"
+                        do: "ui:check-circle",
+                        else: "ui:error-circle"
                       )
                     }
                     class="size-4"
@@ -614,16 +613,21 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
               <div class="modal-box max-w-4xl w-full" phx-click-away="">
                 <div class="flex items-center justify-between mb-4">
                   <h3 class="font-bold text-lg flex items-center gap-2">
-                    <.dm_mdi name="file-document-outline" class="size-5 text-primary" />
+                    <.dm_icon name="ui:file-text" class="size-5 text-primary" />
                     <span class="font-mono text-base">{@config_file_path}</span>
                   </h3>
-                  <button class="btn btn-sm btn-ghost btn-circle" phx-click="close_config_file_modal">
-                    <.dm_mdi name="close" class="size-5" />
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-ghost btn-circle"
+                    phx-click="close_config_file_modal"
+                    aria-label="Close configuration file"
+                  >
+                    <.dm_icon name="ui:close" class="size-5" />
                   </button>
                 </div>
                 <%= if @config_file_error do %>
                   <div class="alert alert-error">
-                    <.dm_mdi name="alert-circle-outline" class="size-5" />
+                    <.dm_icon name="ui:error-circle" class="size-5" />
                     <span>{@config_file_error}</span>
                   </div>
                 <% else %>
@@ -644,13 +648,13 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
 
         <div class="flex justify-end gap-2">
           <button phx-click="backup" class="btn btn-outline btn-sm">
-            <.dm_mdi name="archive-arrow-down-outline" class="size-4" /> Backup
+            <.dm_icon name="ui:archive" class="size-4" /> Backup
           </button>
           <button phx-click="restore" class="btn btn-outline btn-sm">
-            <.dm_mdi name="arrow-u-left-top" class="size-4" /> Restore
+            <.dm_icon name="ui:archive-restore" class="size-4" /> Restore
           </button>
           <button phx-click="save_all" class="btn btn-primary btn-sm">
-            <.dm_mdi name="tray-arrow-down" class="size-4" /> Save to Disk
+            <.dm_icon name="ui:save" class="size-4" /> Save to Disk
           </button>
         </div>
 
@@ -661,7 +665,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
             phx-click="switch_tab"
             phx-value-tab="global"
           >
-            <.dm_mdi name="cog-outline" class="size-4 mr-2" /> Global Options
+            <.dm_icon name="ui:settings" class="size-4 mr-2" /> Global Options
           </button>
           <button
             role="tab"
@@ -669,7 +673,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
             phx-click="switch_tab"
             phx-value-tab="additionals"
           >
-            <.dm_mdi name="puzzle-outline" class="size-4 mr-2" /> Additionals
+            <.dm_icon name="ui:puzzle" class="size-4 mr-2" /> Additionals
             <span class="badge badge-sm ml-1">{length(@additionals)}</span>
           </button>
           <button
@@ -678,7 +682,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
             phx-click="switch_tab"
             phx-value-tab="sites"
           >
-            <.dm_mdi name="earth" class="size-4 mr-2" /> Sites
+            <.dm_icon name="ui:globe" class="size-4 mr-2" /> Sites
             <span class="badge badge-sm ml-1">{length(@sites)}</span>
           </button>
           <button
@@ -687,14 +691,16 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
             phx-click="switch_tab"
             phx-value-tab="preview"
           >
-            <.dm_mdi name="eye-outline" class="size-4 mr-2" /> Preview
+            <.dm_icon name="ui:eye" class="size-4 mr-2" /> Preview
           </button>
         </div>
 
         <div :if={@active_tab == "global"} class="space-y-4">
           <div class="card bg-base-100 shadow">
             <div class="card-body">
-              <h2 class="card-title"><.dm_mdi name="cog-outline" class="size-5" /> Global Options</h2>
+              <h2 class="card-title">
+                <.dm_icon name="ui:settings" class="size-5" /> Global Options
+              </h2>
               <p class="text-sm text-base-content/60 mb-2">
                 Content for the top-level <code>{"{ }"}</code> block (without outer braces).
               </p>
@@ -708,16 +714,16 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
                 ><%= @global %></textarea>
                 <div class="flex flex-wrap gap-2 mt-4">
                   <button type="submit" class="btn btn-primary btn-sm">
-                    <.dm_mdi name="check" class="size-4" /> Save
+                    <.dm_icon name="ui:check" class="size-4" /> Save
                   </button>
                   <button type="button" phx-click="validate" class="btn btn-secondary btn-sm">
-                    <.dm_mdi name="clipboard-check-outline" class="size-4" /> Validate
+                    <.dm_icon name="ui:code-check" class="size-4" /> Validate
                   </button>
                   <button type="button" phx-click="adapt" class="btn btn-accent btn-sm">
-                    <.dm_mdi name="code-brackets" class="size-4" /> Adapt to JSON
+                    <.dm_icon name="ui:code" class="size-4" /> Adapt to JSON
                   </button>
                   <button type="button" phx-click="sync" class="btn btn-info btn-sm">
-                    <.dm_mdi name="refresh" class="size-4" /> Sync to Caddy
+                    <.dm_icon name="ui:refresh" class="size-4" /> Sync to Caddy
                   </button>
                 </div>
               </form>
@@ -733,7 +739,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
           <div class="card bg-base-100 shadow">
             <div class="card-body">
               <h2 class="card-title">
-                <.dm_mdi name="plus-circle-outline" class="size-5" /> Add Additional
+                <.dm_icon name="ui:plus-circle" class="size-5" /> Add Additional
               </h2>
               <form phx-submit="add_additional" phx-change="update_new_additional">
                 <div class="form-control">
@@ -757,7 +763,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
                   ><%= @new_additional_content %></textarea>
                 </div>
                 <button type="submit" class="btn btn-primary btn-sm mt-4">
-                  <.dm_mdi name="plus" class="size-4" /> Add
+                  <.dm_icon name="ui:add" class="size-4" /> Add
                 </button>
               </form>
             </div>
@@ -766,10 +772,10 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
           <div class="card bg-base-100 shadow">
             <div class="card-body">
               <h2 class="card-title">
-                <.dm_mdi name="puzzle-outline" class="size-5" /> Configured Additionals
+                <.dm_icon name="ui:puzzle" class="size-5" /> Configured Additionals
               </h2>
               <div :if={@additionals == []} class="alert alert-info">
-                <.dm_mdi name="information-outline" class="size-5" />
+                <.dm_icon name="ui:info-circle" class="size-5" />
                 <span>No additionals configured yet.</span>
               </div>
               <div :if={@additionals != []} class="space-y-4">
@@ -786,7 +792,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
                         ><%= @editing_additional.content %></textarea>
                         <div class="flex gap-2">
                           <button type="submit" class="btn btn-primary btn-sm">
-                            <.dm_mdi name="check" class="size-4" /> Save
+                            <.dm_icon name="ui:check" class="size-4" /> Save
                           </button>
                           <button
                             type="button"
@@ -805,19 +811,23 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
                         </div>
                         <div class="flex gap-1 ml-4">
                           <button
+                            type="button"
                             phx-click="edit_additional"
+                            aria-label={"Edit #{additional.name}"}
                             phx-value-name={additional.name}
                             class="btn btn-ghost btn-xs"
                           >
-                            <.dm_mdi name="pencil-outline" class="size-4" />
+                            <.dm_icon name="ui:edit" class="size-4" />
                           </button>
                           <button
+                            type="button"
                             phx-click="remove_additional"
+                            aria-label={"Remove #{additional.name}"}
                             phx-value-name={additional.name}
                             class="btn btn-ghost btn-xs text-error"
                             data-confirm={"Remove #{additional.name}?"}
                           >
-                            <.dm_mdi name="trash-can-outline" class="size-4" />
+                            <.dm_icon name="ui:trash" class="size-4" />
                           </button>
                         </div>
                       </div>
@@ -837,7 +847,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
           <div class="card bg-base-100 shadow">
             <div class="card-body">
               <h2 class="card-title">
-                <.dm_mdi name="plus-circle-outline" class="size-5" /> Add Site
+                <.dm_icon name="ui:plus-circle" class="size-5" /> Add Site
               </h2>
               <form phx-submit="add_site" phx-change="update_new_site">
                 <div class="form-control">
@@ -862,7 +872,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
                   ><%= @new_site_config %></textarea>
                 </div>
                 <button type="submit" class="btn btn-primary btn-sm mt-4">
-                  <.dm_mdi name="plus" class="size-4" /> Add Site
+                  <.dm_icon name="ui:add" class="size-4" /> Add Site
                 </button>
               </form>
             </div>
@@ -870,9 +880,9 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
 
           <div class="card bg-base-100 shadow">
             <div class="card-body">
-              <h2 class="card-title"><.dm_mdi name="earth" class="size-5" /> Configured Sites</h2>
+              <h2 class="card-title"><.dm_icon name="ui:globe" class="size-5" /> Configured Sites</h2>
               <div :if={@sites == []} class="alert alert-info">
-                <.dm_mdi name="information-outline" class="size-5" />
+                <.dm_icon name="ui:info-circle" class="size-5" />
                 <span>No sites configured yet.</span>
               </div>
               <div :if={@sites != []} class="space-y-4">
@@ -889,7 +899,7 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
                         ><%= @editing_site.config %></textarea>
                         <div class="flex gap-2">
                           <button type="submit" class="btn btn-primary btn-sm">
-                            <.dm_mdi name="check" class="size-4" /> Save
+                            <.dm_icon name="ui:check" class="size-4" /> Save
                           </button>
                           <button
                             type="button"
@@ -908,19 +918,23 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
                         </div>
                         <div class="flex gap-1 ml-4">
                           <button
+                            type="button"
                             phx-click="edit_site"
+                            aria-label={"Edit #{site.address}"}
                             phx-value-address={site.address}
                             class="btn btn-ghost btn-xs"
                           >
-                            <.dm_mdi name="pencil-outline" class="size-4" />
+                            <.dm_icon name="ui:edit" class="size-4" />
                           </button>
                           <button
+                            type="button"
                             phx-click="remove_site"
+                            aria-label={"Remove #{site.address}"}
                             phx-value-address={site.address}
                             class="btn btn-ghost btn-xs text-error"
                             data-confirm={"Remove #{site.address}?"}
                           >
-                            <.dm_mdi name="trash-can-outline" class="size-4" />
+                            <.dm_icon name="ui:trash" class="size-4" />
                           </button>
                         </div>
                       </div>
@@ -941,14 +955,14 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
             <div class="card-body">
               <div class="flex items-center justify-between">
                 <h2 class="card-title">
-                  <.dm_mdi name="eye-outline" class="size-5" /> Caddyfile Preview
+                  <.dm_icon name="ui:eye" class="size-5" /> Caddyfile Preview
                 </h2>
                 <div class="flex gap-2">
                   <button phx-click="validate" class="btn btn-secondary btn-sm">
-                    <.dm_mdi name="clipboard-check-outline" class="size-4" /> Validate
+                    <.dm_icon name="ui:code-check" class="size-4" /> Validate
                   </button>
                   <button phx-click="sync" class="btn btn-info btn-sm">
-                    <.dm_mdi name="refresh" class="size-4" /> Sync
+                    <.dm_icon name="ui:refresh" class="size-4" /> Sync
                   </button>
                 </div>
               </div>
@@ -978,11 +992,11 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
       <div class="card-body">
         <h3 class="card-title text-lg">Validation Result</h3>
         <div :if={elem(@validation_result, 0) == :success} class="alert alert-success">
-          <.dm_mdi name="check-circle-outline" class="size-5" />
+          <.dm_icon name="ui:check-circle" class="size-5" />
           <span>{elem(@validation_result, 1)}</span>
         </div>
         <div :if={elem(@validation_result, 0) == :error} class="alert alert-error">
-          <.dm_mdi name="alert-circle-outline" class="size-5" />
+          <.dm_icon name="ui:error-circle" class="size-5" />
           <pre class="text-xs overflow-x-auto">{elem(@validation_result, 1)}</pre>
         </div>
       </div>
@@ -993,14 +1007,14 @@ defmodule GSMLG.AdminWeb.CaddyLive.ConfigLive do
         <h3 class="card-title text-lg">Adapted JSON</h3>
         <div :if={elem(@adaptation_result, 0) == :success}>
           <div class="alert alert-success mb-4">
-            <.dm_mdi name="check-circle-outline" class="size-5" /> <span>Successfully adapted</span>
+            <.dm_icon name="ui:check-circle" class="size-5" /> <span>Successfully adapted</span>
           </div>
           <div class="bg-base-200 rounded-lg p-4 overflow-x-auto max-h-96">
             <pre class="text-xs font-mono">{elem(@adaptation_result, 1)}</pre>
           </div>
         </div>
         <div :if={elem(@adaptation_result, 0) == :error} class="alert alert-error">
-          <.dm_mdi name="alert-circle-outline" class="size-5" />
+          <.dm_icon name="ui:error-circle" class="size-5" />
           <pre class="text-xs overflow-x-auto">{elem(@adaptation_result, 1)}</pre>
         </div>
       </div>

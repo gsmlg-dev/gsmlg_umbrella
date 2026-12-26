@@ -9,13 +9,13 @@
     field_class="min-w-0 flex-1"
     maxlength="1024"
   />
-  <button type="submit" class="knowledge-icon-btn" aria-label={gettext("Search")}><.dm_mdi
-    name="magnify"
+  <button type="submit" class="knowledge-icon-btn" aria-label={gettext("Search")}><.dm_icon
+    name="ui:search"
     class="size-5"
   /></button>
   <details class="knowledge-filters" open={@search.type != "" || @search.tag != ""}>
     <summary title={gettext("Filter by tag or type")}>
-      <.dm_mdi name="filter-variant" class="size-5" />
+      <.dm_icon name="ui:filter" class="size-5" />
       {gettext("Filters")}
     </summary>
     <div class="knowledge-filter-inputs">

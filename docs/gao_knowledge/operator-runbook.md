@@ -4,6 +4,27 @@ Gao Knowledge serves Open Knowledge Format (OKF) bundles from embedded ExStorage
 
 For offline replicas, see the [sync v1 client contract](sync.md) for scoped
 credentials, signed S3 transfers, cursors, conditional writes and recovery.
+For queries and version-checked edits, see the [Admin GraphQL API](graphql.md).
+
+## Admin API access
+
+Use an Admin Guardian access token for GraphQL and MCP. After upgrading,
+reissue older access tokens for these clients. Newly issued Admin access
+tokens carry the signed `gsmlg_app` claim with value `admin`. Public-site
+tokens, refresh tokens and sync grants cannot authorize either API. Sync v1
+continues to use its own token and explicit bundle grants.
+
+In a trusted provisioning function on the admin node, bind the result of
+`GSMLG.AdminWeb.Guardian.encode_and_sign(user, %{}, token_type: "access", ttl: {1, :day})`
+to `{:ok, token, claims}` for an authorized account. Hand off the token through
+a protected channel. Keep tokens out of URLs and logs. Revoke a token with
+`GSMLG.AdminWeb.Guardian.revoke/1`.
+
+Browser requests to all three APIs must supply a single allowed Origin.
+The local defaults are `http://localhost:4111` and `http://127.0.0.1:4111`.
+Set the `:gsmlg_admin_web` application setting `:mcp_allowed_origins` to a list
+of additional exact origins, including the scheme and any non-default port.
+Clients without an Origin header still require their bearer token.
 
 ## Local development library
 
@@ -155,7 +176,17 @@ mix run --no-start scripts/test/gao_knowledge_migration.exs
 
 On the assembled staging release, create the bucket and exercise signed List, Head, Get, Put, Copy, Delete, and multipart completion. Use `index.md` and `index/image.png` with a link from a different document. The supporting directory removes only the last `.md` and applies to reserved index and log files at every depth. After a scan, open **Icon view** at `/gao_knowledge` and confirm that `index/` contains the image. Open the referencing document in **Split view** and follow its inline link. Delete the Markdown file and confirm its supporting file and the other reference remain usable. Restart with the same node name and data root, then confirm signed credentials, policy status, bucket contents, and Concord.Local-backed PTY behavior.
 
-Initialize an authenticated MCP session at the admin endpoint `/mcp/gao_knowledge`. It uses an admin Guardian bearer access token. Verify that `tools/list` returns exactly `knowledge.read` and `knowledge.edit`, that unauthenticated requests are rejected, and that an unknown bundle cannot be accessed. Read a file and edit it from two independent sessions using the same initial revision. Expect one commit and one conflict. Replaying the winner's exact request with the same request ID must recover its receipt. Use `knowledge.edit` for exact replacements. Exercise document creation, YAML and Markdown editing, search and ordinary file uploads through the authenticated admin page.
+Connect to `/mcp/gao_knowledge` on the admin endpoint. Send
+`Accept: application/json, text/event-stream` for POST requests. Protocol
+`2026-07-28` uses stateless POST. With `2025-06-18`, initialize the session
+first and use its session ID for the notification stream with
+`Accept: text/event-stream`. Verify that `tools/list` returns exactly
+`knowledge.read` and `knowledge.edit`, that unauthenticated requests are
+rejected, and that an unknown bundle cannot be accessed. Run the
+[GraphQL examples](graphql.md) against the same file. Edit the same initial
+revision from both clients under different request IDs. Expect one commit
+and one conflict. Retrying the winning request under the same account and
+request ID must recover the original receipt, including across protocols.
 
 ## Routine operations and limits
 
@@ -167,12 +198,13 @@ Run operator calls through RPC against the running release. `eval` and a separat
 ./bin/gsmlg_umbrella rpc 'IO.inspect(GSMLG.GaoKnowledge.Operator.run(["scan", "team"]))'
 ```
 
-`status` without a bundle returns a map of configured bundle IDs to their reconciliation status. Bundle status shows the scan phase, `last_completed_at`, scan error, pending operations or refreshes, and semantic backlog. `scan` forces one bounded advance and reports `:more` while work remains. The background worker resumes from durable progress and starts periodic fresh passes. Check for a new `last_completed_at` and resolve scan errors before assessing freshness. Missing objects are confirmed against the current store only after a full listing. Direct S3 writes converge to the latest committed state after scans and work finish. Scans record the observed current state and may miss intermediate writes. If an edit returns `operation_pending`, retry with the same actor, bundle, path, expected revision, edits, and request ID. On a conflict, re-read before preparing a new edit.
+`status` without a bundle returns a map of configured bundle IDs to their reconciliation status. Bundle status shows the scan phase, `last_completed_at`, scan error, pending operations or refreshes, and semantic backlog. `scan` forces one bounded advance and reports `:more` while work remains. The background worker resumes from durable progress and starts periodic fresh passes. Check for a new `last_completed_at` and resolve scan errors before assessing freshness. Reconciliation checks absences against ESS after listing. It also checks conflicting old paths directly before publishing a replacement in the sync journal. Direct S3 writes converge to the latest committed state after scans and work finish. Scans record the observed current state and may miss intermediate writes. If an edit returns `operation_pending`, retry with the same actor, bundle, path, expected revision, edits, and request ID. On a conflict, re-read before preparing a new edit.
 
 | Surface | Current limit or behavior |
 |---|---|
-| `knowledge.read` | Existing UTF-8 text without NUL. At most 16 MiB per source file. Defaults to 200 lines and 64 KiB per reply, with ceilings of 10,000 lines and 256 KiB. Use the returned cursor on its own with the original bundle and path. |
-| `knowledge.edit` | At most 100 exact replacements and 256 KiB combined `old_text` and `new_text`. Both source and result are limited to 4 MiB. Use S3 for creation, full replacement, binaries, or larger files. |
+| MCP `knowledge.read` and GraphQL `read` | Existing UTF-8 text without NUL. At most 16 MiB per source file. Defaults to 200 lines and 64 KiB of text per reply, with ceilings of 10,000 lines and 256 KiB. Use the returned cursor on its own with the original bundle and path. |
+| MCP `knowledge.edit` and GraphQL `edit` | At most 100 exact replacements and 256 KiB combined old and new text. Both source and result are limited to 4 MiB. Use S3 for creation, full replacement, binaries, or larger files. |
+| API diagnostics | Initial reads and edit summaries include up to 30 diagnostics and 8 KiB of JSON, with `diagnostics_truncated` indicating a partial list. Cursor reads return an empty list and `diagnostics_omitted`. GraphQL uses camelCase field names. |
 | Text projection | Markdown over 4 MiB gets a `projection_limit` diagnostic and remains available through S3. Malformed frontmatter remains stored and can be repaired as text. |
 | Admin file operations | Ordinary uploads are bounded to 32 MiB. The download route serves the selected bytes directly from ESS, including larger files. The editor reads complete documents up to 4 MiB. Larger text through 16 MiB has a bounded preview. |
 | S3 content backup | Current visible files, 8 MiB blocks and one manifest up to 32 MiB. Backups share identical blocks under the configured prefix. |

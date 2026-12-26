@@ -58,8 +58,8 @@ defmodule GSMLG.Web.Layouts do
       </:menu>
       <:user_profile class="flex items-center gap-2">
         <.dm_theme_switcher />
-        <.link class="flex flex-row gap-2" href="https://github.com/gsmlg-dev" target="_blank">
-          <.dm_mdi name="github" class="h-10 w-10" />
+        <.link class="flex items-center gap-2" href="https://github.com/gsmlg-dev" target="_blank">
+          <.dm_icon name="ui:external-link" class="size-5" /> GitHub
         </.link>
       </:user_profile>
       {render_slot(@header_slot)}
@@ -81,7 +81,7 @@ defmodule GSMLG.Web.Layouts do
       <:header_slot>
         <section :if={@catalogue} class="w-full py-14 flex flex-col items-center gap-3 select-none">
           <div class="flex items-center gap-2 mb-1">
-            <.dm_mdi name="toolbox-outline" class="w-5 h-5 text-primary-content/50" />
+            <.dm_icon name="ui:tool" class="w-5 h-5 text-primary-content/50" />
             <span class="font-mono text-[11px] tracking-[0.3em] uppercase text-primary-content/50">
               Developer Utilities
             </span>
