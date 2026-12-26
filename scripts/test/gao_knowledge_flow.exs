@@ -13,6 +13,7 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
   alias GSMLG.GaoKnowledge.State.{Index, Operation, Scan}
   alias GSMLG.Repo
   alias GSMLG.Storage.EmbeddedESS.Host
+  alias GSMLG.Storage.S3Client
 
   @actor %{id: "flow-admin"}
 
@@ -68,24 +69,26 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
       IAM.Policy.create_policy("gao-flow", IAM.Policy.full_access_statements())
 
     :ok = IAM.Policy.attach_policy(user, policy)
+
+    repo = start_supervised!(Repo)
+    config = Repo.config()
+    assert config[:database] =~ ~r/\Agao_knowledge_[a-z0-9_]+\z/
+    assert Process.alive?(repo)
+    %{root: root, user: user, port: port}
+  end
+
+  setup %{root: root, user: user, port: port} do
+    # ESS meters per access key. Do not spend another test's request budget.
     {:ok, key} = IAM.AccessKey.create_access_key(user)
 
     {:ok, client} =
-      S3.new(
+      S3Client.new(
         endpoint: "http://127.0.0.1:#{port}",
         region: "us-east-1",
         access_key_id: key.access_key_id,
         secret_access_key: key.secret_access_key
       )
 
-    repo = start_supervised!(Repo)
-    config = Repo.config()
-    assert config[:database] =~ ~r/\Agao_knowledge_[a-z0-9_]+\z/
-    assert Process.alive?(repo)
-    %{client: client, root: root}
-  end
-
-  setup %{root: root, client: client} do
     id = "flow-#{Ecto.UUID.generate()}"
     source = %{id: id, bucket: id, prefix: "docs/"}
     destination = %{id: id <> "-import", bucket: id <> "-import", prefix: ""}
@@ -107,7 +110,7 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
       semantic_index: false
     })
 
-    %{source: source, destination: destination}
+    %{client: client, source: source, destination: destination}
   end
 
   test "tag browsing uses live OKF tags and migrated label names and values", ctx do

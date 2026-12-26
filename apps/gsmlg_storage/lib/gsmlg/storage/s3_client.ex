@@ -14,6 +14,13 @@ defmodule GSMLG.Storage.S3Client do
 
   @part_size 5_242_880
 
+  @doc "Builds a storage SDK client with bounded HTTP/1 socket writes."
+  def new(opts) do
+    # A write idle deadline makes HTTPFetch split large sends into 16 KiB
+    # writes. Keep the SDK's overall deadline and signed upload stream.
+    ExStorageServiceSdk.new(Keyword.put_new(opts, :write_idle_timeout, 60_000))
+  end
+
   @doc "Captures one immutable S3 connection for an entire inventory operation."
   def capture_backend(config \\ Application.get_all_env(:gsmlg_storage)) do
     config = backend_config(config)
@@ -21,7 +28,7 @@ defmodule GSMLG.Storage.S3Client do
     with {:ok, access, secret} <- backend_credentials(config),
          {:ok, endpoint} <- endpoint(config),
          {:ok, client} <-
-           ExStorageServiceSdk.new(
+           new(
              endpoint: endpoint,
              region: config.region,
              access_key_id: access,
