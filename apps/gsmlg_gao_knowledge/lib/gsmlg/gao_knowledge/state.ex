@@ -92,6 +92,7 @@ defmodule GSMLG.GaoKnowledge.State do
     schema "gao_knowledge_scans" do
       field(:identity, :string)
       field(:scan_id, Ecto.UUID)
+      field(:scan_signature, :string)
       field(:sync_epoch, Ecto.UUID)
       field(:cursor, :string)
       field(:phase, :string, default: "idle")

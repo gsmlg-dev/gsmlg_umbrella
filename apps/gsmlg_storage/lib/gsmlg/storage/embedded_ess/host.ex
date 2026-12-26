@@ -22,6 +22,13 @@ defmodule GSMLG.Storage.EmbeddedESS.Host do
   def init({context, address, port, buckets}) do
     [{Gaoxy.HTTP, options}] = ExStorageServiceS3.Application.children(enabled: true, port: port)
 
+    # Gaoxy also uses max_buffer_bytes for the HTTP/1 receive socket. Leave
+    # room for multiple 64 KiB SDK writes while ESS processes each body window.
+    options =
+      Keyword.update!(options, :http_limits, fn limits ->
+        Map.put_new(limits, :max_buffer_bytes, 256 * 1024)
+      end)
+
     children = [
       {ExStorageService, context.config},
       %{id: FilesystemNamespace, start: {__MODULE__, :prepare_namespaces, [buckets]}},

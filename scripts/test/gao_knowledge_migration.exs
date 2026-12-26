@@ -13,6 +13,7 @@ defmodule GSMLG.GaoKnowledge.RetirementUpgradeTest do
   @retirement_version 20_261_203_000_000
   @purge_version 20_261_203_000_100
   @sync_version 20_261_212_000_000
+  @signature_version 20_261_226_000_000
   @retired_tables ~w(
     gao_notes gao_note_attachments gao_note_labels gao_note_label_settings
     gao_note_category_settings gao_note_logs gao_note_mcp_settings
@@ -78,6 +79,7 @@ defmodule GSMLG.GaoKnowledge.RetirementUpgradeTest do
     complete_upgrade()
     scan = Repo.get!(State.Scan, "retirement-knowledge")
     assert is_nil(scan.sync_epoch)
+    assert is_nil(scan.scan_signature)
     epoch = Ecto.UUID.generate()
     Repo.update!(Ecto.Changeset.change(scan, sync_epoch: epoch))
 
@@ -202,7 +204,7 @@ defmodule GSMLG.GaoKnowledge.RetirementUpgradeTest do
   end
 
   defp complete_upgrade do
-    assert [@sync_version] = migrate(:up, all: true)
+    assert [@sync_version, @signature_version] = migrate(:up, all: true)
     assert [] = migrate(:up, all: true)
     assert 0 == Repo.aggregate(State.Change, :count)
   end

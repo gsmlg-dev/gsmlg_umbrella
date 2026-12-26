@@ -187,12 +187,56 @@ defmodule GSMLG.GaoKnowledge.Projections do
     )
   end
 
-  def observe(bundle, key, generation, scan_id, mode) do
+  def observe(bundle, key, generation, scan_id, mode),
+    do: observe(bundle, key, generation, scan_id, mode, %{})
+
+  def scan_profile, do: {@projection_version, ExternalIndex.active_profile()}
+
+  # The caller holds the scan row lock for this page. Read only identities
+  # for reusable projections and mark them seen in one statement. Bootstrap
+  # still visits every row to seed the sync journal, even after an upgrade.
+  def observe_keys(bundle, keys, generation, scan_id, mode) do
+    known = if mode == :listing, do: reusable_files(bundle.id, keys), else: %{}
+
+    keys
+    |> Enum.reduce_while({[], []}, fn key, {events, seen} = acc ->
+      case observe(bundle, key, generation, scan_id, mode, known) do
+        :ok -> {:cont, acc}
+        {:seen, id} -> {:cont, {events, [id | seen]}}
+        {:ok, event} -> {:cont, {[event | events], seen}}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:error, _} = error ->
+        error
+
+      {events, seen} ->
+        if seen != [] do
+          Repo.update_all(from(f in File, where: f.id in ^seen), set: [seen_in: scan_id])
+        end
+
+        Journal.record_many(bundle, Enum.reverse(events))
+    end
+  end
+
+  defp reusable_files(bundle, keys) do
+    from(f in File,
+      where: f.bundle == ^bundle and f.object_key in ^keys and not f.deleted,
+      where: f.projection_version == @projection_version,
+      select: {f.object_key, {f.revision, f.id}}
+    )
+    |> ExternalIndex.with_current_index()
+    |> Repo.all()
+    |> Map.new()
+  end
+
+  defp observe(bundle, key, generation, scan_id, mode, known) do
     with {:ok, path} <- Bundle.relative_path(bundle, key) do
       if match?({:ok, _}, KnowledgePath.validate(path)) and KnowledgePath.excluded?(path) do
         :ok
       else
-        observe_visible(bundle, path, key, generation, scan_id, mode)
+        observe_visible(bundle, path, key, generation, scan_id, mode, known)
       end
     end
   end
@@ -214,10 +258,15 @@ defmodule GSMLG.GaoKnowledge.Projections do
     Repo.delete_all(from(file in File, where: file.bundle == ^bundle))
   end
 
-  defp observe_visible(bundle, path, key, generation, scan_id, mode) do
+  defp observe_visible(bundle, path, key, generation, scan_id, mode, known) do
     case EmbeddedESS.head(bundle.backend, key) do
       {:ok, %{bucket_generation: ^generation} = head} ->
-        record_head(bundle, path, key, head, scan_id, mode)
+        revision = Bundle.revision(head) |> Bundle.identity()
+
+        case known[key] do
+          {^revision, id} -> {:seen, id}
+          _ -> record_head(bundle, path, key, head, scan_id, mode, revision)
+        end
 
       {:ok, _} ->
         {:error, :generation_changed}
@@ -246,9 +295,7 @@ defmodule GSMLG.GaoKnowledge.Projections do
     end
   end
 
-  defp record_head(bundle, path, key, head, scan_id, mode) do
-    revision = Bundle.revision(head) |> Bundle.identity()
-
+  defp record_head(bundle, path, key, head, scan_id, mode, revision) do
     case Repo.get_by(File, bundle: bundle.id, object_key: key) do
       %{revision: ^revision, deleted: false, projection_version: @projection_version} = file ->
         file |> Ecto.Changeset.change(seen_in: scan_id || file.seen_in) |> Repo.update!()

@@ -2,6 +2,7 @@ defmodule GSMLG.Storage.BackupStore do
   @moduledoc "Immutable, checksum-addressed S3 objects under an explicitly configured backup prefix."
 
   alias ExStorageServiceSdk, as: S3
+  alias GSMLG.Storage.S3Client
 
   @block_size 8 * 1024 * 1024
   @manifest_limit 32 * 1024 * 1024
@@ -26,7 +27,7 @@ defmodule GSMLG.Storage.BackupStore do
          {:ok, secret} when secret != "" <-
            System.fetch_env("GAO_KNOWLEDGE_BACKUP_SECRET_ACCESS_KEY"),
          {:ok, client} <-
-           S3.new(
+           S3Client.new(
              endpoint: endpoint,
              region: region,
              access_key_id: access,
