@@ -281,6 +281,9 @@ defmodule GSMLG.BrowserAgent.SessionTest do
     assert {:ok, %{"status" => "closed"}} = Session.close(context.supervisor, "session-1")
     assert :error = ProfileLeaseServer.get(context.leases, "profile-1")
 
+    # Registry cleanup is asynchronous. Replay close only after the original runner is gone.
+    assert eventually(fn -> is_nil(SessionSupervisor.runner(context.supervisor, "session-1")) end)
+
     assert {:ok, %{"status" => "closed"}} = Session.close(context.supervisor, "session-1")
     assert nil == SessionSupervisor.runner(context.supervisor, "session-1")
 
