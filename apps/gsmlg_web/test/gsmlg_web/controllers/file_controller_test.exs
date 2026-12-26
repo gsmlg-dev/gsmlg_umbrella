@@ -2,20 +2,40 @@ defmodule GSMLG.Web.FileControllerTest do
   use GSMLG.Web.ConnCase
 
   defmodule S3Stub do
-    use Plug.Router
-    plug(:match)
-    plug(:dispatch)
+    import Plug.Conn
 
-    Plug.Router.get "/*path" do
-      data =
-        if String.starts_with?(conn.request_path, "/controller-test/"),
-          do: String.duplicate("x", 1024),
-          else: "wrong bucket"
+    def init(owner), do: owner
 
-      send_resp(conn, 200, data)
+    def call(%{method: "GET", request_path: "/controller-test/" <> key} = conn, owner) do
+      range = get_req_header(conn, "range")
+      send(owner, {:s3_get, key, range})
+      serve(conn, Path.basename(key), range)
     end
 
-    match(_, do: send_resp(conn, 404, ""))
+    def call(conn, _owner), do: send_resp(conn, 404, "")
+
+    defp serve(conn, "test-uuid.jpg", []),
+      do: send_resp(conn, 200, String.duplicate("0123456789abcdef", 64))
+
+    defp serve(conn, "test-uuid_thumb.webp", []),
+      do: send_resp(conn, 200, String.duplicate("abcdefgh", 64))
+
+    defp serve(conn, "test-uuid.jpg", ["bytes=4-7"]), do: partial(conn, "bytes 4-7/1024", "4567")
+
+    defp serve(conn, "test-uuid_thumb.webp", ["bytes=509-511"]),
+      do: partial(conn, "bytes 509-511/512", "fgh")
+
+    defp serve(conn, "large.bin", ["bytes=5368709116-5368709119"]),
+      do: partial(conn, "bytes 5368709116-5368709119/5368709120", "tail")
+
+    defp serve(conn, "ignore-range.jpg", _), do: send_resp(conn, 200, String.duplicate("x", 1024))
+    defp serve(conn, "wrong-range.jpg", _), do: partial(conn, "bytes 0-3/1024", "abcd")
+    defp serve(conn, "wrong-length.jpg", _), do: partial(conn, "bytes 4-7/1024", "abc")
+    defp serve(conn, _, _), do: send_resp(conn, 400, "Unexpected object or range")
+
+    defp partial(conn, range, data) do
+      conn |> put_resp_header("content-range", range) |> send_resp(206, data)
+    end
   end
 
   alias GSMLG.Storage.{StorageFile, TestCatalogClient}
@@ -37,7 +57,7 @@ defmodule GSMLG.Web.FileControllerTest do
     {:ok, socket} = :gen_tcp.listen(0, [:binary, active: false])
     {:ok, {_, port}} = :inet.sockname(socket)
     :gen_tcp.close(socket)
-    start_supervised!({Gaoxy.HTTP, plug: {S3Stub, []}, port: port})
+    start_supervised!({Gaoxy.HTTP, plug: {S3Stub, self()}, port: port})
     Application.put_env(:gsmlg_storage, :s3_endpoint, "http://127.0.0.1:#{port}")
     Application.put_env(:gsmlg_storage, :s3_bucket, "controller-test")
 
@@ -128,7 +148,11 @@ defmodule GSMLG.Web.FileControllerTest do
     file = insert_file()
     Application.put_env(:gsmlg_storage, :catalog_s3_client, SwitchingCatalogClient)
     conn = get(conn, "/files/#{file.id}")
-    assert response(conn, 200) == String.duplicate("x", 1024)
+    assert response(conn, 200) == String.duplicate("0123456789abcdef", 64)
+    assert conn.state == :chunked
+    assert get_resp_header(conn, "content-length") == ["1024"]
+    key = file.s3_key
+    assert_received {:s3_get, ^key, []}
     assert Application.get_env(:gsmlg_storage, :s3_bucket) == "other-bucket"
   end
 
@@ -138,33 +162,105 @@ defmodule GSMLG.Web.FileControllerTest do
     file = insert_file()
     Application.put_env(:gsmlg_storage, :catalog_s3_client, SwitchingCatalogClient)
     conn = get(conn, "/files/#{file.id}/v/thumb")
-    assert response(conn, 200) == String.duplicate("x", 1024)
+    assert response(conn, 200) == String.duplicate("abcdefgh", 64)
+    assert conn.state == :chunked
+    assert get_resp_header(conn, "content-length") == ["512"]
+    key = file.variants["thumb"]["s3_key"]
+    assert_received {:s3_get, ^key, []}
     assert Application.get_env(:gsmlg_storage, :s3_bucket) == "other-bucket"
   end
 
-  describe "Range header parsing" do
-    test "returns 206 with partial content for valid Range header", %{conn: conn} do
+  test "HEAD returns manifest headers without fetching file data", %{conn: conn} do
+    file = insert_file()
+    conn = conn |> put_req_header("range", "bytes=4-7") |> head("/files/#{file.id}")
+
+    assert response(conn, 200) == ""
+    assert get_resp_header(conn, "content-length") == ["1024"]
+    assert get_resp_header(conn, "etag") == [~s("#{file.checksum}")]
+    assert get_resp_header(conn, "accept-ranges") == ["bytes"]
+    refute_received {:s3_get, _, _}
+  end
+
+  describe "S3 range downloads" do
+    test "forwards a range when If-Range matches the manifest ETag", %{conn: conn} do
       file = insert_file()
 
       conn =
         conn
-        |> put_req_header("range", "bytes=0-99")
+        |> put_req_header("if-range", ~s("#{file.checksum}"))
+        |> put_req_header("range", "bytes=4-7")
         |> get("/files/#{file.id}")
 
-      assert response(conn, 206) == String.duplicate("x", 100)
-      assert get_resp_header(conn, "content-range") == ["bytes 0-99/1024"]
+      assert response(conn, 206) == "4567"
+      assert conn.state == :chunked
+      assert get_resp_header(conn, "content-range") == ["bytes 4-7/1024"]
+      assert get_resp_header(conn, "content-length") == ["4"]
+      key = file.s3_key
+      assert_received {:s3_get, ^key, ["bytes=4-7"]}
     end
 
-    test "returns 416 for out-of-range request", %{conn: conn} do
+    test "normalizes suffix ranges against the variant size and uses the variant key", %{
+      conn: conn
+    } do
+      file = insert_file()
+      conn = conn |> put_req_header("range", "bytes=-3") |> get("/files/#{file.id}/v/thumb")
+
+      assert response(conn, 206) == "fgh"
+      assert conn.state == :chunked
+      assert get_resp_header(conn, "content-range") == ["bytes 509-511/512"]
+      assert get_resp_header(conn, "content-length") == ["3"]
+      key = file.variants["thumb"]["s3_key"]
+      assert_received {:s3_get, ^key, ["bytes=509-511"]}
+    end
+
+    test "requests only the last four bytes of a 5 GiB object", %{conn: conn} do
+      file = insert_file(%{s3_key: "test/large.bin", size: 5 * 1024 * 1024 * 1024})
+      conn = conn |> put_req_header("range", "bytes=5368709116-") |> get("/files/#{file.id}")
+
+      assert response(conn, 206) == "tail"
+      assert get_resp_header(conn, "content-range") == ["bytes 5368709116-5368709119/5368709120"]
+      assert_received {:s3_get, "test/large.bin", ["bytes=5368709116-5368709119"]}
+      refute_received {:s3_get, _, _}
+    end
+
+    test "falls back to the entire object when If-Range is stale", %{conn: conn} do
       file = insert_file()
 
       conn =
         conn
-        |> put_req_header("range", "bytes=999999999-")
+        |> put_req_header("if-range", ~s("stale"))
+        |> put_req_header("range", "bytes=4-7")
         |> get("/files/#{file.id}")
 
-      assert conn.status == 416
-      assert get_resp_header(conn, "content-range") == ["bytes */1024"]
+      assert response(conn, 200) == String.duplicate("0123456789abcdef", 64)
+      assert get_resp_header(conn, "content-range") == []
+      assert_received {:s3_get, _, []}
+      refute_received {:s3_get, _, _}
+    end
+
+    test "rejects invalid or unsatisfiable ranges without a data GET", %{conn: conn} do
+      file = insert_file()
+
+      for range <- ["bytes=1024-", "bytes=5-2", "bytes=0-1,4-5"] do
+        result = conn |> put_req_header("range", range) |> get("/files/#{file.id}")
+        assert result.status == 416
+        assert get_resp_header(result, "content-range") == ["bytes */1024"]
+      end
+
+      refute_received {:s3_get, _, _}
+    end
+
+    test "rejects ignored ranges, different offsets and mismatched lengths before streaming", %{
+      conn: conn
+    } do
+      for name <- ["ignore-range.jpg", "wrong-range.jpg", "wrong-length.jpg"] do
+        file = insert_file(%{s3_key: "test/#{name}"})
+        result = conn |> put_req_header("range", "bytes=4-7") |> get("/files/#{file.id}")
+        assert result.status == 502, "expected 502 for #{name}, got #{result.status}"
+        assert get_resp_header(result, "content-range") == []
+        key = file.s3_key
+        assert_received {:s3_get, ^key, ["bytes=4-7"]}
+      end
     end
   end
 
@@ -180,6 +276,7 @@ defmodule GSMLG.Web.FileControllerTest do
       assert conn.status == 304
       assert get_resp_header(conn, "etag") == [~s("#{file.checksum}")]
       assert get_resp_header(conn, "cache-control") == ["public, max-age=31536000, immutable"]
+      refute_received {:s3_get, _, _}
     end
 
     test "does not return 304 when If-None-Match does not match", %{conn: conn} do
@@ -190,7 +287,7 @@ defmodule GSMLG.Web.FileControllerTest do
         |> put_req_header("if-none-match", ~s("wrong-checksum"))
         |> get("/files/#{file.id}")
 
-      assert response(conn, 200) == String.duplicate("x", 1024)
+      assert response(conn, 200) == String.duplicate("0123456789abcdef", 64)
       refute conn.status == 304
     end
   end

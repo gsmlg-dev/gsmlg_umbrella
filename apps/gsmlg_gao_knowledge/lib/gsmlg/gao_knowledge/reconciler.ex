@@ -7,7 +7,6 @@ defmodule GSMLG.GaoKnowledge.Reconciler do
 
   alias GSMLG.GaoKnowledge.{Bundle, ExternalIndex, Operations, Projections}
   alias GSMLG.GaoKnowledge.State.{Operation, Scan}
-  alias GSMLG.GaoKnowledge.Sync.Journal
   alias GSMLG.Repo
   alias GSMLG.Storage.EmbeddedESS
 
@@ -70,6 +69,7 @@ defmodule GSMLG.GaoKnowledge.Reconciler do
         update_scan(scan, %{
           phase: "idle",
           scan_id: nil,
+          scan_signature: nil,
           sync_epoch: nil,
           cursor: nil,
           completed_at: nil,
@@ -100,10 +100,11 @@ defmodule GSMLG.GaoKnowledge.Reconciler do
   end
 
   defp reconcile_locked(bundle, scan, opts) do
-    with {:ok, generation} <- EmbeddedESS.generation(bundle.backend) do
+    with {:ok, {generation, revision}} <- EmbeddedESS.listing_revision(bundle.backend) do
       identity = Bundle.identity({bundle.backend.backend_id, generation})
       if scan.identity != nil and scan.identity != identity, do: Projections.clear(bundle.id)
-      scan = start_scan(scan, identity, opts)
+      signature = Bundle.identity({identity, revision, Projections.scan_profile()})
+      scan = start_scan(scan, identity, signature, opts)
 
       with :ok <- refresh_commits(bundle, generation, identity),
            {:ok, state} <- advance(bundle, generation, scan) do
@@ -116,7 +117,7 @@ defmodule GSMLG.GaoKnowledge.Reconciler do
     end
   end
 
-  defp start_scan(scan, identity, opts) do
+  defp start_scan(scan, identity, signature, opts) do
     due? =
       is_nil(scan.completed_at) or
         DateTime.diff(DateTime.utc_now(), scan.completed_at, :millisecond) >=
@@ -124,17 +125,29 @@ defmodule GSMLG.GaoKnowledge.Reconciler do
 
     reset? = scan.identity != identity or is_nil(scan.sync_epoch)
 
-    if reset? or (scan.phase == "idle" and (due? or opts[:force])) do
-      update_scan(scan, %{
-        identity: identity,
-        sync_epoch: if(reset?, do: Ecto.UUID.generate(), else: scan.sync_epoch),
-        completed_at: unless(reset?, do: scan.completed_at),
-        scan_id: Ecto.UUID.generate(),
-        phase: "listing",
-        cursor: nil
-      })
-    else
-      scan
+    unchanged? =
+      scan.scan_signature == signature and is_nil(scan.error) and not is_nil(scan.completed_at)
+
+    cond do
+      reset? or (scan.phase == "idle" and (opts[:force] == true or (due? and not unchanged?))) ->
+        update_scan(scan, %{
+          identity: identity,
+          sync_epoch: if(reset?, do: Ecto.UUID.generate(), else: scan.sync_epoch),
+          completed_at: unless(reset?, do: scan.completed_at),
+          scan_id: Ecto.UUID.generate(),
+          scan_signature: signature,
+          phase: "listing",
+          cursor: nil
+        })
+
+      # Never certify a mixed pass with the revision of the last page.
+      # An earlier key may have changed behind the listing cursor.
+      scan.phase != "idle" and not is_nil(scan.scan_signature) and
+          scan.scan_signature != signature ->
+        update_scan(scan, %{scan_signature: nil})
+
+      true ->
+        scan
     end
   end
 
@@ -147,7 +160,7 @@ defmodule GSMLG.GaoKnowledge.Reconciler do
 
     with {:ok, page} <- EmbeddedESS.list_page(bundle.backend, bundle.prefix, scan.cursor, limit),
          true <- page.bucket_generation == generation,
-         :ok <- observe_keys(bundle, page.keys, generation, scan.scan_id, mode),
+         :ok <- Projections.observe_keys(bundle, page.keys, generation, scan.scan_id, mode),
          {:ok, ^generation} <- EmbeddedESS.generation(bundle.backend) do
       attrs =
         if page.next_cursor,
@@ -166,7 +179,7 @@ defmodule GSMLG.GaoKnowledge.Reconciler do
     limit = Map.get(Bundle.settings(), :scan_page_size, 100)
     keys = Projections.absence_candidates(bundle.id, scan.scan_id, limit)
 
-    with :ok <- observe_keys(bundle, keys, generation, scan.scan_id, :absence),
+    with :ok <- Projections.observe_keys(bundle, keys, generation, scan.scan_id, :absence),
          {:ok, ^generation} <- EmbeddedESS.generation(bundle.backend) do
       if length(keys) < limit do
         update_scan(scan, %{phase: "idle", completed_at: DateTime.utc_now(), error: nil})
@@ -202,25 +215,10 @@ defmodule GSMLG.GaoKnowledge.Reconciler do
 
     keys = refresh |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
 
-    with :ok <- observe_keys(bundle, keys, generation, nil, :commit) do
+    with :ok <- Projections.observe_keys(bundle, keys, generation, nil, :commit) do
       ids = Enum.map(refresh, &elem(&1, 0))
       Repo.update_all(from(op in Operation, where: op.id in ^ids), set: [refresh: false])
       :ok
-    end
-  end
-
-  defp observe_keys(bundle, keys, generation, scan_id, mode) do
-    keys
-    |> Enum.reduce_while([], fn key, acc ->
-      case Projections.observe(bundle, key, generation, scan_id, mode) do
-        :ok -> {:cont, acc}
-        {:ok, observation} -> {:cont, [observation | acc]}
-        {:error, _} = error -> {:halt, error}
-      end
-    end)
-    |> case do
-      {:error, _} = error -> error
-      observations -> Journal.record_many(bundle, Enum.reverse(observations))
     end
   end
 

@@ -78,8 +78,15 @@ defmodule GSMLG.Web.Endpoint do
   )
 
   plug(Plug.MethodOverride)
+  plug(:remember_head)
   plug(Plug.Head)
   plug(Plug.Session, @session_options)
   plug(GSMLG.Web.Hologram.Router)
   plug(GSMLG.Web.Router)
+
+  # Plug.Head rewrites the method to GET before routing.
+  defp remember_head(%{method: "HEAD"} = conn, _opts),
+    do: Plug.Conn.put_private(conn, :gsmlg_head, true)
+
+  defp remember_head(conn, _opts), do: conn
 end

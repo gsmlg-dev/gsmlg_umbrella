@@ -141,6 +141,69 @@ defmodule GSMLG.Storage.S3ReadTest do
     assert_receive :response_closed
   end
 
+  describe "stream_object/6" do
+    test "hands each chunk to the sink before consuming the next one" do
+      start = fn 200, 4, nil -> [] end
+      write = fn chunks, chunk -> {:ok, [chunk | chunks]} end
+
+      assert {:ok, ["ody", "b"]} =
+               S3Client.stream_object(backend("body"), "key", 4, :full, start, write)
+
+      assert_receive :response_closed
+      refute_received :response_closed
+    end
+
+    test "stops at the first failed write and closes the stream" do
+      start = fn 200, 4, nil -> :started end
+
+      write = fn :started, "b" ->
+        send(self(), :cancelled)
+        {:error, :closed}
+      end
+
+      assert {:interrupted, :closed, :started} =
+               S3Client.stream_object(backend("body"), "key", 4, :full, start, write)
+
+      assert_received :cancelled
+      assert_received :response_closed
+      refute_received :response_closed
+    end
+
+    test "closes rejected responses and releases ownership if starting the sink raises" do
+      start = fn _, _, _ -> raise "sink unavailable" end
+      write = fn _, _ -> flunk("unexpected write") end
+
+      assert {:error, :invalid_s3_response} =
+               S3Client.stream_object(backend("body"), "key", 3, :full, start, write)
+
+      assert_received :response_closed
+
+      assert_raise RuntimeError, "sink unavailable", fn ->
+        S3Client.stream_object(backend("body"), "key", 4, :full, start, write)
+      end
+
+      assert_received :response_closed
+      refute_received :response_closed
+    end
+
+    test "rejects truncated streams and never forwards excess bytes" do
+      start = fn _, _, _ -> 0 end
+      write = fn count, bytes -> {:ok, count + byte_size(bytes)} end
+      short = backend("body", [{"x-test-content-length", "5"}])
+      long = backend("body", [{"x-test-content-length", "2"}])
+
+      assert {:interrupted, :short_body, 4} =
+               S3Client.stream_object(short, "key", 5, :full, start, write)
+
+      assert_received :response_closed
+
+      assert {:interrupted, %ExStorageServiceSdk.Error{code: :long_body}, _} =
+               S3Client.stream_object(long, "key", 2, :full, start, write)
+
+      assert_received :response_closed
+    end
+  end
+
   defp backend(body, headers \\ []) do
     {:ok, client} =
       ExStorageServiceSdk.new(

@@ -6,7 +6,7 @@ defmodule GSMLG.Web.FileController do
 
   use GSMLG.Web, :controller
 
-  alias GSMLG.Storage.{Catalog, S3Client}
+  alias GSMLG.Storage.{ByteRange, Catalog, S3Client}
 
   @cache_control "public, max-age=31536000, immutable"
 
@@ -21,7 +21,8 @@ defmodule GSMLG.Web.FileController do
   def variant(conn, %{"id" => id, "variant" => variant_name}) do
     with {:ok, file, backend} <- fetch_active_file(id),
          %{"s3_key" => s3_key, "content_type" => ct, "size" => size} <-
-           get_in(file.variants || %{}, [variant_name]) do
+           get_in(file.variants || %{}, [variant_name]),
+         true <- is_integer(size) and size >= 0 and is_binary(ct) do
       serve_file(conn, backend, s3_key, ct, size, file.checksum)
     else
       _ -> conn |> put_status(:not_found) |> text("Not Found")
@@ -41,103 +42,81 @@ defmodule GSMLG.Web.FileController do
   defp serve_file(conn, backend, s3_key, content_type, total_size, checksum) do
     etag = if checksum, do: ~s("#{checksum}"), else: nil
 
-    if etag && match_etag?(conn, etag) do
-      conn
-      |> put_resp_header("etag", etag)
-      |> put_resp_header("cache-control", @cache_control)
-      |> send_resp(304, "")
-    else
-      case S3Client.get_object(backend, s3_key) do
-        {:ok, data} ->
-          serve_data(conn, data, content_type, total_size, etag)
-
-        {:error, _reason} ->
-          conn |> put_status(:not_found) |> text("Not Found")
-      end
-    end
-  end
-
-  defp serve_data(conn, data, content_type, _total_size, etag) do
-    total = byte_size(data)
-
-    case parse_range(conn, total) do
-      nil ->
-        # Full response
+    cond do
+      etag && match_etag?(conn, etag) ->
         conn
-        |> put_resp_header("content-type", content_type)
-        |> put_resp_header("content-length", to_string(total))
-        |> put_resp_header("content-disposition", content_disposition(content_type))
+        |> put_resp_header("etag", etag)
         |> put_resp_header("cache-control", @cache_control)
-        |> put_resp_header("accept-ranges", "bytes")
-        |> then(fn c -> if etag, do: put_resp_header(c, "etag", etag), else: c end)
-        |> send_resp(200, data)
+        |> send_resp(304, "")
 
-      {:ok, range_start, range_end} ->
-        # Partial content (206)
-        length = range_end - range_start + 1
-        slice = binary_part(data, range_start, length)
-
+      conn.private[:gsmlg_head] ->
         conn
-        |> put_resp_header("content-type", content_type)
-        |> put_resp_header("content-length", to_string(length))
-        |> put_resp_header("content-range", "bytes #{range_start}-#{range_end}/#{total}")
-        |> put_resp_header("content-disposition", content_disposition(content_type))
-        |> put_resp_header("cache-control", @cache_control)
-        |> put_resp_header("accept-ranges", "bytes")
-        |> then(fn c -> if etag, do: put_resp_header(c, "etag", etag), else: c end)
-        |> send_resp(206, slice)
+        |> download_headers(content_type, total_size, etag)
+        |> send_resp(200, "")
 
-      :invalid ->
-        conn
-        |> put_resp_header("content-range", "bytes */#{total}")
-        |> send_resp(416, "Range Not Satisfiable")
+      true ->
+        case requested_range(conn, total_size, etag) do
+          :invalid ->
+            conn
+            |> put_resp_header("content-range", "bytes */#{total_size}")
+            |> send_resp(416, "Range Not Satisfiable")
+
+          range ->
+            start = fn status, length, content_range ->
+              conn
+              |> download_headers(content_type, length, etag)
+              |> optional_header("content-range", content_range)
+              |> stream_timeout()
+              |> send_chunked(status)
+            end
+
+            S3Client.stream_object(backend, s3_key, total_size, range, start, &chunk/2)
+            |> finish_download(conn)
+        end
     end
   end
 
-  # Parse Range header. Returns nil (no range), {:ok, start, end}, or :invalid.
-  defp parse_range(conn, total) do
-    case get_req_header(conn, "range") do
-      ["bytes=" <> range_spec] -> parse_byte_range(range_spec, total)
-      _ -> nil
+  defp download_headers(conn, content_type, length, etag) do
+    conn
+    |> put_resp_header("content-type", content_type)
+    |> put_resp_header("content-length", to_string(length))
+    |> put_resp_header("content-disposition", content_disposition(content_type))
+    |> put_resp_header("cache-control", @cache_control)
+    |> put_resp_header("accept-ranges", "bytes")
+    |> optional_header("etag", etag)
+  end
+
+  defp requested_range(conn, size, etag) do
+    headers =
+      if get_req_header(conn, "if-range") in [[], [etag]],
+        do: get_req_header(conn, "range"),
+        else: []
+
+    case ByteRange.parse(headers, size) do
+      {:ok, range} -> range
+      result -> result
     end
   end
 
-  defp parse_byte_range(spec, total) do
-    case String.split(spec, "-", parts: 2) do
-      [start_str, ""] when start_str != "" ->
-        # "N-" — from byte N to end
-        case Integer.parse(start_str) do
-          {start, ""} when start >= 0 and start < total ->
-            {:ok, start, total - 1}
+  defp optional_header(conn, _, nil), do: conn
+  defp optional_header(conn, name, value), do: put_resp_header(conn, name, value)
 
-          _ ->
-            :invalid
-        end
+  # Active large downloads can exceed the normal request lifetime. Socket
+  # write and upstream read idle timeouts still bound stalled transfers.
+  defp stream_timeout(%{adapter: {Gaoxy.PlugAdapter, _}} = conn),
+    do: Gaoxy.HTTP.put_stream_timeout(conn, :infinity)
 
-      ["", suffix_str] when suffix_str != "" ->
-        # "-N" — last N bytes
-        case Integer.parse(suffix_str) do
-          {suffix, ""} when suffix > 0 ->
-            start = max(0, total - suffix)
-            {:ok, start, total - 1}
+  defp stream_timeout(conn), do: conn
 
-          _ ->
-            :invalid
-        end
+  defp finish_download({:ok, sent}, _conn), do: sent
+  defp finish_download({:interrupted, :closed, sent}, _conn), do: halt(sent)
+  defp finish_download({:interrupted, _, _}, _conn), do: raise("Incomplete S3 file transfer")
 
-      [start_str, end_str] ->
-        with {start, ""} <- Integer.parse(start_str),
-             {range_end, ""} <- Integer.parse(end_str),
-             true <- start >= 0 and start <= range_end and start < total do
-          {:ok, start, min(range_end, total - 1)}
-        else
-          _ -> :invalid
-        end
+  defp finish_download({:error, %{http_status: 404}}, conn),
+    do: send_resp(conn, 404, "Not Found")
 
-      _ ->
-        :invalid
-    end
-  end
+  defp finish_download({:error, _}, conn),
+    do: send_resp(conn, 502, "File temporarily unavailable")
 
   # SVG and HTML can execute scripts when served inline — force download.
   @unsafe_inline_types ~w(image/svg+xml text/html application/xhtml+xml)
