@@ -329,6 +329,66 @@ defmodule GSMLG.Storage.S3Client do
          do: read_object(client, bucket, key, %{"Range" => "bytes=#{first}-#{last}"})
   end
 
+  @doc """
+  Streams one object or inclusive byte range against its manifest size.
+
+  Starts the sink only after validating S3's response. The sink receives the
+  status, length and optional Content-Range. Each write must finish before the
+  next chunk is acknowledged. An interrupted stream cannot be retried here.
+  """
+  def stream_object(%{client: client, bucket: bucket}, key, size, range, start, write) do
+    {input, status, length, content_range} = stream_request(size, range)
+    opts = [timeout: :infinity, read_idle_timeout: 60_000]
+
+    with {:ok, response} <-
+           ExStorageServiceSdk.get_object_stream(client, bucket, key, input, opts),
+         {:ok, sink} <-
+           start_sink(client.transport, response, status, length, content_range, start) do
+      reducer = fn bytes, {acc, left} -> write_chunk(bytes, acc, left, write) end
+
+      case client.transport.consume(response, {sink, length}, reducer, timeout: 60_000) do
+        {:ok, {acc, 0}, _} -> {:ok, acc}
+        {:ok, {acc, _}, _} -> {:interrupted, :short_body, acc}
+        {:error, %Error{code: :sink_closed}} -> {:interrupted, :closed, sink}
+        {:error, reason} -> {:interrupted, reason, sink}
+      end
+    end
+  end
+
+  defp stream_request(size, :full), do: {%{}, 200, size, nil}
+
+  defp stream_request(size, {first, last}) when first >= 0 and first <= last and last < size do
+    {%{"Range" => "bytes=#{first}-#{last}"}, 206, last - first + 1,
+     "bytes #{first}-#{last}/#{size}"}
+  end
+
+  # Until consume/4 takes ownership we must close on both rejection and exceptions.
+  defp start_sink(transport, response, status, length, content_range, start) do
+    with {:ok, headers} <- ExStorageServiceSdk.S3.Decoder.decode_headers("GetObject", response),
+         true <- response.status == status and headers["ContentRange"] == content_range,
+         true <- headers["ContentLength"] in [nil, length] do
+      {:ok, start.(status, length, content_range)}
+    else
+      _ ->
+        transport.close(response)
+        {:error, :invalid_s3_response}
+    end
+  catch
+    kind, reason ->
+      transport.close(response)
+      :erlang.raise(kind, reason, __STACKTRACE__)
+  end
+
+  defp write_chunk(bytes, acc, left, write) when byte_size(bytes) <= left do
+    case write.(acc, bytes) do
+      {:ok, next} -> {:ok, {next, left - byte_size(bytes)}}
+      {:error, _} -> {:error, Error.new(:interrupted, "Download sink closed", code: :sink_closed)}
+    end
+  end
+
+  defp write_chunk(_, _, _, _),
+    do: {:error, Error.new(:protocol, "Object exceeds expected length", code: :long_body)}
+
   # Upload limits do not bound existing objects or internal catalog metadata.
   # Consume the SDK stream to preserve full reads above its 8 MiB buffer default.
   defp read_object(client, bucket, key, input) do

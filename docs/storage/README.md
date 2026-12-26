@@ -26,6 +26,19 @@ the backend identity; stale actions require refreshing the listing.
 
 Storage → S3 Configuration persists the connection settings. Changing the bucket or endpoint selects a different backend. Copying existing payloads and manifests is a separate storage transfer.
 
+## Public downloads
+
+`/files/:id` and `/files/:id/v/:variant` stream data from the same S3 backend
+that supplied the active manifest. HEAD returns manifest headers without
+fetching the data object. A single byte range goes to S3 as one
+normalized range. Invalid ranges return 416 before the data GET. A matching
+`If-None-Match` returns 304. A stale `If-Range` selects a full response.
+
+The S3 endpoint must honor byte ranges with 206 and the matching
+`Content-Range`. A mismatched range or manifest length returns 502 before
+download starts. If the upstream fails mid-transfer, the connection ends
+without a second response. Clients can resume with a new range request.
+
 ## Managed identities and cleanup
 
 Managed file metadata is stored at
