@@ -26,6 +26,25 @@ defmodule GSMLG.GaoKnowledge.ExternalIndex do
 
   def clear(file_id), do: Repo.delete_all(from(i in Index, where: i.file_id == ^file_id))
 
+  def active_profile, do: if(configured?(), do: @profile)
+
+  # A matching object revision alone is insufficient after enabling or
+  # disabling indexing. Let enqueue/2 repair any missing or stale state.
+  def with_current_index(files) do
+    joined = from(f in files, left_join: i in Index, on: i.file_id == f.id)
+
+    if configured?() do
+      from([f, i] in joined,
+        where:
+          (f.kind == "concept" and not is_nil(f.body) and i.profile == @profile and
+             i.desired_revision == f.revision) or
+            ((f.kind != "concept" or is_nil(f.body)) and is_nil(i.file_id))
+      )
+    else
+      from([_f, i] in joined, where: is_nil(i.file_id))
+    end
+  end
+
   def configured? do
     config = Provider.config()
 

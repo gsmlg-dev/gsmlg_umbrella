@@ -10,7 +10,7 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
   alias ExStorageServiceSdk, as: S3
   alias GSMLG.GaoKnowledge
   alias GSMLG.GaoKnowledge.{Bundle, ExternalIndex, Files, Projections, Reconciler, Sync}
-  alias GSMLG.GaoKnowledge.State.{Index, Operation}
+  alias GSMLG.GaoKnowledge.State.{Index, Operation, Scan}
   alias GSMLG.Repo
   alias GSMLG.Storage.EmbeddedESS.Host
 
@@ -221,6 +221,71 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     assert {:error, :not_found} = Files.download(ctx.destination.id, "cover/image.png")
   end
 
+  test "a due unchanged scan leaves projections untouched, but a forced scan visits them", ctx do
+    bundle = ctx.source.id
+    put(ctx, "note.md", "stable")
+    scan(bundle)
+    original = Projections.file(bundle, "note.md")
+    scan_id = Repo.get!(Scan, bundle).scan_id
+    assert original.seen_in == scan_id
+
+    assert {:ok, :idle} = due_step(bundle)
+    assert Repo.get!(Scan, bundle).scan_id == scan_id
+    assert Projections.file(bundle, "note.md") == original
+
+    assert {:ok, :more} = Reconciler.step(bundle, force: true)
+    drain(bundle)
+    forced_id = Repo.get!(Scan, bundle).scan_id
+    refute forced_id == scan_id
+    assert Projections.file(bundle, "note.md").seen_in == forced_id
+  end
+
+  test "a write behind the listing cursor cannot certify the next scan as unchanged", ctx do
+    bundle = ctx.source.id
+    put(ctx, "a.md", "before")
+    put(ctx, "b.md", "stable")
+    assert {:ok, :more} = Reconciler.step(bundle)
+    assert Projections.file(bundle, "a.md").body == "before"
+    refute Projections.file(bundle, "b.md")
+
+    put(ctx, "a.md", "after")
+    drain(bundle)
+    assert {:ok, :more} = due_step(bundle)
+    drain(bundle)
+    assert Projections.file(bundle, "a.md").body == "after"
+    assert {:ok, :idle} = due_step(bundle)
+  end
+
+  test "a mixed page tracks same-byte S3 rewrites and confirms subsequent deletions", ctx do
+    bundle = ctx.source.id
+    Application.put_env(:gsmlg_gao_knowledge, :settings, %{Bundle.settings() | scan_page_size: 3})
+    for path <- ~w(a.md b.md c.md), do: put(ctx, path, "same")
+    scan(bundle)
+    original = Projections.file(bundle, "b.md")
+    assert {:ok, %{cursor: cursor}} = Sync.request(@actor, bundle, :baseline, %{})
+
+    put(ctx, "b.md", "same")
+    assert {:ok, :more} = due_step(bundle)
+    scan_id = Repo.get!(Scan, bundle).scan_id
+    for path <- ~w(a.md b.md c.md), do: assert(Projections.file(bundle, path).seen_in == scan_id)
+    drain(bundle)
+    current = Projections.file(bundle, "b.md")
+    assert current.digest == original.digest
+    refute current.revision == original.revision
+
+    assert {:ok, _} = S3.delete_object(ctx.client, ctx.source.bucket, "docs/a.md")
+    assert {:ok, :more} = due_step(bundle)
+    assert Projections.file(bundle, "a.md")
+    drain(bundle)
+    refute Projections.file(bundle, "a.md")
+
+    assert {:ok, %{entries: [rewrite, deletion]}} =
+             Sync.request(@actor, bundle, :changes, %{"cursor" => cursor})
+
+    assert %{"kind" => "upsert", "path" => "b.md"} = rewrite
+    assert %{"kind" => "delete", "path" => "a.md"} = deletion
+  end
+
   test "a changed bundle prefix discards old cursors and ignores old refresh keys", ctx do
     put(ctx, "one.md", "old namespace")
     scan(ctx.source.id)
@@ -277,6 +342,8 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
   end
 
   test "late external completion and search hits are fenced by the projected revision", ctx do
+    put(ctx, "index-me.md", "---\ntype: Example\n---\nfirst")
+    scan(ctx.source.id)
     parent = self()
     saved_tesla = Application.get_env(:tesla, :adapter)
     saved_settings = Bundle.settings()
@@ -323,8 +390,8 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
       }
     end)
 
-    put(ctx, "index-me.md", "---\ntype: Example\n---\nfirst")
-    worker = Task.async(fn -> Reconciler.step(ctx.source.id, force: true) end)
+    # Enabling the provider must enqueue unchanged files on the next scheduled pass.
+    worker = Task.async(fn -> due_step(ctx.source.id) end)
     assert_receive {:waiting, request, old_id}, 15_000
 
     put(
@@ -1488,6 +1555,17 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
   end
 
   defp digest(bytes), do: Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
+
+  defp due_step(bundle) do
+    scan = Repo.get!(Scan, bundle)
+    assert scan.phase == "idle"
+
+    scan
+    |> Ecto.Changeset.change(completed_at: DateTime.add(scan.completed_at, -1, :hour))
+    |> Repo.update!()
+
+    Reconciler.step(bundle)
+  end
 
   defp scan(bundle) do
     assert {:ok, _} = Reconciler.step(bundle, force: true)
