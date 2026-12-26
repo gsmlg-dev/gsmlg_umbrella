@@ -70,7 +70,7 @@ const ThemeSwitcher = {
 };
 
 // LiveView delivers this after the form hook may already have been removed.
-window.addEventListener("phx:knowledge-draft-saved", ({ detail }) => clearSavedDraft(window, detail.key));
+window.addEventListener("phx:knowledge-draft-saved", ({ detail }) => clearSavedDraft(window, detail.key, detail.snapshot));
 
 export const hooks = {
   KnowledgeDraft,

@@ -226,6 +226,58 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
   end
 
   @tag :external
+  @tag :knowledge_draft
+  test "draft acknowledgements identify only successful submissions and ignore invalid identities",
+       %{conn: conn} do
+    id = configure_real_bundle()
+    {:ok, view, _} = live(authenticate(conn), "/gao_knowledge")
+    view |> element("#knowledge-new-action") |> render_click()
+    create_key = draft_form_key(view, "knowledge-create")
+
+    view
+    |> form("#knowledge-create", filename: "snapshot")
+    |> render_submit(%{body: "Created", draft_snapshot: "create-snapshot"})
+
+    assert_push_event(view, "knowledge-draft-saved", %{
+      key: ^create_key,
+      snapshot: "create-snapshot"
+    })
+
+    view |> element("#knowledge-edit") |> render_click()
+    edit_key = draft_form_key(view, "knowledge-editor")
+    assert edit_key != create_key
+
+    view
+    |> form("#knowledge-editor")
+    |> render_submit(%{
+      body: "Unsaved",
+      frontmatter: "type: [",
+      draft_snapshot: "failed-snapshot"
+    })
+
+    assert has_element?(view, "#knowledge-editor")
+    refute_push_event(view, "knowledge-draft-saved", %{})
+
+    view
+    |> form("#knowledge-editor")
+    |> render_submit(%{body: "Saved", frontmatter: "type: Note", draft_snapshot: "edit-snapshot"})
+
+    assert_push_event(view, "knowledge-draft-saved", %{key: ^edit_key, snapshot: "edit-snapshot"})
+
+    for {snapshot, n} <-
+          Enum.with_index([nil, "", String.duplicate("a", 129), %{"invalid" => "id"}]) do
+      view |> element("#knowledge-edit") |> render_click()
+      params = %{body: "Saved without acknowledgement #{n}"}
+      params = if is_nil(snapshot), do: params, else: Map.put(params, :draft_snapshot, snapshot)
+      assert view |> form("#knowledge-editor") |> render_submit(params) =~ "Edit saved."
+      refute_push_event(view, "knowledge-draft-saved", %{})
+    end
+
+    assert {:ok, %{bytes: bytes}} = Files.download(id, "snapshot.md")
+    assert bytes =~ "Saved without acknowledgement 3"
+  end
+
+  @tag :external
   test "switches between folder-only split navigation and Finder icons, then opens and closes files",
        %{conn: conn} do
     id = configure_real_bundle()
@@ -1490,6 +1542,17 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
       |> Floki.attribute("value")
 
     assert String.replace(value, "\r\n", "\n") == String.replace(yaml, "\r\n", "\n")
+  end
+
+  defp draft_form_key(view, form_id) do
+    [key] =
+      view
+      |> render()
+      |> Floki.parse_document!()
+      |> Floki.find("##{form_id}")
+      |> Floki.attribute("data-draft-key")
+
+    key
   end
 
   defp assert_yaml_block(view, yaml) do

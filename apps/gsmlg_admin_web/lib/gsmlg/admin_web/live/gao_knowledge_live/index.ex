@@ -274,7 +274,7 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
       {:ok, _} ->
         {:noreply,
          socket
-         |> clear_draft()
+         |> clear_draft(draft_snapshot(params))
          |> put_flash(:info, gettext("Document created."))
          |> push_patch(to: file_url(bundle, path, socket.assigns.page_size, socket.assigns.view))}
 
@@ -311,7 +311,12 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
 
       case source do
         {:ok, text} ->
-          {:noreply, save_edit(socket, %{document: text, revision: rev})}
+          {:noreply,
+           save_edit(socket, %{
+             document: text,
+             revision: rev,
+             draft_snapshot: draft_snapshot(params)
+           })}
 
         {:error, reason} ->
           {:noreply, put_flash(socket, :error, error_message(reason))}
@@ -477,12 +482,19 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
     Bundle.identity({user.id, Bundle.backend_identity(bundle), panel, location})
   end
 
-  defp clear_draft(%{assigns: %{panel: panel} = assigns} = socket) when panel in [:new, :edit] do
+  defp draft_snapshot(%{"draft_snapshot" => snapshot})
+       when is_binary(snapshot) and byte_size(snapshot) in 1..128,
+       do: snapshot
+
+  defp draft_snapshot(_params), do: nil
+
+  defp clear_draft(%{assigns: %{panel: panel} = assigns} = socket, snapshot)
+       when panel in [:new, :edit] and is_binary(snapshot) do
     key = draft_key(assigns.current_user, assigns.bundle, panel, assigns.path, assigns.directory)
-    push_event(socket, "knowledge-draft-saved", %{key: key})
+    push_event(socket, "knowledge-draft-saved", %{key: key, snapshot: snapshot})
   end
 
-  defp clear_draft(socket), do: socket
+  defp clear_draft(socket, _snapshot), do: socket
 
   attr(:id, :string, required: true)
 
@@ -732,7 +744,7 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
             else: gettext("File already matches the edit.")
 
         socket
-        |> clear_draft()
+        |> clear_draft(params[:draft_snapshot])
         |> assign(panel: :read, draft: "", pending_edit: nil)
         |> put_flash(:info, message)
         |> refresh()
