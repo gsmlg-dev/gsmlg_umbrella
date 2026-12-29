@@ -57,6 +57,21 @@ defmodule GSMLG.AdminWeb.ScoutLiveTest do
     assert {:error, {:redirect, %{to: "/sign_in"}}} = live(conn, ~p"/scout")
   end
 
+  test "switching themes keeps the branded dashboard connected", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/scout")
+
+    for theme <- ~w(moonlight sunshine default) do
+      view
+      |> element(~s([phx-hook="ThemeSwitcher"]))
+      |> render_hook("theme_changed", %{"theme" => theme})
+
+      assert has_element?(
+               view,
+               ".scout-header svg[data-icon='brand:gsmlg-umbrella-scout-server']"
+             )
+    end
+  end
+
   test "dashboard renders jobs and agent stats", %{conn: conn} do
     assert {:ok, %{job_id: job_id}} = Server.submit_fetch(%{"url" => "https://example.com/docs"})
     assert_job_status(job_id, "completed")

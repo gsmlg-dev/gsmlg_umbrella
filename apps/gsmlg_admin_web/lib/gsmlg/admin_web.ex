@@ -53,6 +53,7 @@ defmodule GSMLG.AdminWeb do
       use Phoenix.LiveView, log: false
 
       on_mount GSMLG.AdminWeb.Live.Hooks.AssignCurrentUser
+      on_mount GSMLG.AdminWeb.Live.Hooks.ThemeSwitcher
 
       unquote(html_helpers())
     end
@@ -63,6 +64,7 @@ defmodule GSMLG.AdminWeb do
       use Phoenix.LiveView, log: false
 
       on_mount GSMLG.AdminWeb.Live.Hooks.AssignCurrentUser
+      on_mount GSMLG.AdminWeb.Live.Hooks.ThemeSwitcher
 
       unquote(html_helpers())
     end
