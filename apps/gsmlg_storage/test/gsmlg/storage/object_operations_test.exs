@@ -2,7 +2,7 @@ defmodule GSMLG.Storage.ObjectOperationsTest do
   use ExUnit.Case, async: false
 
   alias GSMLG.Storage
-  alias GSMLG.Storage.{Catalog, S3Client, StorageFile, TestCatalogClient}
+  alias GSMLG.Storage.{Catalog, ContentType, S3Client, StorageFile, TestCatalogClient}
 
   defmodule ObjectStore do
     import Plug.Conn
@@ -19,9 +19,13 @@ defmodule GSMLG.Storage.ObjectOperationsTest do
                :ets.member(objects, conn.request_path) do
             send_resp(conn, 412, "")
           else
+            send(pid, {:uploaded, conn.request_path, get_req_header(conn, "content-type")})
             :ets.insert(objects, {conn.request_path, bytes})
             send_resp(conn, 200, "")
           end
+
+        "GET" ->
+          send_resp(conn, 200, :ets.lookup_element(objects, conn.request_path, 2))
 
         "HEAD" ->
           case :ets.lookup(objects, conn.request_path) do
@@ -126,6 +130,81 @@ defmodule GSMLG.Storage.ObjectOperationsTest do
     :ets.insert(objects, {"/objects-test/empty/", ""})
     assert {:ok, "empty/"} = Storage.create_object_folder("empty", id)
     assert :ets.lookup(objects, "/objects-test/empty/") == [{"/objects-test/empty/", ""}]
+  end
+
+  test "automatic JPEG variants preserve extensionless TIFF and PNG originals", %{
+    objects: objects
+  } do
+    :ok = Ecto.Adapters.SQL.Sandbox.mode(GSMLG.Repo, {:shared, self()})
+
+    for {format, name} <- [{".tif", "scan"}, {".png", "photo.png"}] do
+      {:ok, original} = Vix.Vips.Image.write_to_buffer(Vix.Vips.Operation.black!(32, 32), format)
+
+      assert {:ok, file} =
+               await_variants(fn -> Storage.upload({name, original}, "test", "attachment") end)
+
+      assert {:ok, saved} = Catalog.fetch(file.id)
+      assert saved.checksum == checksum(original)
+      assert {:ok, ^original} = Storage.stream(saved)
+      assert %{"medium" => medium, "thumb" => thumb} = saved.variants
+      assert thumb["s3_key"] != medium["s3_key"]
+
+      for variant <- [medium, thumb] do
+        key = variant["s3_key"]
+        assert key != saved.s3_key
+        assert String.ends_with?(key, ".jpg")
+        path = "/objects-test/" <> key
+        assert_received {:uploaded, ^path, ["image/jpeg"]}
+        bytes = :ets.lookup_element(objects, path, 2)
+        assert {:ok, "image/jpeg"} = ContentType.detect(bytes)
+        assert variant["content_type"] == "image/jpeg"
+        assert variant["size"] == byte_size(bytes)
+        assert variant["checksum"] == checksum(bytes)
+      end
+    end
+  end
+
+  test "regenerating a legacy trailing-dot key never overwrites its original or a sibling", %{
+    objects: objects
+  } do
+    :ok = Ecto.Adapters.SQL.Sandbox.mode(GSMLG.Repo, {:shared, self()})
+    {:ok, original} = Vix.Vips.Image.write_to_buffer(Vix.Vips.Operation.black!(32, 32), ".tif")
+    :ets.insert(objects, {"/objects-test/managed/scan.", original})
+    :ets.insert(objects, {"/objects-test/managed/scan_thumb.jpg", "keep"})
+
+    file =
+      file(
+        filename: "scan",
+        s3_key: "managed/scan.",
+        content_type: "image/tiff",
+        size: byte_size(original),
+        checksum: checksum(original),
+        variants: %{"custom" => %{"s3_key" => "managed/scan_thumb.jpg"}}
+      )
+
+    assert :ok = await_variants(fn -> Storage.regenerate_variants(file) end)
+    assert {:ok, saved} = Catalog.fetch(file.id)
+    assert {:ok, ^original} = Storage.stream(saved)
+    assert {:ok, "keep"} = Storage.stream_variant(saved, "custom")
+    assert %{"medium" => %{"s3_key" => "managed/scan_medium.jpg"}} = saved.variants
+    refute Map.has_key?(saved.variants, "thumb")
+    refute_received {"PUT", "/objects-test/managed/scan."}
+    refute_received {"PUT", "/objects-test/managed/scan_thumb.jpg"}
+  end
+
+  defp checksum(bytes), do: :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
+
+  defp await_variants(operation) do
+    existing = Task.Supervisor.children(GSMLG.TaskSupervisor)
+    result = operation.()
+
+    for pid <- Task.Supervisor.children(GSMLG.TaskSupervisor) -- existing do
+      ref = Process.monitor(pid)
+      assert_receive {:DOWN, ^ref, :process, ^pid, reason}, 5_000
+      assert reason in [:normal, :noproc]
+    end
+
+    result
   end
 
   test "upload exception compensation retains the latest durable variants" do

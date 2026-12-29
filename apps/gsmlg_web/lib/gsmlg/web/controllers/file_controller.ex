@@ -9,10 +9,20 @@ defmodule GSMLG.Web.FileController do
   alias GSMLG.Storage.{ByteRange, Catalog, S3Client}
 
   @cache_control "public, max-age=31536000, immutable"
+  # Regeneration can replace the bytes served at the same variant URL.
+  @variant_cache_control "public, no-cache"
 
   def show(conn, %{"id" => id}) do
     with {:ok, file, backend} <- fetch_active_file(id) do
-      serve_file(conn, backend, file.s3_key, file.content_type, file.size, file.checksum)
+      serve_file(
+        conn,
+        backend,
+        file.s3_key,
+        file.content_type,
+        file.size,
+        file.checksum,
+        @cache_control
+      )
     else
       :error -> conn |> put_status(:not_found) |> text("Not Found")
     end
@@ -20,10 +30,10 @@ defmodule GSMLG.Web.FileController do
 
   def variant(conn, %{"id" => id, "variant" => variant_name}) do
     with {:ok, file, backend} <- fetch_active_file(id),
-         %{"s3_key" => s3_key, "content_type" => ct, "size" => size} <-
+         %{"s3_key" => s3_key, "content_type" => ct, "size" => size} = variant <-
            get_in(file.variants || %{}, [variant_name]),
          true <- is_integer(size) and size >= 0 and is_binary(ct) do
-      serve_file(conn, backend, s3_key, ct, size, file.checksum)
+      serve_file(conn, backend, s3_key, ct, size, variant["checksum"], @variant_cache_control)
     else
       _ -> conn |> put_status(:not_found) |> text("Not Found")
     end
@@ -39,19 +49,19 @@ defmodule GSMLG.Web.FileController do
     end
   end
 
-  defp serve_file(conn, backend, s3_key, content_type, total_size, checksum) do
-    etag = if checksum, do: ~s("#{checksum}"), else: nil
+  defp serve_file(conn, backend, s3_key, content_type, total_size, checksum, cache_control) do
+    etag = if is_binary(checksum), do: ~s("#{checksum}"), else: nil
 
     cond do
       etag && match_etag?(conn, etag) ->
         conn
         |> put_resp_header("etag", etag)
-        |> put_resp_header("cache-control", @cache_control)
+        |> put_resp_header("cache-control", cache_control)
         |> send_resp(304, "")
 
       conn.private[:gsmlg_head] ->
         conn
-        |> download_headers(content_type, total_size, etag)
+        |> download_headers(content_type, total_size, etag, cache_control)
         |> send_resp(200, "")
 
       true ->
@@ -64,7 +74,7 @@ defmodule GSMLG.Web.FileController do
           range ->
             start = fn status, length, content_range ->
               conn
-              |> download_headers(content_type, length, etag)
+              |> download_headers(content_type, length, etag, cache_control)
               |> optional_header("content-range", content_range)
               |> stream_timeout()
               |> send_chunked(status)
@@ -76,12 +86,12 @@ defmodule GSMLG.Web.FileController do
     end
   end
 
-  defp download_headers(conn, content_type, length, etag) do
+  defp download_headers(conn, content_type, length, etag, cache_control) do
     conn
     |> put_resp_header("content-type", content_type)
     |> put_resp_header("content-length", to_string(length))
     |> put_resp_header("content-disposition", content_disposition(content_type))
-    |> put_resp_header("cache-control", @cache_control)
+    |> put_resp_header("cache-control", cache_control)
     |> put_resp_header("accept-ranges", "bytes")
     |> optional_header("etag", etag)
   end

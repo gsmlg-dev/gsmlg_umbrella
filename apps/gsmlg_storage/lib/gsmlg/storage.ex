@@ -1131,6 +1131,9 @@ defmodule GSMLG.Storage do
       "image/png" -> "png"
       "image/gif" -> "gif"
       "image/webp" -> "webp"
+      "image/tiff" -> "tiff"
+      "image/bmp" -> "bmp"
+      "image/avif" -> "avif"
       "image/svg+xml" -> "svg"
       "application/pdf" -> "pdf"
       "text/plain" -> "txt"
@@ -1139,12 +1142,6 @@ defmodule GSMLG.Storage do
       _ -> Path.extname(filename) |> String.trim_leading(".")
     end
   end
-
-  defp content_type_for_format("webp", _original), do: "image/webp"
-  defp content_type_for_format("png", _original), do: "image/png"
-  defp content_type_for_format("jpeg", _original), do: "image/jpeg"
-  defp content_type_for_format("jpg", _original), do: "image/jpeg"
-  defp content_type_for_format(_no_conversion, original), do: original
 
   defp maybe_generate_variants(%StorageFile{content_type: ct} = file) do
     if ContentType.image?(ct) do
@@ -1173,47 +1170,25 @@ defmodule GSMLG.Storage do
 
     case S3Client.get_object(backend, file.s3_key) do
       {:ok, original_data} ->
+        previous = file.variants || %{}
+
         variants =
-          Enum.reduce(variant_defs, %{}, fn {name, opts}, acc ->
-            case GSMLG.Storage.ImageProcessor.process(original_data, opts) do
-              {:ok, processed_data} ->
-                variant_ext =
-                  opts[:format] || extension_from_content_type(file.content_type, file.filename)
+          Enum.reduce(variant_defs, previous, fn {name, opts}, acc ->
+            name = to_string(name)
 
-                variant_key = String.replace(file.s3_key, ~r/\.[^.]+$/, "_#{name}.#{variant_ext}")
-                variant_ct = content_type_for_format(opts[:format], file.content_type)
-
-                S3Client.put_object(backend, variant_key, processed_data, variant_ct)
-                |> case do
-                  :ok ->
-                    Map.put(acc, to_string(name), %{
-                      "s3_key" => variant_key,
-                      "size" => byte_size(processed_data),
-                      "content_type" => variant_ct
-                    })
-
-                  {:error, reason} ->
-                    Logger.warning(
-                      "Variant #{name} S3 upload failed for file #{file.id}: #{inspect(reason)}"
-                    )
-
-                    acc
-                end
+            case store_variant(file, backend, original_data, name, opts, acc) do
+              {:ok, variant} ->
+                Map.put(acc, name, variant)
 
               {:error, reason} ->
-                Logger.warning(
-                  "Variant #{name} processing failed for file #{file.id}: #{inspect(reason)}"
-                )
-
+                Logger.warning("Variant #{name} failed for file #{file.id}: #{inspect(reason)}")
                 acc
             end
           end)
 
-        if map_size(variants) > 0 do
+        if variants != previous do
           file
-          |> StorageFile.variants_changeset(%{
-            variants: Map.merge(file.variants || %{}, variants)
-          })
+          |> StorageFile.variants_changeset(%{variants: variants})
           |> Catalog.update(backend: backend)
         end
 
@@ -1224,6 +1199,34 @@ defmodule GSMLG.Storage do
 
         :error
     end
+  end
+
+  defp store_variant(file, backend, original, name, opts, variants) do
+    # The encoder defaults to JPEG even when the source has another format.
+    with {:ok, bytes} <- GSMLG.Storage.ImageProcessor.process(original, opts),
+         {:ok, type} <- ContentType.detect(bytes),
+         ext = extension_from_content_type(type, ""),
+         key =
+           "#{Path.rootname(file.s3_key)}_#{URI.encode(name, &URI.char_unreserved?/1)}.#{ext}",
+         :ok <- validate_variant_key(file.s3_key, variants, name, key),
+         :ok <- S3Client.put_object(backend, key, bytes, type) do
+      {:ok,
+       %{
+         "s3_key" => key,
+         "size" => byte_size(bytes),
+         "content_type" => type,
+         "checksum" => compute_checksum(bytes)
+       }}
+    end
+  end
+
+  # Legacy originals may have no extension or a trailing dot. Never write to
+  # the original key or a sibling variant, even when regenerating old files.
+  defp validate_variant_key(original, variants, name, key) do
+    if key == original or
+         Enum.any?(variants, fn {other, variant} -> other != name and variant["s3_key"] == key end),
+       do: {:error, :variant_key_conflict},
+       else: :ok
   end
 
   defp file_backend(file) do

@@ -279,6 +279,37 @@ defmodule GSMLG.Web.FileControllerTest do
       refute_received {:s3_get, _, _}
     end
 
+    test "variants revalidate with their own checksum, independent of the original", %{conn: conn} do
+      variants = put_in(@valid_attrs.variants, ["thumb", "checksum"], "variant-checksum")
+      file = insert_file(%{variants: variants})
+      path = "/files/#{file.id}/v/thumb"
+
+      fresh = conn |> put_req_header("if-none-match", ~s("#{file.checksum}")) |> get(path)
+      assert response(fresh, 200) == String.duplicate("abcdefgh", 64)
+      assert get_resp_header(fresh, "etag") == [~s("variant-checksum")]
+      assert get_resp_header(fresh, "cache-control") == ["public, no-cache"]
+      assert_received {:s3_get, _, []}
+
+      cached = conn |> put_req_header("if-none-match", ~s("variant-checksum")) |> get(path)
+      assert cached.status == 304
+      assert get_resp_header(cached, "etag") == [~s("variant-checksum")]
+      assert get_resp_header(cached, "cache-control") == ["public, no-cache"]
+      refute_received {:s3_get, _, _}
+    end
+
+    test "a legacy variant without a checksum never borrows the original's ETag", %{conn: conn} do
+      file = insert_file()
+
+      conn =
+        conn
+        |> put_req_header("if-none-match", ~s("#{file.checksum}"))
+        |> head("/files/#{file.id}/v/thumb")
+
+      assert response(conn, 200) == ""
+      assert get_resp_header(conn, "etag") == []
+      refute_received {:s3_get, _, _}
+    end
+
     test "does not return 304 when If-None-Match does not match", %{conn: conn} do
       file = insert_file()
 
