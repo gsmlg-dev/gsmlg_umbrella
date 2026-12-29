@@ -2,7 +2,6 @@
 
 let
   pkgs-stable = import inputs.nixpkgs-stable { system = pkgs.stdenv.system; };
-  pkgs-unstable = import inputs.nixpkgs-unstable { system = pkgs.stdenv.system; };
 in
 {
   env.GREET = "GSMLG Umbrella";
@@ -13,8 +12,8 @@ in
     figlet
     lolcat
     watchman
-    pkgs-unstable.rustc
-    pkgs-unstable.cargo
+    pkgs-stable.rustc
+    pkgs-stable.cargo
     perl
     cmake
     beam28Packages.elixir-ls
@@ -26,10 +25,6 @@ in
 
   languages.elixir.enable = true;
   languages.elixir.package = pkgs-stable.beam28Packages.elixir_1_18;
-
-  languages.javascript.enable = true;
-  languages.javascript.package = pkgs-unstable.nodejs_26; # primary Node.js LTS toolchain
-  languages.javascript.pnpm.enable = true;
 
   env.AWS_ACCESS_KEY_ID = "minioadmin";
   env.AWS_SECRET_ACCESS_KEY = "minioadmin";

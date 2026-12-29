@@ -90,11 +90,14 @@ development bootstrap
 Source environment checks use `import.meta.env.DEV` / `import.meta.env.MODE`.
 
 Blog Markdown is rendered by the existing DuskMoon/MDEx components on the
-server. Node.js 24 is the minimum supported version; Node.js 26 LTS is the primary
-toolchain selected by `.node-version`, devenv, CI and Docker builders.
-JavaScript tests use Node.js's built-in runner (`npm test`); frontend
-asset builds and npm dependency installs use Mix. No separate JavaScript
-runtime is required in the release image.
+server. DuskmoonBundler and `duskmoon_npm` install dependencies and build assets
+through Mix without Node.js or the npm CLI. The release image needs no separate
+JavaScript runtime.
+
+The JavaScript tests use Node.js's built-in test runner. To run `npm test`
+locally, install Node.js and npm separately from devenv. The root `.node-version`
+selects Node.js 26 LTS. The minimum supported version is 24.
+
 The legacy TOML `tailwind_path` is accepted but ignored; no Tailwind CLI is
 required.
 

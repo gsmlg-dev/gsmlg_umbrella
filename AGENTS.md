@@ -67,7 +67,7 @@ scripts/update_version.sh 1.2.3
 Uses [devenv](https://devenv.sh/) (Nix-based). `devenv shell` automatically:
 - Starts PostgreSQL with Unix socket (sets `PGHOST`, `DATABASE_URL`)
 - Creates `gsmlg_dev` and `gsmlg_test` databases with `gsmlg_dev` user
-- Provides Elixir 1.18.6, OTP 28 and Node.js 26 LTS for frontend tooling and JS tests (minimum Node.js 24)
+- Provides Elixir 1.18.6, OTP 28, Rust and Cargo from the stable nixpkgs input
 
 ## CI
 
@@ -195,9 +195,9 @@ If you encounter missing features, bugs, or need functionality not yet available
 ### JS Package Management
 - Use `mix npm.install` from the umbrella root (`duskmoon_npm`); commit the root `package-lock.json`. CI and Docker use `mix npm.ci` for frozen installs. `node_modules/` and the unused legacy `bun.lock` remain ignored.
 - List directly imported packages in the owning app's `package.json`. Use `.jsx` for files containing JSX.
-- Vize uses its supported Rust source build via `config :rustler_precompiled, :force_build, duskmoon_vize: true`; GNU prebuilts require glibc 2.43, which is newer than the Nix and Debian build environments.
-- Native dependency builds require Rust 1.99.0 or later. `rust-toolchain.toml` pins the Rustup toolchain used by CI and matches the Docker builder stages. Devenv takes Rust from its dedicated `nixpkgs-unstable` input.
-- JavaScript tests run with Node.js 26 LTS via `npm test`, with Node.js 24 as the minimum supported runtime. No React SSR process or separate JavaScript runtime ships in releases. Legacy TOML `bun_path` and `tailwind_path` are accepted and ignored.
+- Vize uses its supported Rust source build via `config :rustler_precompiled, :force_build, duskmoon_vize: true`. The GNU prebuilts require glibc 2.43, which is newer than the Debian builder's glibc.
+- Native dependency builds require Rust 1.99.0 or later. `rust-toolchain.toml` pins the Rustup toolchain used by CI and matches the Docker builder stages.
+- DuskmoonBundler and `duskmoon_npm` install dependencies and build assets through Mix without Node.js or the npm CLI. To run the JavaScript tests with `npm test`, provide Node.js 26 LTS and npm separately (minimum Node.js 24). No React SSR process or separate JavaScript runtime ships in releases. Legacy TOML `bun_path` and `tailwind_path` are accepted and ignored.
 
 ### Telemetry File Backend
 - The file backend JSON-encodes all telemetry events. Phoenix events include `%Plug.Conn{}` in metadata, which has no `Jason.Encoder` implementation.

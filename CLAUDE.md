@@ -65,7 +65,7 @@ scripts/update_version.sh 1.2.3
 Uses [devenv](https://devenv.sh/) (Nix-based). `devenv shell` automatically:
 - Starts PostgreSQL with Unix socket (sets `PGHOST`, `DATABASE_URL`)
 - Creates `gsmlg_dev` and `gsmlg_test` databases with `gsmlg_dev` user
-- Provides Elixir 1.18, OTP 28 and Node.js 26 LTS for frontend tooling and JavaScript tests (minimum supported Node.js is 24)
+- Provides Elixir 1.18, OTP 28, Rust and Cargo from the stable nixpkgs input
 
 ## CI
 
@@ -185,7 +185,7 @@ If you encounter missing features, bugs, or need functionality not yet available
 
 ### JS Package Management
 - Use `mix npm.install` from the umbrella root; commit the root `package-lock.json`. CI and Docker use `mix npm.ci` for frozen installs.
-- List directly imported packages in the owning app's `package.json`. Use DuskmoonBundler for assets and `npm test` for JavaScript tests under Node.js 26 LTS. The root `.node-version` selects the primary version; `package.json` requires Node.js >= 24.
+- List directly imported packages in the owning app's `package.json`. DuskmoonBundler and `duskmoon_npm` install dependencies and build assets through Mix without Node.js or the npm CLI. To run `npm test`, provide Node.js 26 LTS and npm separately. The root `.node-version` selects the primary version and `package.json` requires Node.js >= 24.
 
 ### Telemetry File Backend
 - The file backend JSON-encodes all telemetry events. Phoenix events include `%Plug.Conn{}` in metadata, which has no `Jason.Encoder` implementation.
