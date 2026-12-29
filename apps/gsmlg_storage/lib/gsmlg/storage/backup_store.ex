@@ -2,6 +2,7 @@ defmodule GSMLG.Storage.BackupStore do
   @moduledoc "Immutable, checksum-addressed S3 objects under an explicitly configured backup prefix."
 
   alias ExStorageServiceSdk, as: S3
+  alias ExStorageServiceSdk.S3.Retry
   alias GSMLG.Storage.S3Client
 
   @block_size 8 * 1024 * 1024
@@ -79,10 +80,7 @@ defmodule GSMLG.Storage.BackupStore do
     if valid_digest?(id) do
       limit = if kind == :block, do: @block_size, else: @manifest_limit
 
-      case S3.get_object(store.client, store.bucket, key(store, kind, id), %{},
-             max_body_bytes: limit,
-             max_attempts: 5
-           ) do
+      case read_object(store, kind, id, limit) do
         {:ok, %{body: data}} ->
           if digest(data) == id, do: {:ok, data}, else: {:error, :checksum_mismatch}
 
@@ -97,6 +95,26 @@ defmodule GSMLG.Storage.BackupStore do
     end
   end
 
+  # get_object/5 normally retries only through the response headers. A dropped
+  # body is safe to restart here because nothing has been delivered to a reader
+  # yet. Keep a single attempt budget for both headers and body.
+  defp read_object(store, kind, id, limit) do
+    opts = [
+      max_attempts: 5,
+      overall_timeout: store.client.timeout,
+      coordinator: store.client.coordinator
+    ]
+
+    Retry.run("GetObject", opts, fn attempt, remaining ->
+      S3.get_object(store.client, store.bucket, key(store, kind, id), %{},
+        max_body_bytes: limit,
+        max_attempts: 1,
+        overall_timeout: remaining
+      )
+      |> report_error(:get, kind, attempt)
+    end)
+  end
+
   defp store_verified(store, kind, data) do
     id = digest(data)
 
@@ -108,10 +126,7 @@ defmodule GSMLG.Storage.BackupStore do
         type = if kind == :manifest, do: "application/json", else: "application/octet-stream"
         opts = %{"ContentType" => type, "IfNoneMatch" => "*"}
 
-        with :ok <- create(store, key(store, kind, id), data, opts, 0),
-             {:ok, ^data} <- get(store, kind, id) do
-          {:ok, id}
-        end
+        create(store, kind, id, data, opts, 0)
 
       {:error, _} = error ->
         error
@@ -123,24 +138,59 @@ defmodule GSMLG.Storage.BackupStore do
 
   # The SDK retries reads, but ordinary PUTs are not replayable. These PUTs
   # always carry a create-only precondition and are verified by digest on GET.
-  defp create(store, key, data, opts, attempt) do
-    case S3.put_object(store.client, store.bucket, key, data, opts) do
+  defp create(store, kind, id, data, opts, attempt) do
+    store.client
+    |> S3.put_object(store.bucket, key(store, kind, id), data, opts, max_attempts: 1)
+    |> report_error(:put, kind, attempt + 1)
+    |> case do
       {:ok, _} ->
-        :ok
+        verify_write(store, kind, id, data)
 
       {:error, %{http_status: 412}} ->
-        :ok
+        verify_write(store, kind, id, data)
+
+      # The server may have committed before the connection went away. Only
+      # a byte-for-byte readback can turn this into success. Never replay it.
+      {:error, %{code: :outcome_indeterminate} = reason} ->
+        case verify_write(store, kind, id, data) do
+          {:error, {:backup_s3, 404}} -> failure(reason)
+          result -> result
+        end
 
       {:error, %{http_status: status}} when status in [429, 500, 502, 503, 504] and attempt < 4 ->
         :telemetry.execute([:gsmlg, :gao_knowledge, :backup_retry], %{count: 1}, %{status: status})
 
         Process.sleep(1000 * Integer.pow(2, attempt))
-        create(store, key, data, opts, attempt + 1)
+        create(store, kind, id, data, opts, attempt + 1)
 
       {:error, reason} ->
         failure(reason)
     end
   end
+
+  defp verify_write(store, kind, id, data) do
+    case get(store, kind, id) do
+      {:ok, ^data} -> {:ok, id}
+      {:ok, _} -> {:error, :checksum_mismatch}
+      error -> error
+    end
+  end
+
+  defp report_error({:error, %S3.Error{} = error} = result, operation, kind, attempt) do
+    # Service error codes may come from an untrusted response. Report only
+    # the SDK's atom codes and the status, never response text or object keys.
+    :telemetry.execute([:gsmlg, :gao_knowledge, :backup_request_error], %{attempt: attempt}, %{
+      operation: operation,
+      kind: kind,
+      category: error.category,
+      status: error.http_status,
+      code: if(is_atom(error.code), do: error.code)
+    })
+
+    result
+  end
+
+  defp report_error(result, _, _, _), do: result
 
   defp key(store, :block, id), do: "#{store.prefix}/v1/blocks/#{id}"
   defp key(store, :manifest, id), do: "#{store.prefix}/v1/manifests/#{id}.json"

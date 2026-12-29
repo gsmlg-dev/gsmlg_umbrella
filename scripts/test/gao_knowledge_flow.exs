@@ -1,6 +1,20 @@
 # Run with MIX_ENV=test mix run --no-start after migrating an isolated PostgreSQL database.
-ExUnit.start()
+# Set GAO_BACKUP_ROUNDS=20 to run just the round trip with fresh buckets per test.
+# GAO_BACKUP_TRACE=1 records timing and rejection diagnostics without filtering tests.
+if System.get_env("GAO_BACKUP_ROUNDS") do
+  ExUnit.start(
+    seed: 1,
+    trace: true,
+    exclude: [:test],
+    include: [:backup_roundtrip],
+    max_failures: 1
+  )
+else
+  ExUnit.start()
+end
+
 Code.require_file("support/gao_knowledge_replica.exs", __DIR__)
+Code.require_file("support/gao_backup_probe.exs", __DIR__)
 
 defmodule GSMLG.GaoKnowledge.RealFlowTest do
   use ExUnit.Case, async: false
@@ -9,6 +23,7 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
   alias ExStorageService.Metadata.FilesystemNamespace
   alias ExStorageServiceSdk, as: S3
   alias GSMLG.GaoKnowledge
+  alias GSMLG.GaoKnowledge.BackupProbe
   alias GSMLG.GaoKnowledge.{Bundle, ExternalIndex, Files, Projections, Reconciler, Sync}
   alias GSMLG.GaoKnowledge.State.{Index, Operation, Scan}
   alias GSMLG.Repo
@@ -78,12 +93,19 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
   end
 
   setup %{root: root, user: user, port: port} do
+    if System.get_env("GAO_BACKUP_ROUNDS") || System.get_env("GAO_BACKUP_TRACE") do
+      handler = BackupProbe.start()
+      on_exit(fn -> :telemetry.detach(handler) end)
+    end
+
     # ESS meters per access key. Do not spend another test's request budget.
     {:ok, key} = IAM.AccessKey.create_access_key(user)
 
     {:ok, client} =
       S3Client.new(
         endpoint: "http://127.0.0.1:#{port}",
+        timeout: 20_000,
+        transport: BackupProbe.transport(),
         region: "us-east-1",
         access_key_id: key.access_key_id,
         secret_access_key: key.secret_access_key
@@ -98,7 +120,7 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
         if bundle.prefix == "", do: [], else: [String.trim_trailing(bundle.prefix, "/")]
 
       assert :ok = FilesystemNamespace.enable(bundle.bucket, directories: directories)
-      assert {:ok, _} = S3.call(client, "CreateBucket", %{"Bucket" => bundle.bucket})
+      assert {:ok, _} = BackupProbe.create_bucket(client, bundle.bucket)
     end
 
     Application.put_env(:gsmlg_gao_knowledge, :settings, %{
@@ -1413,10 +1435,18 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     assert {:ok, %{bytes: "concurrent"}} = Files.download(id, "doc.md")
   end
 
-  test "S3 backups round-trip a prefixed library including multi-part bytes and portable metadata",
-       ctx do
+  for round <- 1..BackupProbe.rounds() do
+    @tag :backup_roundtrip
+    test "S3 backups round-trip a prefixed library including multi-part bytes and portable metadata (#{round})",
+         ctx do
+      backup_round_trip(ctx)
+    end
+  end
+
+  defp backup_round_trip(ctx) do
     alias GSMLG.GaoKnowledge.Backup
     store = backup_store(ctx)
+    BackupProbe.stage(:source)
     body = "---\r\ntype: Note\r\ntags: [保留]\r\n---\r\n[asset](index/100%25.bin)"
     large = :binary.copy(<<0, 1, 254, 255>>, 2_300_000) <> "last"
     put(ctx, "index.md", "# Catalog")
@@ -1425,20 +1455,29 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     put(ctx, ".private", "not visible")
 
     assert {:ok, _} =
-             S3.put_object(ctx.client, ctx.source.bucket, "docs/index/100%.bin", large, %{
-               "ContentType" => "application/x-knowledge",
-               "Metadata" => %{"label" => "portable"},
-               "Tagging" => "category=manual&stage=final",
-               "CacheControl" => "no-cache"
-             })
+             BackupProbe.seed_object(
+               ctx.client,
+               ctx.source.bucket,
+               "docs/index/100%.bin",
+               large,
+               %{
+                 "ContentType" => "application/x-knowledge",
+                 "Metadata" => %{"label" => "portable"},
+                 "Tagging" => "category=manual&stage=final",
+                 "CacheControl" => "no-cache"
+               }
+             )
 
     assert {:ok, _} = S3.put_object(ctx.client, ctx.source.bucket, "outside", "not in prefix")
 
+    BackupProbe.stage(:export)
     assert {:ok, %{id: id, files: 4, bytes: size}} = Backup.export(ctx.source.id, store)
     assert size == byte_size(body) + byte_size(large) + 9
     progress = fn n, total -> send(self(), {:verified, n, total}) end
+    BackupProbe.stage(:verify)
     assert {:ok, %{id: ^id, files: 4}} = Backup.verify(store, id, progress)
     for n <- 0..4, do: assert_receive({:verified, ^n, 4})
+    BackupProbe.stage(:restore)
     assert {:ok, %{written: 4, reused: 0}} = Backup.restore(ctx.destination.id, store, id)
     assert {:ok, %{written: 0, reused: 4}} = Backup.restore(ctx.destination.id, store, id)
     assert :ok = Files.delete(ctx.destination.id, "index.md")
@@ -1470,13 +1509,17 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     assert length(objects) == 4
 
     put(ctx, "note % 中.md", "second")
+    BackupProbe.stage(:export)
     assert {:ok, %{id: next}} = Backup.export(ctx.source.id, store)
     refute next == id
+    BackupProbe.stage(:verify)
     assert {:ok, %{id: ^id}} = Backup.verify(store, id)
     assert {:ok, ids} = Backup.list(store)
     assert Enum.sort(ids) == Enum.sort([id, next])
+    BackupProbe.stage(:restore)
     assert {:error, :destination_conflict} = Backup.restore(ctx.destination.id, store, next)
     assert {:ok, %{bytes: ^body}} = Files.download(ctx.destination.id, "note % 中.md")
+    BackupProbe.stage(:done)
   end
 
   test "independent S3 snapshots can publish concurrently and share the same verified block",
@@ -1609,7 +1652,7 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
 
   defp backup_store(ctx) do
     bucket = "backup-" <> Ecto.UUID.generate()
-    assert {:ok, _} = S3.call(ctx.client, "CreateBucket", %{"Bucket" => bucket})
+    assert {:ok, _} = BackupProbe.create_bucket(ctx.client, bucket)
     store = %{client: ctx.client, bucket: bucket, prefix: "vault/path"}
     backup_identity(store, ["s3:GetObject", "s3:PutObject"])
   end
