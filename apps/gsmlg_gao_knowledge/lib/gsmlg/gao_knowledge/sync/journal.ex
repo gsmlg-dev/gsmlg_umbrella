@@ -105,9 +105,20 @@ defmodule GSMLG.GaoKnowledge.Sync.Journal do
 
     stamp =
       case EmbeddedESS.deletion_revision(bundle.backend, key, generation) do
-        {:ok, stamp} -> stamp
-        {:error, :head_changed} when source == :receipt -> historical_absence(bundle, key, head)
-        {:error, reason} -> Repo.rollback(reason)
+        {:ok, stamp} when source == :receipt and is_integer(stamp) ->
+          # A later delete marker can hide a restore between two receipts.
+          # As in historical_absence/3, the incompatible commit proves absence
+          # at its revision. Never advance this path past the receipt being replayed.
+          min(stamp, head.head_revision)
+
+        {:ok, stamp} ->
+          stamp
+
+        {:error, :head_changed} when source == :receipt ->
+          historical_absence(bundle, key, head)
+
+        {:error, reason} ->
+          Repo.rollback(reason)
       end
 
     append(bundle.id, path, %{

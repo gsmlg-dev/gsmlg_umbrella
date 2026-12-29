@@ -224,6 +224,44 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     assert {:error, :not_found} = Files.download(ctx.destination.id, "cover/image.png")
   end
 
+  test "large link projections preserve order and roll back the whole page on a late failure",
+       ctx do
+    bundle = ctx.source.id
+    # 13,108 links would bind 65,540 parameters in one INSERT.
+    positions = 0..13_107
+    put(ctx, "index.md", Enum.map_join(positions, &"[x](z.md##{&1})\n"))
+    put(ctx, "z.md", "next page")
+
+    Repo.query!("""
+    CREATE FUNCTION fail_late_link() RETURNS trigger AS $$
+    BEGIN
+      RAISE EXCEPTION 'injected link failure';
+    END; $$ LANGUAGE plpgsql
+    """)
+
+    Repo.query!("""
+    CREATE TRIGGER fail_late_link BEFORE INSERT ON gao_knowledge_links
+    FOR EACH ROW WHEN (NEW.position = 13000) EXECUTE FUNCTION fail_late_link()
+    """)
+
+    try do
+      assert_raise Postgrex.Error, ~r/injected link failure/, fn -> Reconciler.step(bundle) end
+    after
+      Repo.query!("DROP TRIGGER fail_late_link ON gao_knowledge_links")
+      Repo.query!("DROP FUNCTION fail_late_link()")
+    end
+
+    assert %{phase: "idle", cursor: nil} = Repo.get!(Scan, bundle)
+    refute Projections.file(bundle, "index.md")
+    assert {:ok, :more} = Reconciler.step(bundle)
+    refute Projections.file(bundle, "z.md")
+    drain(bundle)
+
+    assert Projections.file(bundle, "z.md").body == "next page"
+    links = Projections.links(Projections.file(bundle, "index.md"))
+    assert Enum.map(links, & &1["fragment"]) == Enum.map(positions, &Integer.to_string/1)
+  end
+
   test "a due unchanged scan leaves projections untouched, but a forced scan visits them", ctx do
     bundle = ctx.source.id
     put(ctx, "note.md", "stable")
@@ -874,6 +912,51 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
       assert latest["sha256"] == digest("after")
       assert {:ok, %{entries: [^latest]}} = Sync.request(@actor, bundle, :baseline, %{})
     end
+  end
+
+  test "a later delete marker cannot skip a lost receipt between two child creations", ctx do
+    bundle = ctx.source.id
+    assert :ok = ExStorageService.Storage.Versioning.set_versioning(ctx.source.bucket, :enabled)
+    put(ctx, "reports", "before")
+    scan(bundle)
+    {:ok, %{scope: scope, cursor: checkpoint}} = Sync.request(@actor, bundle, :baseline, %{})
+
+    assert :ok = Files.delete(bundle, "reports")
+    first = staged(ctx, @actor, scope, "first-child", "reports/two", "first")
+    lose_sync_receipt(bundle, first)
+    assert :ok = Files.delete(bundle, "reports/two")
+    second = staged(ctx, @actor, scope, "restore-parent", "reports", "middle")
+    lose_sync_receipt(bundle, second)
+    assert :ok = Files.delete(bundle, "reports")
+    third = staged(ctx, @actor, scope, "last-child", "reports/two", "last")
+
+    assert {:ok, %{"committed" => true, "operation_id" => last}} =
+             Sync.request(@actor, bundle, :commit, third)
+
+    pull = fn cursor -> Sync.request(@actor, bundle, :changes, %{"cursor" => cursor}) end
+    assert {:ok, %{entries: entries, complete: true, cursor: next}} = pull.(checkpoint)
+
+    [child, parent] =
+      for request <- [first, second] do
+        assert {:ok, %{"committed" => true, "operation_id" => id}} =
+                 Sync.request(@actor, bundle, :receipt, Map.take(request, ~w(scope request_id)))
+
+        id
+      end
+
+    assert [
+             %{"path" => "reports", "kind" => "delete"},
+             %{"path" => "reports/two", "kind" => "upsert", "operation_id" => ^child},
+             %{"path" => "reports/two", "kind" => "delete"},
+             %{"path" => "reports", "kind" => "upsert", "operation_id" => ^parent},
+             %{"path" => "reports", "kind" => "delete"},
+             %{"path" => "reports/two", "kind" => "upsert", "operation_id" => ^last} = latest
+           ] = entries
+
+    assert length(Enum.uniq_by(entries, & &1["operation_id"])) == 6
+    scan(bundle)
+    assert {:ok, %{entries: []}} = pull.(next)
+    assert {:ok, %{entries: [^latest]}} = Sync.request(@actor, bundle, :baseline, %{})
   end
 
   test "a lost delete receipt precedes a recreation with the same bytes", ctx do

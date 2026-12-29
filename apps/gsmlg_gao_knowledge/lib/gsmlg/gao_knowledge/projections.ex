@@ -12,6 +12,7 @@ defmodule GSMLG.GaoKnowledge.Projections do
 
   @projection_limit 4_194_304
   @projection_version 1
+  @link_batch_size 1_000
 
   def file(bundle, path) do
     case Bundle.backend_identity(bundle) do
@@ -371,20 +372,21 @@ defmodule GSMLG.GaoKnowledge.Projections do
 
     Repo.delete_all(from(link in Link, where: link.file_id == ^file.id))
 
-    links =
-      links
-      |> Enum.with_index()
-      |> Enum.map(fn {link, position} ->
-        %{
-          file_id: file.id,
-          revision: revision,
-          position: position,
-          target_path: link.target_path,
-          reference: link
-        }
-      end)
+    # Each link binds five parameters. Keep each statement below PostgreSQL's
+    # 65,535 parameter limit while retaining the caller's page transaction.
+    links
+    |> Stream.with_index(fn link, position ->
+      %{
+        file_id: file.id,
+        revision: revision,
+        position: position,
+        target_path: link.target_path,
+        reference: link
+      }
+    end)
+    |> Stream.chunk_every(@link_batch_size)
+    |> Enum.each(&Repo.insert_all(Link, &1))
 
-    Repo.insert_all(Link, links)
     ExternalIndex.enqueue(file, head)
     observation(file.path, head)
   end
