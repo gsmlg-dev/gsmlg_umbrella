@@ -43,7 +43,7 @@ defmodule GSMLG.AdminWeb.MixProject do
       {:phoenix_html, "~> 4.4"},
       {:phoenix_live_reload, "~> 1.7", only: :dev},
       {:phoenix_live_view, "~> 1.2"},
-      {:duskmoon_phoenix, "~> 2.8"},
+      {:duskmoon_phoenix, "~> 2.9"},
       {:gaoxy_http, "~> 0.16"},
       {:websock_adapter, "~> 0.16", hex: :gaoxy_websock_adapter, override: true},
       {:floki, "~> 0.38"},

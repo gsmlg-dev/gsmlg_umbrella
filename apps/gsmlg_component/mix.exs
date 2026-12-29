@@ -26,7 +26,7 @@ defmodule GSMLG.Component.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      {:duskmoon_phoenix, "~> 2.8"},
+      {:duskmoon_phoenix, "~> 2.9"},
       {:mdex, "~> 0.16"},
       {:mdex_native, "~> 0.5"},
       {:mdex_gfm, "~> 0.2"},

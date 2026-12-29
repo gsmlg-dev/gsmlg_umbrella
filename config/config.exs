@@ -101,7 +101,6 @@ for app <- [:gsmlg_web, :gsmlg_admin_web] do
     entry: Path.join(app_dir, "assets/js/app.js"),
     outdir: Path.join(app_dir, "priv/static/assets"),
     target: :es2020,
-    # TODO(upstream): duskmoon-dev/duskmoon-bundler#60 — rerun js.check for both ESM profiles after the fix.
     format: :esm,
     sourcemap: :hidden,
     resolve_dirs: [Path.expand("../apps", __DIR__), Path.expand("../deps", __DIR__)],
