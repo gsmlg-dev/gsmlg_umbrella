@@ -8,6 +8,7 @@ defmodule GSMLG.BrowserAgent.WorkflowRunner do
   alias GSMLG.BrowserAgent.Workflow.Decision
 
   @terminal [:completed, :failed, :cancelled]
+  @session_fields ~w(central_session_id remote_session_id profile_id mode status lease_owner_type lease_owner_id)
 
   def start_link(opts) do
     checkpoint = Keyword.fetch!(opts, :checkpoint)
@@ -385,8 +386,7 @@ defmodule GSMLG.BrowserAgent.WorkflowRunner do
          true <- operator_id == checkpoint.intervention.operator_id,
          {:ok, _snapshot} <-
            state.session_api.resume_automation(state.session_supervisor, checkpoint.session_id),
-         {:ok, observation} <-
-           state.session_api.observe(state.session_supervisor, checkpoint.session_id) do
+         {:ok, observation} <- observe_page(state) do
       workflow_state = %{
         checkpoint.workflow_state
         | status: :running,
@@ -485,13 +485,8 @@ defmodule GSMLG.BrowserAgent.WorkflowRunner do
   defp observe_and_decide(state) do
     checkpoint = state.checkpoint
 
-    with {:ok, observation} <-
-           state.session_api.observe(state.session_supervisor, checkpoint.session_id),
-         :ok <-
-           Policy.validate_observation(observation, %{
-             max_observation_bytes: state.max_observation_bytes
-           }),
-         {:ok, snapshot} <- recognize_observation(observation),
+    with {:ok, observation} <- observe_page(state),
+         {:ok, snapshot} <- UIContract.recognize(observation),
          {:ok, module} <- Workflow.module(checkpoint.workflow),
          {:ok, next_workflow_state, %Decision{} = decision} <-
            module.transition(checkpoint.workflow_state, snapshot),
@@ -504,10 +499,18 @@ defmodule GSMLG.BrowserAgent.WorkflowRunner do
     end
   end
 
-  defp recognize_observation(%{kind: kind} = observation) when is_atom(kind),
-    do: {:ok, observation}
-
-  defp recognize_observation(observation), do: UIContract.recognize(observation)
+  defp observe_page(state) do
+    with {:ok, response} <-
+           state.session_api.observe(state.session_supervisor, state.checkpoint.session_id),
+         :ok <-
+           Policy.validate_observation(response, %{
+             max_observation_bytes: state.max_observation_bytes
+           }) do
+      # Session.observe includes lifecycle metadata for RPC clients. Leave
+      # unknown fields visible to the site's strict observation validator.
+      {:ok, Map.drop(response, @session_fields)}
+    end
+  end
 
   defp checkpoint_decision(state, workflow_state, decision, observation) do
     updated = %{

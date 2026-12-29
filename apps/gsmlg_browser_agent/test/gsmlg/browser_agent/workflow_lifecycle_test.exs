@@ -25,7 +25,17 @@ defmodule GSMLG.BrowserAgent.WorkflowLifecycleTest do
         &Map.update!(&1, :calls, fn calls -> calls ++ [{:observe, session_id}] end)
       )
 
-      {:ok, %{kind: :chat, revision: 1, url: "https://gemini.google.com/app/conversation-1"}}
+      observation = %{
+        "remote_session_id" => session_id,
+        "profile_id" => "profile-1",
+        "status" => "ready",
+        "revision" => 1,
+        "url" => "https://gemini.google.com/app/conversation-1",
+        "alerts" => [],
+        "semantic_tree" => [%{"role" => "textbox", "name" => "Enter a prompt"}]
+      }
+
+      {:ok, Map.merge(observation, Agent.get(agent, &Map.get(&1, :extra_fields, %{})))}
     end
 
     def act(agent, session_id, action) do
@@ -245,6 +255,17 @@ defmodule GSMLG.BrowserAgent.WorkflowLifecycleTest do
     resume_index = Enum.find_index(calls, &match?({:resume_automation, @session_id}, &1))
     observe_index = Enum.find_index(calls, &match?({:observe, @session_id}, &1))
     assert resume_index < observe_index
+  end
+
+  test "an unrecognized page field cannot bypass the UI contract", ctx do
+    Agent.update(ctx.sessions, &Map.put(&1, :extra_fields, %{kind: :chat}))
+    assert {:ok, _} = WorkflowSupervisor.start(ctx.supervisor, start_payload(), request_meta())
+
+    assert {:ok,
+            %{
+              "status" => "waiting_human",
+              "intervention" => %{"reason_code" => "ui_contract_mismatch"}
+            }} = WorkflowSupervisor.step(ctx.supervisor, @job_id, @execution_id)
   end
 
   test "expired starts are rejected before claiming or launching", ctx do

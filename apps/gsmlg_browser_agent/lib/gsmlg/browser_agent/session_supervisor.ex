@@ -174,6 +174,7 @@ defmodule GSMLG.BrowserAgent.SessionSupervisor.Control do
            {:ok, pid} <- start_runner(state, session) do
         GenServer.call(pid, :snapshot, :infinity)
       else
+        :ignore -> {:error, :session_open_failed}
         {:existing, snapshot} -> {:ok, snapshot}
         {:error, reason} -> {:error, reason}
       end
@@ -422,6 +423,7 @@ defmodule GSMLG.BrowserAgent.SessionSupervisor.Control do
 
     case DynamicSupervisor.start_child(state.runner_supervisor_name, {SessionRunner, opts}) do
       {:ok, pid} -> {:ok, pid}
+      :ignore -> :ignore
       {:error, :max_children} -> {:error, :session_capacity_exceeded}
       {:error, {:already_started, pid}} -> {:ok, pid}
       {:error, _reason} -> {:error, :session_open_failed}
@@ -437,7 +439,7 @@ defmodule GSMLG.BrowserAgent.SessionSupervisor.Control do
 
   defp start_or_lookup_persisted(state, session_id, request) do
     case Journal.get(state.journal, :browser_session, session_id) do
-      {:ok, %{status: :closed} = session} when request == :close ->
+      {:ok, %{status: :closed} = session} when request in [:close, :reconcile] ->
         {:ok, SessionRunner.snapshot(session)}
 
       {:ok, %{status: status}} when status in [:closed, :failed] ->
@@ -446,6 +448,8 @@ defmodule GSMLG.BrowserAgent.SessionSupervisor.Control do
       {:ok, session} ->
         case start_runner(state, session) do
           {:ok, pid} -> safe_call(pid, request)
+          # Recovery may have confirmed closure without starting a live child.
+          :ignore -> start_or_lookup_persisted(state, session_id, request)
           {:error, reason} -> {:error, reason}
         end
 

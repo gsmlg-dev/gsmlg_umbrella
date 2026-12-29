@@ -55,6 +55,7 @@ defmodule GSMLG.BrowserAgent.SessionRunner do
     }
 
     case if(persisted, do: recover(state), else: open(state)) do
+      {:ok, %{session: %{status: :closed}}} -> :ignore
       {:ok, state} -> {:ok, schedule_expiry(state)}
       {:error, state} -> {:ok, schedule_expiry(state)}
     end
@@ -196,7 +197,11 @@ defmodule GSMLG.BrowserAgent.SessionRunner do
 
   def handle_call(:reconcile, _from, state) do
     state = reconcile_state(state)
-    {:reply, {:ok, snapshot(state.session)}, state}
+    reply = {:ok, snapshot(state.session)}
+
+    if state.session.status == :closed,
+      do: {:stop, :normal, reply, state},
+      else: {:reply, reply, state}
   end
 
   def handle_call(:close, _from, state) do
@@ -206,7 +211,7 @@ defmodule GSMLG.BrowserAgent.SessionRunner do
       :ok ->
         case release_active_lease(state) do
           :ok ->
-            state = persist_status(state, :closed)
+            state = clear_close_uncertain(state, :closed)
             {:stop, :normal, {:ok, snapshot(state.session)}, state}
 
           {:error, reason} ->
@@ -314,6 +319,8 @@ defmodule GSMLG.BrowserAgent.SessionRunner do
         {:error, persist_status(state, :failed)}
     end
   end
+
+  defp recover(%{session: %{status: :closed}} = state), do: {:ok, state}
 
   defp recover(state) do
     :ok = SafeBrowser.recover_actions(state.journal, state.session.remote_session_id)

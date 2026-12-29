@@ -88,6 +88,33 @@ defmodule GSMLG.BrowserAgent.JournalOutboxTest do
     GenServer.stop(reopened)
   end
 
+  test "a legacy cached close error can recover after restart with the original identity", ctx do
+    request = request("first", "close", "session.close", %{"session_id" => "session-1"})
+    assert {:ok, generation} = RequestDedup.begin_generation(ctx.journal)
+    assert :execute = RequestDedup.claim(ctx.journal, request, generation)
+    assert {:ok, claim} = Journal.get(ctx.journal, :request_dedup, "first")
+    failure = {:error, %{code: "session_close_unconfirmed", retryable: true}}
+    legacy = %{claim | status: :completed, result: failure}
+    :ok = Journal.put(ctx.journal, :request_dedup, "first", legacy)
+    :ok = Journal.put(ctx.journal, :request_idempotency, "close", legacy)
+    GenServer.stop(ctx.journal)
+
+    reopened =
+      start_supervised!({Journal, name: nil, path: ctx.path, dets_name: ctx.dets_name})
+
+    assert {:ok, next} = RequestDedup.begin_generation(reopened)
+    retry = %{request | request_id: "second"}
+
+    assert {:error, :idempotency_payload_collision} =
+             RequestDedup.claim(reopened, %{retry | payload: %{"session_id" => "other"}}, next)
+
+    assert {:recover, %{request_id: "first"}} = RequestDedup.claim(reopened, retry, next)
+    assert {:in_progress, "first"} = RequestDedup.claim(reopened, request, next)
+    success = {:ok, %{"status" => "closed"}}
+    assert :ok = RequestDedup.complete(reopened, retry, success, "first")
+    assert {:replay, ^success} = RequestDedup.claim(reopened, request, next)
+  end
+
   test "request journal evicts only completed entries and fails closed when live claims fill capacity",
        context do
     GenServer.stop(context.journal)

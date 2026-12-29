@@ -61,7 +61,7 @@ defmodule GSMLG.Commander.RequestDedup do
 
     case claim_result(state, request, fingerprint) do
       :new ->
-        case make_room(state) do
+        case make_room(state, request.request_id) do
           {:ok, state} ->
             now = System.monotonic_time(:millisecond)
 
@@ -93,7 +93,7 @@ defmodule GSMLG.Commander.RequestDedup do
     request_fingerprint = fingerprint(request)
 
     case Map.get(state.requests, request.request_id) do
-      %{fingerprint: ^request_fingerprint} = entry ->
+      %{fingerprint: ^request_fingerprint, status: :running} = entry ->
         completed = %{entry | status: :completed, result: result}
 
         state = put_entry(state, completed) |> bind_execution(completed, result)
@@ -124,13 +124,7 @@ defmodule GSMLG.Commander.RequestDedup do
       %{fingerprint: existing} when existing != fingerprint ->
         {:error, :request_payload_collision}
 
-      %{status: :running, request_id: request_id} ->
-        {:in_progress, request_id}
-
-      %{status: :completed, result: result} ->
-        {:replay, result}
-
-      nil ->
+      _ ->
         claim_idempotency(state, request, fingerprint)
     end
   end
@@ -144,7 +138,7 @@ defmodule GSMLG.Commander.RequestDedup do
         {:in_progress, request_id}
 
       %{status: :completed, result: result} ->
-        {:replay, result}
+        if RPCRequest.reclaimable?(request, result), do: :new, else: {:replay, result}
 
       nil ->
         :new
@@ -152,9 +146,20 @@ defmodule GSMLG.Commander.RequestDedup do
   end
 
   defp put_entry(state, entry) do
+    # Keep the prior ID's collision fence, but let only the latest attempt
+    # answer lookups for the shared idempotency key.
+    requests =
+      case Map.get(state.idempotency, entry.idempotency_key) do
+        %{request_id: id} = prior when id != entry.request_id ->
+          Map.put(state.requests, id, %{prior | status: :superseded, result: nil})
+
+        _ ->
+          state.requests
+      end
+
     %{
       state
-      | requests: Map.put(state.requests, entry.request_id, entry),
+      | requests: Map.put(requests, entry.request_id, entry),
         idempotency: Map.put(state.idempotency, entry.idempotency_key, entry)
     }
   end
@@ -186,12 +191,15 @@ defmodule GSMLG.Commander.RequestDedup do
     rebuild_indexes(%{state | requests: requests, executions: executions})
   end
 
-  defp make_room(state) when map_size(state.requests) < state.max_entries, do: {:ok, state}
+  defp make_room(state, id)
+       when map_size(state.requests) < state.max_entries or is_map_key(state.requests, id),
+       do: {:ok, state}
 
-  defp make_room(state) do
-    completed = Enum.filter(state.requests, fn {_id, entry} -> entry.status == :completed end)
+  defp make_room(state, _id) do
+    evictable = Enum.reject(state.requests, fn {_id, entry} -> entry.status == :running end)
+    order = fn {_id, entry} -> {entry.status != :superseded, entry.inserted_at} end
 
-    case Enum.min_by(completed, fn {_id, entry} -> entry.inserted_at end, fn -> nil end) do
+    case Enum.min_by(evictable, order, fn -> nil end) do
       {request_id, _entry} ->
         {:ok, rebuild_indexes(%{state | requests: Map.delete(state.requests, request_id)})}
 
@@ -202,7 +210,9 @@ defmodule GSMLG.Commander.RequestDedup do
 
   defp rebuild_indexes(state) do
     idempotency =
-      Map.new(state.requests, fn {_request_id, entry} -> {entry.idempotency_key, entry} end)
+      for {_id, entry} <- state.requests, entry.status != :superseded, into: %{} do
+        {entry.idempotency_key, entry}
+      end
 
     %{state | idempotency: idempotency}
   end

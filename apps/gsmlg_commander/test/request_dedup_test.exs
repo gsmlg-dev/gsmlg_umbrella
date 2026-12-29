@@ -17,6 +17,54 @@ defmodule GSMLG.Commander.RequestDedupTest do
     assert {:replay, ^response} = RequestDedup.claim(dedup, retried)
   end
 
+  test "an unconfirmed browser close can be retried under the same key while preserving collisions" do
+    dedup = start_supervised!({RequestDedup, name: nil})
+    first = %{request() | operation: "session.close", payload: %{"session_id" => "one"}}
+    unconfirmed = %{code: "session_close_unconfirmed", retryable: true}
+    assert :execute = RequestDedup.claim(dedup, first)
+    assert :ok = RequestDedup.complete(dedup, first, unconfirmed)
+    retry = %{first | request_id: "00000000-0000-0000-0000-000000000002"}
+
+    assert {:error, :idempotency_payload_collision} =
+             RequestDedup.claim(dedup, %{retry | payload: %{"session_id" => "other"}})
+
+    assert :new = RequestDedup.lookup(dedup, first)
+    assert :execute = RequestDedup.claim(dedup, retry)
+    assert {:in_progress, request_id} = RequestDedup.claim(dedup, first)
+    assert request_id == retry.request_id
+
+    assert {:error, :request_payload_collision} =
+             RequestDedup.claim(dedup, %{first | idempotency_key: "changed"})
+
+    assert {:error, :request_not_claimed} = RequestDedup.complete(dedup, first, unconfirmed)
+    success = response(retry.request_id)
+    assert :ok = RequestDedup.complete(dedup, retry, success)
+    assert {:replay, ^success} = RequestDedup.claim(dedup, first)
+    assert {:replay, ^success} = RequestDedup.claim(dedup, retry)
+  end
+
+  test "reclaiming a close with the same request ID works at capacity" do
+    dedup = start_supervised!({RequestDedup, name: nil, max_entries: 1})
+    close = %{request() | operation: "session.close", payload: %{"session_id" => "one"}}
+    unconfirmed = %{code: "session_close_unconfirmed", retryable: true}
+    assert :execute = RequestDedup.claim(dedup, close)
+    assert :ok = RequestDedup.complete(dedup, close, unconfirmed)
+    assert :execute = RequestDedup.claim(dedup, close)
+    assert {:in_progress, _} = RequestDedup.claim(dedup, close)
+    terminal = %{unconfirmed | retryable: false}
+    assert :ok = RequestDedup.complete(dedup, close, terminal)
+    assert {:replay, ^terminal} = RequestDedup.claim(dedup, close)
+  end
+
+  test "other operations keep their completed result even if the error is retryable" do
+    dedup = start_supervised!({RequestDedup, name: nil})
+    action = %{request() | operation: "session.act"}
+    error = %{code: "session_close_unconfirmed", retryable: true}
+    assert :execute = RequestDedup.claim(dedup, action)
+    assert :ok = RequestDedup.complete(dedup, action, error)
+    assert {:replay, ^error} = RequestDedup.claim(dedup, action)
+  end
+
   test "rejects reuse of a request or idempotency key for a different payload" do
     dedup = start_supervised!({RequestDedup, name: nil})
     request = request()

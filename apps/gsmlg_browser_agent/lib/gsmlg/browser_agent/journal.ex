@@ -10,6 +10,8 @@ defmodule GSMLG.BrowserAgent.Journal do
 
   use GenServer
 
+  alias GSMLG.Commander.Protocol.RPCRequest
+
   @format {:gsmlg_browser_agent, 1}
   @record_version 1
   @default_max_request_entries 10_000
@@ -879,14 +881,19 @@ defmodule GSMLG.BrowserAgent.Journal do
        do: {:error, collision}
 
   defp claim_existing(
-         _table,
-         %{fingerprint: fingerprint, status: :completed, result: result},
+         table,
+         %{fingerprint: fingerprint, status: :completed, result: result} = entry,
          fingerprint,
-         _generation,
+         generation,
          _collision,
-         _sync
-       ),
-       do: {:replay, result}
+         sync
+       ) do
+    # Older agents recorded unconfirmed closes as completed. Recover the
+    # original claim without discarding either of its collision checks.
+    if reclaimable?(entry, result),
+      do: recover_request(table, entry, generation, sync),
+      else: {:replay, result}
+  end
 
   defp claim_existing(
          _table,
@@ -908,8 +915,21 @@ defmodule GSMLG.BrowserAgent.Journal do
          _collision,
          sync
        )
-       when status in [:running, :recovering, :recoverable] do
-    recovering = Map.merge(entry, %{generation: generation, status: :recovering})
+       when status in [:running, :recovering, :recoverable],
+       do: recover_request(table, entry, generation, sync)
+
+  defp claim_existing(
+         _table,
+         %{fingerprint: fingerprint},
+         fingerprint,
+         _generation,
+         _collision,
+         _sync
+       ),
+       do: {:error, :request_state_invalid}
+
+  defp recover_request(table, entry, generation, sync) do
+    recovering = Map.merge(entry, %{generation: generation, status: :recovering, result: nil})
 
     case persist_request_entry(table, recovering, sync) do
       :ok ->
@@ -924,29 +944,20 @@ defmodule GSMLG.BrowserAgent.Journal do
     end
   end
 
-  defp claim_existing(
-         _table,
-         %{fingerprint: fingerprint},
-         fingerprint,
-         _generation,
-         _collision,
-         _sync
-       ),
-       do: {:error, :request_state_invalid}
+  defp reclaimable?(%{request: request}, {:error, error}),
+    do: RPCRequest.reclaimable?(request, error)
+
+  defp reclaimable?(_entry, _result), do: false
 
   defp complete_request(table, request_id, fingerprint, result, sync) do
     case fetch(table, :request_dedup, request_id) do
       {:ok, %{fingerprint: ^fingerprint} = entry} ->
-        completed = %{entry | status: :completed, result: result}
+        updated =
+          if reclaimable?(entry, result),
+            do: %{entry | status: :recoverable, result: nil},
+            else: %{entry | status: :completed, result: result}
 
-        persist(
-          table,
-          [
-            {record_key(:request_dedup, request_id), record(completed)},
-            {record_key(:request_idempotency, entry.idempotency_key), record(completed)}
-          ],
-          sync
-        )
+        persist_request_entry(table, updated, sync)
 
       _missing_or_changed ->
         {:error, :request_not_claimed}

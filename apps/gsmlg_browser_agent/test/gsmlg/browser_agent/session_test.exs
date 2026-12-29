@@ -120,7 +120,7 @@ defmodule GSMLG.BrowserAgent.SessionTest do
 
   @moduletag :tmp_dir
 
-  setup %{tmp_dir: tmp_dir} do
+  setup %{tmp_dir: tmp_dir} = context do
     suffix = System.unique_integer([:positive])
     dets_name = String.to_atom("session_journal_#{suffix}")
     registry_name = String.to_atom("session_registry_#{suffix}")
@@ -136,7 +136,7 @@ defmodule GSMLG.BrowserAgent.SessionTest do
           state_dir: tmp_dir,
           max_concurrent_sessions: 1,
           security: %{
-            allowed_origins: ["https://gemini.google.com"],
+            allowed_origins: Map.get(context, :allowed_origins, ["https://gemini.google.com"]),
             allowed_upload_origins: ["https://uploads.example.test"]
           }
         },
@@ -205,6 +205,8 @@ defmodule GSMLG.BrowserAgent.SessionTest do
       end)
     end
 
+    ids = :atomics.new(1, [])
+
     {:ok, supervisor} =
       SessionSupervisor.start_link(
         name: nil,
@@ -218,7 +220,7 @@ defmodule GSMLG.BrowserAgent.SessionTest do
         browser_closer: closer,
         backend: Backend,
         backend_opts: [state_agent: adapter_state, test_pid: self()],
-        id_generator: fn -> "session-1" end
+        id_generator: fn -> "session-#{:atomics.add_get(ids, 1, 1)}" end
       )
 
     on_exit(fn ->
@@ -236,6 +238,65 @@ defmodule GSMLG.BrowserAgent.SessionTest do
       settings: settings,
       adapter_state: adapter_state
     }
+  end
+
+  @tag allowed_origins: ["https://gemini.google.com", "https://accounts.google.com"]
+  test "a workflow recognizes a chat page through the real session API", context do
+    alias GSMLG.BrowserAgent.WorkflowSupervisor
+
+    chat =
+      update_in(observation("Chat"), ["nodes", Access.at(0)], fn node ->
+        %{node | "role" => "textbox", "name" => "Enter a prompt"}
+      end)
+
+    Agent.update(context.adapter_state, &Map.put(&1, :fallback_observation, chat))
+    suffix = System.unique_integer([:positive])
+
+    workflows =
+      start_supervised!(
+        {WorkflowSupervisor,
+         name: nil,
+         journal: context.journal,
+         session_api: Session,
+         session_supervisor: context.supervisor,
+         registry_name: String.to_atom("workflow_registry_#{suffix}"),
+         runner_supervisor_name: String.to_atom("workflow_runners_#{suffix}"),
+         max_children: 1,
+         state_dir: context.tmp_dir,
+         auto_run: false}
+      )
+
+    payload = %{
+      "central_job_id" => @artifact_job_id,
+      "workflow" => "gemini.deep_research",
+      "workflow_version" => 1,
+      "profile_id" => "profile-1",
+      "requested_by_actor_id" => "actor-1",
+      "output_formats" => ["report.markdown", "report.json", "sources.json"],
+      "input" => %{
+        "prompt" => "Research a topic",
+        "output_locale" => "en-US",
+        "research_scope" => "web",
+        "required_sections" => ["Summary"],
+        "auto_approve_plan" => true
+      }
+    }
+
+    meta = %{
+      idempotency_key: "workflow-session",
+      deadline_at: DateTime.utc_now() |> DateTime.add(600, :second) |> DateTime.to_iso8601()
+    }
+
+    assert {:ok, %{"remote_execution_id" => id, "phase" => "inspect_auth"}} =
+             WorkflowSupervisor.start(workflows, payload, meta)
+
+    assert {:ok, %{"status" => "running", "phase" => "open_chat", "intervention" => nil}} =
+             WorkflowSupervisor.step(workflows, @artifact_job_id, id)
+
+    assert {:ok, %{last_observation: page}} = Journal.workflow_get(context.journal, id)
+    assert page["revision"] == 2
+    refute Map.has_key?(page, "profile_id")
+    assert {:ok, %{"profile_id" => "profile-1"}} = Session.observe(context.supervisor, id)
   end
 
   test "opens, observes, acts, hands off manually, resumes with a fresh observation, and closes",
@@ -642,6 +703,41 @@ defmodule GSMLG.BrowserAgent.SessionTest do
     assert :error = ProfileLeaseServer.get(context.leases, "profile-1")
   end
 
+  test "Commander and Agent retry unconfirmed closes but replay confirmed closure", context do
+    assert {:ok, %{"status" => "ready"}} = Session.open(context.supervisor, open_params())
+
+    Agent.update(
+      context.adapter_state,
+      &Map.put(&1, :close_results, [{:error, :timeout}, {:error, :timeout}, :ok])
+    )
+
+    {registry, capability} = start_close_capability(context)
+    dedup = start_supervised!({GSMLG.Commander.RequestDedup, name: nil})
+    opts = [registry: registry, request_dedup: dedup]
+    request = rpc("session.close", %{"session_id" => "session-1"})
+
+    assert {:error, %{code: "session_close_unconfirmed", retryable: true}} =
+             GSMLG.Commander.RPCRouter.route(request, opts)
+
+    retry = %{request | request_id: "22222222-2222-4222-8222-222222222222"}
+
+    assert {:error, %{code: "session_close_unconfirmed", retryable: true}} =
+             GenServer.call(capability, {:rpc, retry})
+
+    assert [:ok] == Agent.get(context.adapter_state, & &1.close_results)
+    assert {:ok, _lease} = ProfileLeaseServer.get(context.leases, "profile-1")
+
+    assert {:ok, %{result: %{"status" => "closed"} = closed}} =
+             GSMLG.Commander.RPCRouter.route(retry, opts)
+
+    assert {:ok, %{status: :closed, close_uncertain: false}} =
+             Journal.get(context.journal, :browser_session, "session-1")
+
+    assert :error = ProfileLeaseServer.get(context.leases, "profile-1")
+    assert {:ok, ^closed} = GenServer.call(capability, {:rpc, request})
+    assert {:ok, %{result: ^closed}} = GSMLG.Commander.RPCRouter.route(request, opts)
+  end
+
   test "a recovered Commander close RPC replays a terminal session without reviving it",
        context do
     assert {:ok, %{"status" => "ready"}} = Session.open(context.supervisor, open_params())
@@ -652,25 +748,7 @@ defmodule GSMLG.BrowserAgent.SessionTest do
     assert {:ok, old_generation} = RequestDedup.begin_generation(context.journal)
     assert :execute = RequestDedup.claim(context.journal, request, old_generation)
 
-    {:ok, registry} = CapabilityRegistry.start_link(name: nil)
-
-    {:ok, capability} =
-      Capability.start_link(
-        name: nil,
-        registry: registry,
-        monitor: self(),
-        journal: context.journal,
-        lease_server: context.leases,
-        backend: Backend,
-        settings: context.settings,
-        session_supervisor: context.supervisor,
-        session_api: Session
-      )
-
-    on_exit(fn ->
-      safe_stop(capability, &GenServer.stop/1)
-      safe_stop(registry, &GenServer.stop/1)
-    end)
+    {_registry, capability} = start_close_capability(context)
 
     assert {:ok, %{"status" => "closed"} = recovered} =
              GenServer.call(capability, {:rpc, request})
@@ -787,6 +865,7 @@ defmodule GSMLG.BrowserAgent.SessionTest do
 
     assert :error = ProfileLeaseServer.get(context.leases, "profile-1")
     assert [] = Agent.get(context.adapter_state, & &1.executions)
+    assert_slot_reusable(context)
   end
 
   test "manual resume stays blocked when its mandatory fresh observation fails", context do
@@ -935,6 +1014,45 @@ defmodule GSMLG.BrowserAgent.SessionTest do
              Session.reconcile(context.supervisor, "session-1")
 
     assert :error = ProfileLeaseServer.get(context.leases, "profile-1")
+    assert_slot_reusable(context)
+  end
+
+  defp assert_slot_reusable(context) do
+    assert eventually(fn -> is_nil(SessionSupervisor.runner(context.supervisor, "session-1")) end)
+
+    assert {:ok, %{"status" => "closed"} = closed} =
+             Session.close(context.supervisor, "session-1")
+
+    assert {:ok, ^closed} = Session.reconcile(context.supervisor, "session-1")
+    assert nil == SessionSupervisor.runner(context.supervisor, "session-1")
+    params = Map.put(open_params(), "central_session_id", "central-2")
+
+    assert {:ok, %{"status" => "ready", "remote_session_id" => "session-2"}} =
+             Session.open(context.supervisor, params)
+  end
+
+  defp start_close_capability(context) do
+    {:ok, registry} = CapabilityRegistry.start_link(name: nil)
+
+    {:ok, capability} =
+      Capability.start_link(
+        name: nil,
+        registry: registry,
+        monitor: self(),
+        journal: context.journal,
+        lease_server: context.leases,
+        backend: Backend,
+        settings: context.settings,
+        session_supervisor: context.supervisor,
+        session_api: Session
+      )
+
+    on_exit(fn ->
+      safe_stop(capability, &GenServer.stop/1)
+      safe_stop(registry, &GenServer.stop/1)
+    end)
+
+    {registry, capability}
   end
 
   defp open_params do

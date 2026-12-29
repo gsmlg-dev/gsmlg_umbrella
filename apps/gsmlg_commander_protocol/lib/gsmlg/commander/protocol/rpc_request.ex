@@ -29,6 +29,23 @@ defmodule GSMLG.Commander.Protocol.RPCRequest do
   @required ~w(type protocol_version request_id capability capability_version operation idempotency_key deadline_at payload)
   @max_encoded_bytes 256 * 1024
 
+  @doc """
+  Whether a matching request can be claimed again after an error.
+
+  Session close is serialized by session ID and replays terminal snapshots.
+  A retryable error alone does not authorize repeating other mutations.
+  Both deduplication layers check the request fingerprint before this rule.
+  """
+  @spec reclaimable?(map(), term()) :: boolean()
+  def reclaimable?(
+        %{capability: "browser.control", capability_version: 1, operation: "session.close"},
+        %{code: code, retryable: true}
+      )
+      when code in ["session_close_unconfirmed", "session_unavailable"],
+      do: true
+
+  def reclaimable?(_request, _result), do: false
+
   @spec decode(map(), keyword()) :: {:ok, t()} | {:error, GSMLG.Commander.Protocol.Error.t()}
   def decode(map, opts \\ []) do
     with :ok <- validate(map, opts, true) do
