@@ -21,7 +21,7 @@ defmodule GSMLG.AdminWeb.UploadWriterTest do
     assert Registry.lookup(GSMLG.Storage.UploadSlots, slot) == [{task.pid, nil}]
     send(task.pid, :finish)
     assert Task.await(task) == :ok
-    assert Registry.lookup(GSMLG.Storage.UploadSlots, slot) == []
+    assert_slot_released(slot, task.pid, 100)
   end
 
   test "a channel writes chunks to disk and retains no payload in its state" do
@@ -49,5 +49,17 @@ defmodule GSMLG.AdminWeb.UploadWriterTest do
     assert {:ok, state} = UploadWriter.init(10)
     assert {:error, :upload_write_failed} = UploadWriter.close(state, :done)
     refute File.exists?(state.path)
+  end
+
+  # Registry processes the owner's exit asynchronously after the task replies.
+  defp assert_slot_released(slot, owner, retries) do
+    case Registry.lookup(GSMLG.Storage.UploadSlots, slot) do
+      [{^owner, nil}] when retries > 0 ->
+        Process.sleep(10)
+        assert_slot_released(slot, owner, retries - 1)
+
+      entries ->
+        assert entries == []
+    end
   end
 end
