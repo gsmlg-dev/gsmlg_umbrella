@@ -40,7 +40,9 @@ defmodule GSMLG.AdminWeb.StorageLive.Index do
       |> allow_upload(:files,
         accept: :any,
         max_entries: 10,
-        max_file_size: 5 * 1024 * 1024 * 1024
+        max_file_size: min(Storage.max_file_size(), 5 * 1024 * 1024 * 1024),
+        chunk_size: 65_536,
+        writer: &GSMLG.AdminWeb.UploadWriter.writer/3
       )
       |> stream_configure(:objects, dom_id: &object_dom_id/1)
       |> stream(:objects, [])

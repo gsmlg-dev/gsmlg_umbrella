@@ -11,6 +11,7 @@ defmodule GSMLG.Storage.Application do
     GSMLG.Storage.load_config_from_db()
 
     children = [
+      GSMLG.Storage.UploadSlots,
       GSMLG.Storage.CleanupWorker
     ]
 

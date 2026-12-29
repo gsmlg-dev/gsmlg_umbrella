@@ -1,5 +1,5 @@
 defmodule GSMLG.AdminWeb.Plugs.BrowserArtifactUploadIngressTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   import ExUnit.CaptureLog
   import Plug.Conn
@@ -167,6 +167,25 @@ defmodule GSMLG.AdminWeb.Plugs.BrowserArtifactUploadIngressTest do
 
     refute log =~ token
     refute log =~ path
+  end
+
+  test "saturated admission rejects a PUT before consuming the upload capability" do
+    alias GSMLG.Storage.UploadSlots
+
+    slots =
+      Stream.repeatedly(fn -> UploadSlots.acquire(:ingress) end)
+      |> Enum.take_while(&match?({:ok, _}, &1))
+
+    try do
+      conn =
+        upload_conn(Ecto.UUID.generate(), valid_token(), "abc")
+        |> BrowserArtifactUploadIngress.call(service: Service)
+
+      assert conn.status == 503
+      refute_received {:begin_upload, _, _, _}
+    after
+      for {:ok, slot} <- slots, do: UploadSlots.release(slot)
+    end
   end
 
   test "non-upload requests pass through untouched" do

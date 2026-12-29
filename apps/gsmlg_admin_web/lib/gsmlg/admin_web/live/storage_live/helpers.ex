@@ -68,6 +68,11 @@ defmodule GSMLG.AdminWeb.StorageLive.Helpers do
   def error_to_string(:too_large), do: "File is too large"
   def error_to_string(:too_many_files), do: "Too many files selected"
   def error_to_string(:not_accepted), do: "File type not accepted"
+
+  def error_to_string({:writer_failure, :upload_busy}),
+    do: "Upload capacity reached. Try again shortly."
+
+  def error_to_string({:writer_failure, _}), do: "File upload interrupted."
   def error_to_string(err), do: inspect(err)
 
   def type_icon("image"), do: "ui:file-image"

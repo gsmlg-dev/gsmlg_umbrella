@@ -37,35 +37,51 @@ defmodule GSMLG.Storage.ContentType do
   def detect_file(path, filename) do
     with {:ok, io} <- File.open(path, [:read, :binary]) do
       try do
-        detect_file_chunks(io, filename, <<>>, {:text, <<>>})
+        detect_file_chunks(io, filename, start_detection())
       after
         File.close(io)
       end
     end
   end
 
-  defp detect_file_chunks(io, filename, head, text_state) do
-    case IO.binread(io, 1_048_576) do
-      :eof ->
-        type =
-          if text_state == {:text, <<>>},
-            do: active_text_type(head) || text_type_for_filename(filename),
-            else: "application/octet-stream"
+  @doc false
+  def feed({:detected, _} = state, _chunk), do: state
 
-        {:ok, type}
+  def feed({head, text_state}, chunk) do
+    head =
+      if head == <<>>,
+        do: binary_part(chunk, 0, min(@detect_head_size, byte_size(chunk))) |> :binary.copy(),
+        else: head
+
+    case magic_type(head) do
+      nil -> {head, text_chunk(text_state, chunk)}
+      type -> {:detected, type}
+    end
+  end
+
+  @doc false
+  def finish({:detected, type}, _filename), do: type
+
+  def finish({head, {:text, <<>>}}, filename),
+    do: active_text_type(head) || text_type_for_filename(filename)
+
+  def finish(_, _filename), do: "application/octet-stream"
+
+  @doc false
+  def start_detection, do: {<<>>, {:text, <<>>}}
+
+  defp detect_file_chunks(io, filename, state) do
+    case IO.binread(io, 65_536) do
+      :eof ->
+        {:ok, finish(state, filename)}
 
       {:error, _reason} = error ->
         error
 
       chunk ->
-        head =
-          if head == <<>>,
-            do: binary_part(chunk, 0, min(@detect_head_size, byte_size(chunk))),
-            else: head
-
-        case magic_type(head) do
-          nil -> detect_file_chunks(io, filename, head, text_chunk(text_state, chunk))
-          type -> {:ok, type}
+        case feed(state, chunk) do
+          {:detected, type} -> {:ok, type}
+          next -> detect_file_chunks(io, filename, next)
         end
     end
   end

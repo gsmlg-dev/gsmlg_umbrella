@@ -95,6 +95,8 @@ defmodule GSMLG.Storage.MultipartUploadTest do
       send_resp(conn, 204, "")
     end
 
+    defp respond(%{method: "DELETE"} = conn, _, _), do: send_resp(conn, 204, "")
+
     defp read_all(conn, chunks) do
       case read_body(conn, length: 1_048_576) do
         {:more, chunk, conn} -> read_all(conn, [chunk | chunks])
@@ -172,6 +174,29 @@ defmodule GSMLG.Storage.MultipartUploadTest do
       backend: backend,
       complete: complete
     }
+  end
+
+  test "the admin Plug upload sends bounded parts and publishes only when complete", ctx do
+    input = %Plug.Upload{path: ctx.path, filename: "upload.pdf", content_type: "text/plain"}
+    assert {:ok, file} = Storage.upload(input, "admin", "attachment")
+    assert file.status == "active"
+    assert file.content_type == "application/pdf"
+    assert file.size == byte_size(ctx.content)
+    assert file.checksum == sha256(ctx.content)
+    assert_received {:s3_request, "PUT", %{"partNumber" => "1"}, first, _}
+    assert_received {:s3_request, "PUT", %{"partNumber" => "2"}, second, _}
+    assert first == ctx.first
+    assert second == ctx.second
+    assert_received {:s3_request, "POST", %{"uploadId" => _}, _, _}
+  end
+
+  @tag etag: :missing
+  test "a failed file part aborts the multipart upload and never activates its manifest", ctx do
+    assert {:error, _} = Storage.upload(ctx.path, "admin", "attachment")
+    assert_received {:s3_request, "DELETE", %{"uploadId" => _}, _, _}
+    refute_received {:s3_request, "POST", %{"uploadId" => _}, _, _}
+    assert TestCatalogClient.count(status: "active") == 0
+    assert TestCatalogClient.count(status: "deleted") == 1
   end
 
   test "finalizes an attachment larger than 5 MiB using standard multipart S3 responses",

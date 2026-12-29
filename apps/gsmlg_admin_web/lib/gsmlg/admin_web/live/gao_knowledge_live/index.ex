@@ -42,7 +42,13 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
        compact_files?: true,
        file_busy?: false
      )
-     |> allow_upload(:file, accept: :any, max_entries: 1, max_file_size: 33_554_432)}
+     |> allow_upload(:file,
+       accept: :any,
+       max_entries: 1,
+       max_file_size: 33_554_432,
+       chunk_size: 65_536,
+       writer: &GSMLG.AdminWeb.UploadWriter.writer/3
+     )}
   end
 
   def mount(_params, _session, socket), do: {:ok, redirect(socket, to: ~p"/sign_in")}
@@ -372,9 +378,9 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
             path = child_path(directory, name)
 
             result =
-              with {:ok, bytes} <- File.read(tmp_path) do
-                Files.upload(bundle, path, bytes, MIME.from_path(path))
-              end
+              GSMLG.Storage.UploadSlots.run(:transfer, fn ->
+                Files.upload_file(bundle, path, tmp_path, MIME.from_path(path))
+              end)
 
             {:ok, result}
           end)

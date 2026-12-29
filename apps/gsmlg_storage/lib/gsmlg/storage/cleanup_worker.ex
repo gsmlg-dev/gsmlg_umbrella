@@ -68,8 +68,7 @@ defmodule GSMLG.Storage.CleanupWorker do
 
       {variant_batch, variant_cursor} = batch(variants, Map.get(state, :variant_cursor), 50)
 
-      (recovery_batch ++ variant_batch)
-      |> Enum.each(fn file ->
+      Enum.each(recovery_batch, fn file ->
         cond do
           expired_processing_intent?(file, now) ->
             Storage.recover_upload(file)
@@ -77,14 +76,12 @@ defmodule GSMLG.Storage.CleanupWorker do
           file.status == "deleted" and DateTime.before?(file.updated_at, cutoff) ->
             Storage.purge(file)
 
-          file.status == "active" and file.variants == %{} and
-              ContentType.image?(file.content_type) ->
-            Storage.regenerate_variants(file)
-
           true ->
             :ok
         end
       end)
+
+      Storage.regenerate_variant_batch(variant_batch)
 
       {:ok, Map.merge(state, %{recovery_cursor: recovery_cursor, variant_cursor: variant_cursor})}
     else

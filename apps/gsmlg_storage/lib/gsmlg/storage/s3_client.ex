@@ -12,7 +12,7 @@ defmodule GSMLG.Storage.S3Client do
 
   alias ExStorageServiceSdk.Error
 
-  @part_size 5_242_880
+  alias GSMLG.Storage.UploadSource
 
   @doc "Builds a storage SDK client with bounded HTTP/1 socket writes."
   def new(opts) do
@@ -221,92 +221,115 @@ defmodule GSMLG.Storage.S3Client do
          do: put_object(%{client: client, bucket: bucket}, key, data, content_type)
   end
 
-  @doc "Uploads a file using bounded 5 MiB chunks."
+  @doc "Streams a file from a pinned descriptor in 64 KiB chunks, with 5 MiB S3 parts."
   def put_file(bucket, key, path, content_type) do
-    with {:ok, %{size: size}} <- File.stat(path) do
-      if size <= @part_size do
-        with {:ok, data} <- File.read(path), do: put_object(bucket, key, data, content_type)
-      else
-        multipart_file(bucket, key, path, content_type)
-      end
+    limit = Application.get_env(:gsmlg_storage, :max_file_size, 5 * 1024 * 1024 * 1024)
+
+    UploadSource.with_file(
+      path,
+      Path.basename(path),
+      limit,
+      &put_source(bucket, key, &1, content_type)
+    )
+  end
+
+  @doc false
+  def put_source(%{client: client, bucket: bucket}, key, source, type) do
+    input = %{"Bucket" => bucket, "Key" => key, "ContentType" => type}
+
+    case source.parts do
+      [part] ->
+        with {:ok, _} <- send_part(client, "PutObject", input, source, part), do: :ok
+
+      _ ->
+        multipart_file(client, bucket, key, source, type)
     end
   end
 
-  defp multipart_file(%{client: client, bucket: bucket}, key, path, content_type),
-    do: multipart_file_with_client(client, bucket, key, path, content_type)
-
-  defp multipart_file(bucket, key, path, content_type) do
+  def put_source(bucket, key, source, type) do
     with {:ok, client} <- get_client(),
-         do: multipart_file_with_client(client, bucket, key, path, content_type)
+         do: put_source(%{client: client, bucket: bucket}, key, source, type)
   end
 
-  defp multipart_file_with_client(client, bucket, key, path, content_type) do
-    with {:ok, result} <-
+  defp send_part(client, operation, input, source, part) do
+    opts = [
+      body_source: UploadSource.stream(source, part),
+      payload_hash: part.sha,
+      content_length: part.size,
+      return_response: true
+    ]
+
+    with {:ok, result, response} <-
+           ExStorageServiceSdk.call(
+             client,
+             operation,
+             Map.put(input, "ContentMD5", part.md5),
+             opts
+           ) do
+      etag =
+        result["ETag"] ||
+          Enum.find_value(response.headers, fn {k, v} ->
+            if String.downcase(k) == "etag", do: v
+          end)
+
+      {:ok, etag}
+    end
+  end
+
+  defp multipart_file(client, bucket, key, source, type) do
+    with {:ok, %{"UploadId" => id}} when is_binary(id) and id != "" <-
            ExStorageServiceSdk.create_multipart_upload(client, bucket, key, %{
-             "ContentType" => content_type
-           }),
-         {:ok, upload_id} <- multipart_upload_id(result) do
-      result =
-        with {:ok, parts} <- upload_parts(client, bucket, key, upload_id, path),
-             {:ok, _} <-
-               ExStorageServiceSdk.complete_multipart_upload(
-                 client,
-                 bucket,
-                 key,
-                 upload_id,
-                 parts
-               ) do
-          :ok
-        end
+             "ContentType" => type
+           }) do
+      finish_multipart(client, bucket, key, id, source)
+    else
+      {:ok, _} -> {:error, :invalid_s3_multipart_upload_id}
+      {:error, _} = error -> error
+    end
+  end
 
-      case result do
-        :ok ->
-          :ok
+  defp finish_multipart(client, bucket, key, id, source) do
+    input = %{"Bucket" => bucket, "Key" => key, "UploadId" => id}
 
-        {:error, _reason} = error ->
-          _ = ExStorageServiceSdk.abort_multipart_upload(client, bucket, key, upload_id)
-          error
+    with {:ok, parts} <- upload_parts(client, input, source),
+         {:ok, _} <- ExStorageServiceSdk.complete_multipart_upload(client, bucket, key, id, parts) do
+      :ok
+    else
+      {:error, _} = error ->
+        abort_multipart(client, bucket, key, id)
+        error
+    end
+  catch
+    kind, reason ->
+      stacktrace = __STACKTRACE__
+      abort_multipart(client, bucket, key, id)
+      :erlang.raise(kind, reason, stacktrace)
+  end
+
+  defp abort_multipart(client, bucket, key, id) do
+    ExStorageServiceSdk.abort_multipart_upload(client, bucket, key, id)
+  catch
+    _, _ -> :ok
+  end
+
+  defp upload_parts(client, input, source) do
+    source.parts
+    |> Enum.with_index(1)
+    |> Enum.reduce_while({:ok, []}, fn {part, number}, {:ok, parts} ->
+      request = Map.put(input, "PartNumber", number)
+
+      case send_part(client, "UploadPart", request, source, part) do
+        {:ok, etag} when is_binary(etag) and etag != "" ->
+          {:cont, {:ok, [{number, etag} | parts]}}
+
+        {:ok, _} ->
+          {:halt, {:error, :invalid_s3_multipart_etag}}
+
+        {:error, _} = error ->
+          {:halt, error}
       end
-    end
+    end)
   end
-
-  defp multipart_upload_id(%{"UploadId" => upload_id})
-       when is_binary(upload_id) and upload_id != "",
-       do: {:ok, upload_id}
-
-  defp multipart_upload_id(_result), do: {:error, :invalid_s3_multipart_upload_id}
-
-  defp upload_parts(client, bucket, key, upload_id, path) do
-    with {:ok, io} <- File.open(path, [:read, :binary]) do
-      try do
-        upload_part_chunks(client, bucket, key, upload_id, io, 1, [])
-      after
-        File.close(io)
-      end
-    end
-  end
-
-  defp upload_part_chunks(client, bucket, key, upload_id, io, number, parts) do
-    case IO.binread(io, @part_size) do
-      :eof ->
-        {:ok, Enum.reverse(parts)}
-
-      {:error, reason} ->
-        {:error, reason}
-
-      chunk ->
-        with {:ok, %{etag: etag}} <-
-               ExStorageServiceSdk.upload_part(client, bucket, key, upload_id, number, chunk),
-             {:ok, etag} <- multipart_part_etag(etag) do
-          upload_part_chunks(client, bucket, key, upload_id, io, number + 1, [
-            {number, etag} | parts
-          ])
-        end
-    end
-  end
-
-  defp multipart_part_etag(etag) when is_binary(etag) and etag != "", do: {:ok, etag}
-  defp multipart_part_etag(_etag), do: {:error, :invalid_s3_multipart_etag}
 
   @doc """
   Gets an object from S3.

@@ -3,7 +3,7 @@ defmodule GSMLG.GaoKnowledge.Files do
 
   alias GSMLG.GaoKnowledge.{Archive, Bundle, DirectoryIndex, Token}
   alias GSMLG.GaoKnowledge.Path, as: KnowledgePath
-  alias GSMLG.Storage.EmbeddedESS
+  alias GSMLG.Storage.{EmbeddedESS, UploadSource}
 
   @download_limit 33_554_432
   @archive_limit 134_217_728
@@ -83,6 +83,34 @@ defmodule GSMLG.GaoKnowledge.Files do
   end
 
   def upload(_bundle, _path, _bytes, _mime), do: {:error, :limit_exceeded}
+
+  @doc "Streams a server-owned temporary file into a create-only ESS operation."
+  def upload_file(bundle_id, path, local_path, content_type)
+      when is_binary(local_path) and is_binary(content_type) do
+    with {:ok, bundle} <- Bundle.capture(bundle_id),
+         {:ok, key} <- Bundle.key(bundle, path),
+         {:ok, generation} <- EmbeddedESS.generation(bundle.backend) do
+      result =
+        UploadSource.with_file(local_path, path, @download_limit, fn source ->
+          # ESS consumes the enumerable during commit, before the descriptor closes.
+          chunks = Stream.flat_map(source.parts, &UploadSource.stream(source, &1))
+          create(bundle.backend, generation, key, chunks, content_type)
+        end)
+
+      reader_error = Exception.message(%UploadSource.ReadError{})
+
+      case result do
+        {:error, {:file_too_large, _, _}} -> {:error, :limit_exceeded}
+        # LocalCAS converts enumerable exceptions to stage errors with a message.
+        {:error, {:stage, ^reader_error}} -> {:error, :upload_integrity_failed}
+        other -> other
+      end
+    end
+  rescue
+    UploadSource.ReadError -> {:error, :upload_integrity_failed}
+  end
+
+  def upload_file(_bundle, _path, _local_path, _mime), do: {:error, :invalid_input}
 
   @doc "Creates a new implicit directory with an empty, create-only OKF index."
   def create_directory(id, snapshot, path) do

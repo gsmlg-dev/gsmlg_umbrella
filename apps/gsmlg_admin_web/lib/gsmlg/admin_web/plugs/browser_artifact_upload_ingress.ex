@@ -4,6 +4,7 @@ defmodule GSMLG.AdminWeb.Plugs.BrowserArtifactUploadIngress do
   import Plug.Conn
 
   alias GSMLG.Browser.ArtifactService
+  alias GSMLG.Storage.UploadSlots
 
   @default_chunk_size 65_536
   @token ~r/\A[A-Za-z0-9_-]{43}\z/
@@ -20,9 +21,31 @@ defmodule GSMLG.AdminWeb.Plugs.BrowserArtifactUploadIngress do
          {:ok, artifact_id} <- uuid(artifact_id),
          {:ok, token} <- upload_token(conn),
          {:ok, headers, content_length} <- upload_headers(conn, token),
-         true <- content_length <= max_artifact_bytes(),
-         {:ok, handle} <- service.begin_upload(artifact_id, token, headers) do
-      stream_claimed(conn, service, handle, content_length, bounded_chunk_size(chunk_size))
+         true <- content_length <= max_artifact_bytes() do
+      result =
+        UploadSlots.run(:ingress, fn ->
+          case service.begin_upload(artifact_id, token, headers) do
+            {:ok, handle} ->
+              stream_claimed(
+                conn,
+                service,
+                handle,
+                content_length,
+                bounded_chunk_size(chunk_size)
+              )
+
+            {:error, _} ->
+              empty_response(conn, 401)
+
+            _ ->
+              empty_response(conn, 400)
+          end
+        end)
+
+      case result do
+        {:error, :upload_busy} -> empty_response(conn, 503)
+        response -> response
+      end
     else
       {:error, :authentication_required} -> empty_response(conn, 401)
       {:error, :invalid_request} -> empty_response(conn, 400)
@@ -65,7 +88,7 @@ defmodule GSMLG.AdminWeb.Plugs.BrowserArtifactUploadIngress do
     received = byte_size(bytes)
 
     cond do
-      received > remaining ->
+      received > remaining or (more? and received == 0) ->
         _ = service.abort_upload(handle)
         empty_response(conn, 400)
 

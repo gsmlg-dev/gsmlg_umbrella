@@ -12,6 +12,8 @@ defmodule GSMLG.Storage do
   alias GSMLG.Repo
   alias GSMLG.Storage.{StorageFile, StorageFolder, StorageConfig, S3Client, ContentType, Catalog}
 
+  alias GSMLG.Storage.{ImageProcessor, UploadSlots, UploadSource}
+
   @max_filename_bytes 255
 
   @doc "Prepares a bounded central upload reservation without persisting a bearer target."
@@ -103,17 +105,19 @@ defmodule GSMLG.Storage do
   def finalize_upload(reservation_id, opts \\ [])
 
   def finalize_upload(reservation_id, opts) when is_binary(reservation_id) do
-    with_locked_file(
-      reservation_id,
-      fn
-        %StorageFile{status: "processing"} = reservation, backend ->
-          finalize_reservation(reservation, backend, opts)
+    UploadSlots.run(:transfer, fn ->
+      with_locked_file(
+        reservation_id,
+        fn
+          %StorageFile{status: "processing"} = reservation, backend ->
+            finalize_reservation(reservation, backend, opts)
 
-        _file, _backend ->
-          {:error, :invalid_upload_reservation}
-      end,
-      []
-    )
+          _file, _backend ->
+            {:error, :invalid_upload_reservation}
+        end,
+        []
+      )
+    end)
   end
 
   def finalize_upload(_reservation_id, _opts), do: {:error, :invalid_upload_reservation}
@@ -121,15 +125,13 @@ defmodule GSMLG.Storage do
   defp finalize_reservation(reservation, backend, opts) do
     client = Keyword.get(opts, :s3_client, storage_client())
 
-    with true <- not upload_expired?(reservation),
-         path <- reservation_path(reservation.id),
-         {:ok, %{size: size, checksum: checksum}} <- hash_file(path),
-         true <- size == reservation.size,
-         true <- Plug.Crypto.secure_compare(checksum, reservation.checksum),
-         {:ok, detected} <- ContentType.detect_file(path, reservation.filename),
-         true <- detected == reservation.content_type,
-         target <- if(client == S3Client, do: backend, else: backend.bucket),
-         :ok <- client.put_file(target, reservation.s3_key, path, reservation.content_type),
+    path = reservation_path(reservation.id)
+
+    with false <- upload_expired?(reservation),
+         :ok <-
+           UploadSource.with_file(path, reservation.filename, reservation.size, fn source ->
+             finalize_source(source, reservation, path, backend, client)
+           end),
          {:ok, active} <-
            reservation
            |> StorageFile.status_changeset(%{status: "active"})
@@ -137,9 +139,25 @@ defmodule GSMLG.Storage do
       _ = File.rm(path)
       {:ok, active}
     else
-      false -> {:error, :upload_integrity_failed}
+      true -> {:error, :upload_integrity_failed}
+      {:error, {:file_too_large, _, _}} -> {:error, :upload_integrity_failed}
+      {:error, {:file_read_error, _}} -> {:error, :upload_read_failed}
       {:error, %Ecto.Changeset{}} -> {:error, :upload_commit_failed}
       {:error, _reason} = error -> error
+    end
+  end
+
+  defp finalize_source(source, file, path, backend, client) do
+    cond do
+      source.size != file.size or source.content_type != file.content_type or
+          not Plug.Crypto.secure_compare(source.checksum, file.checksum) ->
+        {:error, :upload_integrity_failed}
+
+      client == S3Client ->
+        S3Client.put_source(backend, file.s3_key, source, file.content_type)
+
+      true ->
+        client.put_file(backend.bucket, file.s3_key, path, file.content_type)
     end
   end
 
@@ -210,7 +228,11 @@ defmodule GSMLG.Storage do
   Accepts:
   - `%Plug.Upload{}` struct
   - File path (string)
-  - `{filename, binary}` tuple
+  - `{:stream, filename, size, enumerable}` of nonempty chunks up to 64 KiB.
+    For an empty file, supply an empty enumerable.
+    The exact size is checked before reading and again at EOF. One-shot
+    enumerables are staged on disk for MIME validation and signing.
+  - `{filename, binary}` for existing callers that already have the data
 
   ## Options
   - `:uploaded_by` - identifier for uploader
@@ -219,11 +241,29 @@ defmodule GSMLG.Storage do
   Returns `{:ok, %StorageFile{}}` or `{:error, reason}`.
   """
   def upload(input, tenant, type, opts \\ []) do
-    with {:ok, raw_filename, data} <- normalize_input(input),
-         {:ok, filename} <- sanitize_filename(raw_filename),
-         :ok <- validate_size(data, type),
-         {:ok, content_type} <- ContentType.detect(data, filename),
-         :ok <- validate_content_type(content_type, type),
+    with {:ok, raw_filename, input} <- normalize_input(input),
+         {:ok, filename} <- sanitize_filename(raw_filename) do
+      UploadSlots.run(:transfer, fn ->
+        handle = &upload_source(&1, filename, tenant, type, opts)
+
+        case input do
+          {:stream, size, chunks} ->
+            UploadSource.with_stream(chunks, filename, size, max_file_size(), handle)
+
+          {:file, path} ->
+            UploadSource.with_file(path, filename, max_file_size(), handle)
+
+          {:bytes, bytes} ->
+            UploadSource.with_bytes(bytes, filename, max_file_size(), handle)
+        end
+      end)
+    end
+  end
+
+  defp upload_source(source, filename, tenant, type, opts) do
+    content_type = source.content_type
+
+    with :ok <- validate_content_type(content_type, type),
          {:ok, backend} <- capture_current_backend(opts[:backend_id]),
          attrs <- %{
            tenant: tenant,
@@ -231,8 +271,8 @@ defmodule GSMLG.Storage do
            filename: filename,
            s3_key: generate_s3_key(tenant, type, filename, content_type),
            content_type: content_type,
-           size: byte_size(data),
-           checksum: compute_checksum(data),
+           size: source.size,
+           checksum: source.checksum,
            metadata:
              Map.put(
                opts[:metadata] || %{},
@@ -245,7 +285,7 @@ defmodule GSMLG.Storage do
          },
          {:ok, file} <-
            %StorageFile{} |> StorageFile.changeset(attrs) |> Catalog.update(backend: backend) do
-      case commit_upload(file, data, backend) do
+      case commit_upload(file, source, backend) do
         {:ok, active} ->
           if opts[:variants] != [], do: maybe_generate_variants(active)
           {:ok, active}
@@ -256,43 +296,47 @@ defmodule GSMLG.Storage do
     end
   end
 
-  defp commit_upload(file, data, backend) do
+  # Each new upload has its own UUID and private processing intent. Never
+  # hold a database connection during the network transfer. Re-read the
+  # intent under the object lock before making the payload visible.
+  defp commit_upload(file, source, backend) do
+    result =
+      with :ok <- S3Client.put_source(backend, file.s3_key, source, file.content_type) do
+        with_locked_file(file.id, &activate_upload(&1, &2, file), backend: backend)
+      end
+
+    if match?({:error, _}, result), do: rollback_upload(file, backend)
+    result
+  catch
+    kind, reason ->
+      stacktrace = __STACKTRACE__
+      rollback_upload(file, backend)
+      :erlang.raise(kind, reason, stacktrace)
+  end
+
+  defp activate_upload(%StorageFile{status: "processing"} = current, backend, file) do
+    if upload_expired?(current) or current.checksum != file.checksum or current.size != file.size or
+         current.s3_key != file.s3_key or current.content_type != file.content_type do
+      {:error, :upload_integrity_failed}
+    else
+      current
+      |> StorageFile.status_changeset(%{status: "active"})
+      |> Catalog.update(backend: backend)
+    end
+  end
+
+  defp activate_upload(_, _, _), do: {:error, :invalid_upload_reservation}
+
+  defp rollback_upload(file, backend) do
     with_locked_file(
       file.id,
-      fn
-        %StorageFile{status: "processing"} = current, ^backend ->
-          with true <- not upload_expired?(current),
-               :ok <- S3Client.put_object(backend, current.s3_key, data, current.content_type),
-               {:ok, active} <-
-                 current
-                 |> StorageFile.status_changeset(%{status: "active"})
-                 |> Catalog.update(backend: backend) do
-            {:ok, active}
-          else
-            false ->
-              {:error, :upload_integrity_failed}
-
-            {:error, _} = error ->
-              compensate_upload(current, backend)
-              error
-          end
-
-        _file, _backend ->
-          {:error, :invalid_upload_reservation}
+      fn current, backend ->
+        if current.s3_key == file.s3_key, do: compensate_upload(current, backend)
       end,
       backend: backend
     )
   catch
-    kind, reason ->
-      stacktrace = __STACKTRACE__
-
-      try do
-        with_locked_file(file.id, &compensate_upload/2, backend: backend)
-      catch
-        _kind, _reason -> :ok
-      end
-
-      :erlang.raise(kind, reason, stacktrace)
+    _, _ -> :ok
   end
 
   defp compensate_upload(file, backend) do
@@ -942,15 +986,20 @@ defmodule GSMLG.Storage do
   Regenerates variants for a file.
   """
   def regenerate_variants(%StorageFile{} = file) do
-    if ContentType.image?(file.content_type) do
-      Task.Supervisor.start_child(GSMLG.TaskSupervisor, fn ->
-        do_generate_variants(file)
-      end)
+    with :ok <- ImageProcessor.eligible(file), do: regenerate_variant_batch([file])
+  end
 
-      :ok
-    else
-      {:error, :not_an_image}
-    end
+  @doc false
+  def regenerate_variant_batch([]), do: :ok
+
+  def regenerate_variant_batch(files) do
+    # A cleanup batch takes one slot for its whole lifetime. Do not race
+    # 50 workers for two slots or build a queue of waiting image processes.
+    with {:ok, _} <-
+           Task.Supervisor.start_child(GSMLG.TaskSupervisor, fn ->
+             UploadSlots.run(:variant, fn -> Enum.each(files, &do_generate_variants/1) end)
+           end),
+         do: :ok
   end
 
   # --- Private ---
@@ -1038,23 +1087,17 @@ defmodule GSMLG.Storage do
     end)
   end
 
-  defp normalize_input(%{__struct__: Plug.Upload} = upload) do
-    case File.read(upload.path) do
-      {:ok, data} -> {:ok, upload.filename, data}
-      {:error, reason} -> {:error, {:file_read_error, reason}}
-    end
-  end
+  defp normalize_input(%{__struct__: Plug.Upload, path: path, filename: name})
+       when is_binary(path),
+       do: {:ok, name, {:file, path}}
 
-  defp normalize_input({filename, data}) when is_binary(filename) and is_binary(data) do
-    {:ok, filename, data}
-  end
+  defp normalize_input({:stream, filename, size, chunks}) when is_integer(size) and size >= 0,
+    do: {:ok, filename, {:stream, size, chunks}}
 
-  defp normalize_input(path) when is_binary(path) do
-    case File.read(path) do
-      {:ok, data} -> {:ok, path, data}
-      {:error, reason} -> {:error, {:file_read_error, reason}}
-    end
-  end
+  defp normalize_input({filename, data}) when is_binary(filename) and is_binary(data),
+    do: {:ok, filename, {:bytes, data}}
+
+  defp normalize_input(path) when is_binary(path), do: {:ok, path, {:file, path}}
 
   defp normalize_input(_), do: {:error, :invalid_input}
 
@@ -1100,20 +1143,6 @@ defmodule GSMLG.Storage do
     end
   end
 
-  defp validate_size(data, _type) do
-    max_size = max_file_size()
-
-    if byte_size(data) <= max_size do
-      :ok
-    else
-      {:error, {:file_too_large, byte_size(data), max_size}}
-    end
-  end
-
-  defp compute_checksum(data) do
-    :crypto.hash(:sha256, data) |> Base.encode16(case: :lower)
-  end
-
   defp generate_s3_key(tenant, type, filename, content_type) do
     now = DateTime.utc_now()
     uuid = Ecto.UUID.generate()
@@ -1143,12 +1172,8 @@ defmodule GSMLG.Storage do
     end
   end
 
-  defp maybe_generate_variants(%StorageFile{content_type: ct} = file) do
-    if ContentType.image?(ct) do
-      Task.Supervisor.start_child(GSMLG.TaskSupervisor, fn ->
-        do_generate_variants(file)
-      end)
-    end
+  defp maybe_generate_variants(file) do
+    if ContentType.image?(file.content_type), do: regenerate_variants(file)
   end
 
   defp do_generate_variants(%StorageFile{} = file) do
@@ -1166,58 +1191,48 @@ defmodule GSMLG.Storage do
   end
 
   defp generate_current_variants(file, backend) do
-    variant_defs = variant_definitions(file.type)
+    ImageProcessor.with_original(file, backend, fn path ->
+      previous = file.variants || %{}
 
-    case S3Client.get_object(backend, file.s3_key) do
-      {:ok, original_data} ->
-        previous = file.variants || %{}
+      variants =
+        Enum.reduce(variant_definitions(file.type), previous, fn {name, opts}, acc ->
+          name = to_string(name)
 
-        variants =
-          Enum.reduce(variant_defs, previous, fn {name, opts}, acc ->
-            name = to_string(name)
+          case store_variant(file, backend, path, name, opts, acc) do
+            {:ok, variant} ->
+              Map.put(acc, name, variant)
 
-            case store_variant(file, backend, original_data, name, opts, acc) do
-              {:ok, variant} ->
-                Map.put(acc, name, variant)
+            {:error, _} ->
+              Logger.warning("Variant #{name} failed for file #{file.id}")
+              acc
+          end
+        end)
 
-              {:error, reason} ->
-                Logger.warning("Variant #{name} failed for file #{file.id}: #{inspect(reason)}")
-                acc
-            end
-          end)
-
-        if variants != previous do
-          file
-          |> StorageFile.variants_changeset(%{variants: variants})
-          |> Catalog.update(backend: backend)
-        end
-
-      {:error, reason} ->
-        Logger.warning(
-          "Failed to fetch original for variant generation, file #{file.id}: #{inspect(reason)}"
-        )
-
-        :error
-    end
+      if variants != previous do
+        file
+        |> StorageFile.variants_changeset(%{variants: variants})
+        |> Catalog.update(backend: backend)
+      end
+    end)
   end
 
-  defp store_variant(file, backend, original, name, opts, variants) do
-    # The encoder defaults to JPEG even when the source has another format.
-    with {:ok, bytes} <- GSMLG.Storage.ImageProcessor.process(original, opts),
-         {:ok, type} <- ContentType.detect(bytes),
-         ext = extension_from_content_type(type, ""),
-         key =
-           "#{Path.rootname(file.s3_key)}_#{URI.encode(name, &URI.char_unreserved?/1)}.#{ext}",
-         :ok <- validate_variant_key(file.s3_key, variants, name, key),
-         :ok <- S3Client.put_object(backend, key, bytes, type) do
-      {:ok,
-       %{
-         "s3_key" => key,
-         "size" => byte_size(bytes),
-         "content_type" => type,
-         "checksum" => compute_checksum(bytes)
-       }}
-    end
+  defp store_variant(file, backend, path, name, opts, variants) do
+    ImageProcessor.with_thumbnail(path, opts, fn source ->
+      type = source.content_type
+      ext = extension_from_content_type(type, "")
+      key = "#{Path.rootname(file.s3_key)}_#{URI.encode(name, &URI.char_unreserved?/1)}.#{ext}"
+
+      with :ok <- validate_variant_key(file.s3_key, variants, name, key),
+           :ok <- S3Client.put_source(backend, key, source, type) do
+        {:ok,
+         %{
+           "s3_key" => key,
+           "size" => source.size,
+           "content_type" => type,
+           "checksum" => source.checksum
+         }}
+      end
+    end)
   end
 
   # Legacy originals may have no extension or a trailing dot. Never write to
@@ -1371,35 +1386,6 @@ defmodule GSMLG.Storage do
     end
   end
 
-  defp hash_file(path) do
-    with {:ok, io} <- File.open(path, [:read, :binary]) do
-      try do
-        hash_file_chunks(io, :crypto.hash_init(:sha256), 0)
-      after
-        File.close(io)
-      end
-    else
-      {:error, _reason} -> {:error, :upload_read_failed}
-    end
-  end
-
-  defp hash_file_chunks(io, hash, size) do
-    case IO.binread(io, 1_048_576) do
-      :eof ->
-        {:ok,
-         %{
-           size: size,
-           checksum: :crypto.hash_final(hash) |> Base.encode16(case: :lower)
-         }}
-
-      {:error, _reason} ->
-        {:error, :upload_read_failed}
-
-      chunk ->
-        hash_file_chunks(io, :crypto.hash_update(hash, chunk), size + byte_size(chunk))
-    end
-  end
-
   defp upload_expired?(%StorageFile{metadata: %{"upload_expires_at" => value}}) do
     case DateTime.from_iso8601(value) do
       {:ok, expires_at, _offset} -> not DateTime.after?(expires_at, DateTime.utc_now())
@@ -1422,7 +1408,7 @@ defmodule GSMLG.Storage do
   defp storage_client,
     do: Application.get_env(:gsmlg_storage, :upload_s3_client, S3Client)
 
-  defp max_file_size do
+  def max_file_size do
     Application.get_env(:gsmlg_storage, :max_file_size, 5 * 1024 * 1024 * 1024)
   end
 

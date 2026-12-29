@@ -132,6 +132,49 @@ defmodule GSMLG.Storage.ObjectOperationsTest do
     assert :ets.lookup(objects, "/objects-test/empty/") == [{"/objects-test/empty/", ""}]
   end
 
+  test "one-shot stream input is consumed once and can be read back by its digest" do
+    chunks =
+      Stream.map(1..3, fn n ->
+        send(self(), {:read, n})
+        :binary.copy(<<n>>, 65_536)
+      end)
+
+    assert {:ok, file} =
+             Storage.upload({:stream, "stream.bin", 3 * 65_536, chunks}, "test", "attachment")
+
+    for n <- 1..3, do: assert_received({:read, ^n})
+    refute_received {:read, _}
+    assert {:ok, bytes} = Storage.stream(file)
+    assert byte_size(bytes) == file.size
+    assert checksum(bytes) == file.checksum
+  end
+
+  test "variant limits stop oversized originals before fetching and wide images before encoding",
+       %{objects: objects} do
+    :ok = Ecto.Adapters.SQL.Sandbox.mode(GSMLG.Repo, {:shared, self()})
+
+    huge =
+      file(
+        filename: "huge.tif",
+        s3_key: "huge.tif",
+        size: 64 * 1024 * 1024 + 1,
+        content_type: "image/tiff"
+      )
+
+    assert {:error, :image_too_large} = Storage.regenerate_variants(huge)
+    refute_received {"GET", "/objects-test/huge.tif"}
+
+    {:ok, wide} = Vix.Vips.Image.write_to_buffer(Vix.Vips.Operation.black!(16_385, 2), ".png")
+
+    assert {:ok, saved} =
+             await_variants(fn -> Storage.upload({"wide.png", wide}, "test", "attachment") end)
+
+    assert_received {"GET", _}
+    assert {:ok, %{variants: variants}} = Catalog.fetch(saved.id)
+    assert variants == %{}
+    assert :ets.info(objects, :size) == 1
+  end
+
   test "automatic JPEG variants preserve extensionless TIFF and PNG originals", %{
     objects: objects
   } do

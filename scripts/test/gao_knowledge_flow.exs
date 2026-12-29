@@ -113,6 +113,66 @@ defmodule GSMLG.GaoKnowledge.RealFlowTest do
     %{client: client, source: source, destination: destination}
   end
 
+  test "temporary uploads stream into a create-only ESS receipt and enforce the size limit",
+       ctx do
+    id = ctx.source.id
+    local = Path.join(ctx.root, "upload-#{Ecto.UUID.generate()}")
+    chunk = :binary.copy(<<0, 1, 254, 255>>, 16_384)
+
+    File.open!(local, [:write, :binary], fn io ->
+      for _ <- 1..3, do: :ok = IO.binwrite(io, chunk)
+    end)
+
+    handler = make_ref()
+    event = [:ex_storage_service, :storage, :stage, :write]
+    :ok = :telemetry.attach(handler, event, &__MODULE__.observe_upload/4, self())
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    assert {:ok, %{operation_id: operation_id, head_revision: revision} = receipt} =
+             Files.upload_file(id, "raw.bin", local, "application/octet-stream")
+
+    for _ <- 1..3, do: assert_received({:staged, 65_536})
+    refute_received {:staged, _}
+    assert {:ok, bundle} = Bundle.capture(id)
+
+    assert {:ok, ^receipt} =
+             GSMLG.Storage.EmbeddedESS.resolve_operation(bundle.backend, operation_id)
+
+    # Change bytes after preflight but before the final chunk.
+    Process.put(:alter_upload, local)
+
+    assert {:error, :upload_integrity_failed} =
+             Files.upload_file(id, "changed.bin", local, "application/octet-stream")
+
+    assert {:error, :not_found} = Files.download(id, "changed.bin")
+    File.write!(local, "replacement")
+
+    assert {:error, :revision_conflict} =
+             Files.upload_file(id, "raw.bin", local, "application/octet-stream")
+
+    assert {:ok, %{bytes: original, head_revision: ^revision}} = Files.download(id, "raw.bin")
+    assert original == :binary.copy(chunk, 3)
+
+    File.open!(local, [:write, :binary], fn io ->
+      :ok = :file.pwrite(io, 33_554_432, <<0>>)
+    end)
+
+    assert {:error, :limit_exceeded} =
+             Files.upload_file(id, "large.bin", local, "application/octet-stream")
+
+    assert {:error, :not_found} = Files.download(id, "large.bin")
+  end
+
+  def observe_upload(_event, %{bytes: bytes}, _metadata, owner) do
+    if self() == owner do
+      send(owner, {:staged, bytes})
+
+      if path = Process.delete(:alter_upload) do
+        File.open!(path, [:read, :write, :binary], &:file.pwrite(&1, 65_536, <<127>>))
+      end
+    end
+  end
+
   test "tag browsing uses live OKF tags and migrated label names and values", ctx do
     id = ctx.source.id
     put(ctx, "native.md", "---\ntype: Note\ntags: [computer_science, design]\n---\nNative")
