@@ -2,35 +2,50 @@ defmodule GSMLG.AdminWeb.BrowserLiveTest do
   use GSMLG.AdminWeb.ConnCase, async: false
 
   defmodule ArtifactS3Stub do
-    use Plug.Router
+    import Plug.Conn
 
-    plug(:match)
-    plug(:dispatch)
+    def init(opts), do: opts
 
-    Plug.Router.get "/*path" do
-      ranges = Plug.Conn.get_req_header(conn, "range")
-
-      if pid = Application.get_env(:gsmlg_storage, :browser_live_artifact_pid) do
-        send(pid, {:artifact_s3_get, ranges})
-      end
-
-      object = Application.fetch_env!(:gsmlg_storage, :browser_live_artifact_object)
-      fail_ranges = Application.get_env(:gsmlg_storage, :browser_live_artifact_fail_ranges, [])
+    def call(conn, %{owner: owner, object: object}) do
+      ranges = get_req_header(conn, "range")
+      send(owner, {:artifact_s3_get, conn.request_path, ranges})
+      size = byte_size(object)
 
       case ranges do
-        ["bytes=" <> range] ->
-          full_range = "bytes=" <> range
+        [] ->
+          send_resp(conn, 200, object)
 
-          if full_range in fail_ranges do
-            send_resp(conn, 500, "sensitive upstream storage detail")
-          else
-            [first, last] = range |> String.split("-", parts: 2) |> Enum.map(&String.to_integer/1)
-            send_resp(conn, 206, binary_part(object, first, last - first + 1))
-          end
+        ["bytes=2-4"] ->
+          conn
+          |> put_resp_header("content-range", "bytes 2-4/#{size}")
+          |> send_resp(206, binary_part(object, 2, 3))
+
+        ["bytes=5-7"] ->
+          conn |> put_resp_header("content-range", "bytes 0-2/#{size}") |> send_resp(206, "abc")
+
+        ["bytes=8-10"] ->
+          send_resp(conn, 200, object)
+
+        ["bytes=17-19"] ->
+          send_resp(conn, 206, "abc")
+
+        ["bytes=" <> range] when range in ["11-13", "14-16"] ->
+          conn =
+            conn
+            |> put_resp_header("content-range", "bytes #{range}/#{size}")
+            |> send_chunked(206)
+
+          {:ok, conn} = chunk(conn, if(range == "11-13", do: "ab", else: "abcd"))
+          conn
       end
     end
+  end
 
-    Plug.Router.match(_, do: send_resp(conn, 404, ""))
+  defmodule SwitchingCatalog do
+    def get_object(backend, key) do
+      Application.put_env(:gsmlg_storage, :s3_bucket, "changed")
+      GSMLG.Storage.TestCatalogClient.get_object(backend, key)
+    end
   end
 
   import GSMLG.AccountsFixtures
@@ -556,68 +571,162 @@ defmodule GSMLG.AdminWeb.BrowserLiveTest do
     refute has_element?(view, "#browser-job-cancel[disabled]")
   end
 
-  test "session artifact download aborts after a later bounded storage read fails", %{
+  test "both download routes validate ranges before success and use one upstream GET", %{
     conn: conn,
     user: user
   } do
-    %{node: node, profile: profile} = insert_inventory()
-    object = :binary.copy("a", 65_536 + 10)
-    start_artifact_storage_stub!(object, ["bytes=65536-65545"])
+    object = :binary.copy("abcdefghij", 13_200)
+    artifact = stored_artifact(user, object)
 
-    job =
-      %Job{}
-      |> Job.create_changeset(%{
-        node_id: node.id,
-        profile_id: profile.id,
-        workflow: "gemini.deep_research",
-        workflow_version: 1,
-        status: "completed",
-        input: %{},
-        output_formats: ["report.markdown", "report.json", "sources.json"],
-        idempotency_key: Ecto.UUID.generate(),
-        requested_by_actor_id: user.id,
-        deadline_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
-        completed_at: DateTime.utc_now()
-      })
-      |> Repo.insert!()
+    for {conn, path} <- download_routes(conn, user, artifact) do
+      assert response(get(conn, path), 200) == object
+      assert_received {:artifact_s3_get, _, []}
+      refute_received {:artifact_s3_get, _, _}
 
-    storage_file =
-      %StorageFile{}
-      |> StorageFile.changeset(%{
-        tenant: "browser",
-        type: "artifact",
-        filename: "large-report.md",
-        s3_key: "browser/e2e/#{Ecto.UUID.generate()}",
-        content_type: "text/markdown",
-        size: byte_size(object),
-        checksum: :crypto.hash(:sha256, object) |> Base.encode16(case: :lower)
-      })
-      |> TestCatalogClient.insert_file!()
+      partial = conn |> put_req_header("range", "bytes=2-4") |> get(path)
+      assert response(partial, 206) == "cde"
+      assert get_resp_header(partial, "content-range") == ["bytes 2-4/#{byte_size(object)}"]
+      assert_received {:artifact_s3_get, _, ["bytes=2-4"]}
+
+      for range <- ["bytes=5-7", "bytes=8-10", "bytes=17-19"] do
+        failed = conn |> put_req_header("range", range) |> get(path)
+        assert failed.status == 503
+        refute failed.resp_body =~ "abc"
+        assert_received {:artifact_s3_get, _, [^range]}
+      end
+
+      invalid = conn |> put_req_header("range", "bytes=-0") |> get(path)
+      assert invalid.status == 416
+      assert get_resp_header(invalid, "content-range") == ["bytes */#{byte_size(object)}"]
+      refute_received {:artifact_s3_get, _, _}
+    end
+
+    assert {:ok, "cde"} = GSMLG.Browser.read_artifact_range(user, artifact.id, 2, 4)
+
+    assert {:error, %{code: "storage_failed"}} =
+             GSMLG.Browser.read_artifact_range(user, artifact.id, 5, 7)
+  end
+
+  test "inline downloads slice across the chunk boundary without fetching storage", %{
+    conn: conn,
+    user: user
+  } do
+    bytes = :binary.copy("abcdefgh", 9_000)
 
     artifact =
-      %Artifact{}
-      |> Artifact.manifest_changeset(%{
-        id: Ecto.UUID.generate(),
-        job_id: job.id,
-        kind: "report.markdown",
-        mime: "text/markdown",
-        filename: "large-report.md",
-        size: byte_size(object),
-        sha256: storage_file.checksum,
-        transfer_mode: "signed_upload",
-        status: "verified",
-        storage_type: "storage",
-        storage_ref: storage_file.id,
-        verified_at: DateTime.utc_now(),
-        ack_status: "acked"
-      })
-      |> Repo.insert!()
+      user
+      |> stored_artifact(bytes)
+      |> Ecto.Changeset.change(
+        storage_type: "inline",
+        transfer_mode: "inline",
+        inline_content: bytes,
+        storage_ref: nil
+      )
+      |> Repo.update!()
 
-    assert {:shutdown, :browser_artifact_read_failed} =
-             catch_exit(get(conn, "/browser/artifacts/#{artifact.id}/content"))
+    for {conn, path} <- download_routes(conn, user, artifact) do
+      assert response(get(conn, path), 200) == bytes
+      part = conn |> put_req_header("range", "bytes=65534-65537") |> get(path)
+      assert response(part, 206) == "ghab"
+      assert get_resp_header(part, "content-range") == ["bytes 65534-65537/72000"]
+    end
 
-    assert_receive {:artifact_s3_get, ["bytes=0-65535"]}
-    assert_receive {:artifact_s3_get, ["bytes=65536-65545"]}
+    refute_received {:artifact_s3_get, _, _}
+  end
+
+  test "short and oversized upstream bodies interrupt the response without retry", %{
+    conn: conn,
+    user: user
+  } do
+    artifact = stored_artifact(user, String.duplicate("abc", 10))
+
+    for {conn, path} <- download_routes(conn, user, artifact),
+        range <- ["bytes=11-13", "bytes=14-16"] do
+      assert {:shutdown, :browser_artifact_read_failed} =
+               catch_exit(conn |> put_req_header("range", range) |> get(path))
+
+      assert_received {:artifact_s3_get, _, [^range]}
+      refute_received {:artifact_s3_get, _, _}
+    end
+  end
+
+  test "authorized downloads pin the backend and refuse changed manifests", %{
+    conn: conn,
+    user: user
+  } do
+    artifact = stored_artifact(user, "abcdef")
+    routes = download_routes(conn, user, artifact)
+    Application.put_env(:gsmlg_storage, :catalog_s3_client, SwitchingCatalog)
+
+    for {conn, path} <- routes do
+      Application.put_env(:gsmlg_storage, :s3_bucket, "gsmlg-storage")
+      assert response(get(conn, path), 200) == "abcdef"
+      assert_received {:artifact_s3_get, "/gsmlg-storage/browser/" <> _, []}
+    end
+
+    Application.put_env(:gsmlg_storage, :s3_bucket, "gsmlg-storage")
+    Application.put_env(:gsmlg_storage, :catalog_s3_client, TestCatalogClient)
+
+    TestCatalogClient.mutate_manifest!(
+      artifact.storage_ref,
+      &Map.put(&1, "checksum", String.duplicate("0", 64))
+    )
+
+    for {conn, path} <- routes, do: assert(get(conn, path).status == 503)
+    refute_received {:artifact_s3_get, _, _}
+  end
+
+  test "empty stored files support full reads and reject ranges", %{conn: conn, user: user} do
+    artifact = stored_artifact(user, "")
+
+    for {conn, path} <- download_routes(conn, user, artifact) do
+      assert response(get(conn, path), 200) == ""
+      assert_received {:artifact_s3_get, _, []}
+      invalid = conn |> put_req_header("range", "bytes=0-0") |> get(path)
+      assert invalid.status == 416
+      assert get_resp_header(invalid, "content-range") == ["bytes */0"]
+      refute_received {:artifact_s3_get, _, _}
+    end
+  end
+
+  test "both routes check ownership before reading storage", %{
+    conn: conn,
+    user: user
+  } do
+    outsider = user_fixture(%{email: "outsider@example.test", username: "outsider"})
+    other = stored_artifact(outsider, "not yours")
+
+    for {conn, path} <- download_routes(conn, user, other),
+        do: assert(get(conn, path).status == 404)
+
+    refute_received {:artifact_s3_get, _, _}
+  end
+
+  test "pending downloads retain the session and API error contracts", %{conn: conn, user: user} do
+    artifact = stored_artifact(user, "pending")
+    artifact |> Ecto.Changeset.change(status: "pending") |> Repo.update!()
+    [{session, web_path}, {api, api_path}] = download_routes(conn, user, artifact)
+    assert response(get(session, web_path), 404) == "Not found"
+    assert %{"code" => "artifact_not_verified"} = json_response(get(api, api_path), 503)
+    refute_received {:artifact_s3_get, _, _}
+  end
+
+  test "a closed download sink stops the upstream transfer", %{user: user} do
+    artifact = stored_artifact(user, :binary.copy("abcd", 50_000))
+    start = fn _, 200, 200_000, nil -> :started end
+
+    write = fn :started, _bytes ->
+      send(self(), :chunk)
+      {:error, :closed}
+    end
+
+    assert {:interrupted, :closed, :started} =
+             GSMLG.Browser.stream_artifact(user, artifact.id, [], start, write)
+
+    assert_received :chunk
+    refute_received :chunk
+    assert_received {:artifact_s3_get, _, []}
+    refute_received {:artifact_s3_get, _, _}
   end
 
   test "disabled Browser service renders a fail-closed state", %{conn: conn} do
@@ -669,42 +778,86 @@ defmodule GSMLG.AdminWeb.BrowserLiveTest do
     %{node: node, profile: profile}
   end
 
-  defp start_artifact_storage_stub!(object, fail_ranges) do
-    keys = [
-      :browser_live_artifact_pid,
-      :browser_live_artifact_object,
-      :browser_live_artifact_fail_ranges,
-      :s3_access_key_id,
-      :s3_bucket,
-      :s3_endpoint,
-      :s3_secret_access_key
-    ]
+  defp download_routes(conn, user, artifact) do
+    {:ok, token, _claims} =
+      GSMLG.AdminWeb.Guardian.encode_and_sign(user, %{}, token_type: "access")
 
+    api = build_conn() |> put_req_header("authorization", "Bearer #{token}")
+
+    [
+      {conn, "/browser/artifacts/#{artifact.id}/content"},
+      {api, "/api/browser/artifacts/#{artifact.id}/content"}
+    ]
+  end
+
+  defp stored_artifact(user, object) do
+    %{node: node, profile: profile} = insert_inventory()
+    start_artifact_storage_stub!(object)
+
+    job =
+      %Job{}
+      |> Job.create_changeset(%{
+        node_id: node.id,
+        profile_id: profile.id,
+        workflow: "gemini.deep_research",
+        workflow_version: 1,
+        status: "completed",
+        input: %{},
+        output_formats: ["report.markdown", "report.json", "sources.json"],
+        idempotency_key: Ecto.UUID.generate(),
+        requested_by_actor_id: user.id,
+        deadline_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
+        completed_at: DateTime.utc_now()
+      })
+      |> Repo.insert!()
+
+    storage_file =
+      %StorageFile{}
+      |> StorageFile.changeset(%{
+        tenant: "browser",
+        type: "browser_artifact",
+        filename: "large-report.md",
+        s3_key: "browser/e2e/#{Ecto.UUID.generate()}",
+        content_type: "text/markdown",
+        size: byte_size(object),
+        checksum: :crypto.hash(:sha256, object) |> Base.encode16(case: :lower)
+      })
+      |> TestCatalogClient.insert_file!()
+
+    %Artifact{}
+    |> Artifact.manifest_changeset(%{
+      id: Ecto.UUID.generate(),
+      job_id: job.id,
+      kind: "report.markdown",
+      mime: "text/markdown",
+      filename: "large-report.md",
+      size: byte_size(object),
+      sha256: storage_file.checksum,
+      transfer_mode: "signed_upload",
+      status: "verified",
+      storage_type: "storage",
+      storage_ref: storage_file.id,
+      verified_at: DateTime.utc_now(),
+      ack_status: "acked"
+    })
+    |> Repo.insert!()
+  end
+
+  defp start_artifact_storage_stub!(object) do
+    keys = [:s3_bucket, :s3_endpoint]
     original = Map.new(keys, &{&1, Application.fetch_env(:gsmlg_storage, &1)})
     port = available_port()
-    {:ok, stub} = Gaoxy.HTTP.start_link(plug: {ArtifactS3Stub, []}, port: port)
+    plug = {ArtifactS3Stub, %{owner: self(), object: object}}
+    start_supervised!({Gaoxy.HTTP, plug: plug, port: port})
 
-    Application.put_env(:gsmlg_storage, :browser_live_artifact_pid, self())
-    Application.put_env(:gsmlg_storage, :browser_live_artifact_object, object)
-    Application.put_env(:gsmlg_storage, :browser_live_artifact_fail_ranges, fail_ranges)
-    Application.put_env(:gsmlg_storage, :s3_access_key_id, "test-access-key")
     Application.put_env(:gsmlg_storage, :s3_bucket, "gsmlg-storage")
     Application.put_env(:gsmlg_storage, :s3_endpoint, "http://127.0.0.1:#{port}")
-    Application.put_env(:gsmlg_storage, :s3_secret_access_key, "test-secret-key")
 
     on_exit(fn ->
       Enum.each(original, fn
         {key, {:ok, value}} -> Application.put_env(:gsmlg_storage, key, value)
         {key, :error} -> Application.delete_env(:gsmlg_storage, key)
       end)
-
-      if Process.alive?(stub) do
-        try do
-          GenServer.stop(stub)
-        catch
-          :exit, _reason -> :ok
-        end
-      end
     end)
   end
 

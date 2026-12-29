@@ -7,6 +7,7 @@ defmodule GSMLG.Browser do
 
   alias GSMLG.Browser.{
     Artifact,
+    ArtifactContent,
     ChatURL,
     CommanderBridge,
     Error,
@@ -505,17 +506,53 @@ defmodule GSMLG.Browser do
     end
   end
 
+  @doc """
+  Streams one authorized download. The sink starts only after validating the
+  requested range and upstream headers. A failure after that interrupts the
+  response and must never start a second download.
+  """
+  @spec stream_artifact(
+          map(),
+          Ecto.UUID.t(),
+          [binary()],
+          (map(), 200 | 206, non_neg_integer(), binary() | nil -> acc),
+          (acc, binary() -> {:ok, acc} | {:error, term()})
+        ) ::
+          result(acc) | {:invalid_range, map()} | {:interrupted, :closed | :storage_failed, acc}
+        when acc: term()
+  def stream_artifact(actor, artifact_id, headers, start, write) do
+    with {:ok, artifact} <- open_artifact(actor, artifact_id) do
+      metadata = Map.delete(artifact, :source)
+      start_sink = fn status, length, range -> start.(metadata, status, length, range) end
+
+      case GSMLG.Storage.ByteRange.parse(headers, artifact.size) do
+        :invalid -> {:invalid_range, metadata}
+        :full -> stream_content(artifact, :full, start_sink, write)
+        {:ok, range} -> stream_content(artifact, range, start_sink, write)
+      end
+    end
+  end
+
+  defp stream_content(artifact, range, start, write) do
+    case ArtifactContent.stream(artifact, range, start, write) do
+      {:ok, _} = ok -> ok
+      {:interrupted, :closed, sink} -> {:interrupted, :closed, sink}
+      {:interrupted, _, sink} -> {:interrupted, :storage_failed, sink}
+      {:error, _} -> error(:storage_failed)
+    end
+  end
+
   @spec read_artifact_range(map(), Ecto.UUID.t(), non_neg_integer(), non_neg_integer()) ::
           result(binary())
   def read_artifact_range(actor, artifact_id, first, last) do
-    with {:ok, stream} <- open_artifact(actor, artifact_id),
-         :ok <- validate_range(first, last, stream.size) do
-      case stream.source do
-        {:inline, content} ->
-          {:ok, binary_part(content, first, last - first + 1)}
+    with {:ok, artifact} <- open_artifact(actor, artifact_id),
+         :ok <- validate_range(first, last, artifact.size) do
+      start = fn _, _, _ -> [] end
+      write = fn acc, part -> {:ok, [part | acc]} end
 
-        {:storage, storage_id} ->
-          storage_result(GSMLG.Storage.read_range(storage_id, first, last))
+      case ArtifactContent.stream(artifact, {first, last}, start, write) do
+        {:ok, parts} -> {:ok, parts |> Enum.reverse() |> IO.iodata_to_binary()}
+        _ -> error(:storage_failed)
       end
     end
   end
@@ -2737,9 +2774,6 @@ defmodule GSMLG.Browser do
        do: :ok
 
   defp validate_range(_first, _last, _size), do: error(:invalid_range)
-
-  defp storage_result({:ok, content}), do: {:ok, content}
-  defp storage_result({:error, _reason}), do: error(:storage_failed)
 
   defp actor_id(%{id: id}) when is_binary(id) and id != "" do
     case Enabled.ensure() do

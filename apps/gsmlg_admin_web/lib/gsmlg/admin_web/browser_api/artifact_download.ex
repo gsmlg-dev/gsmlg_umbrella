@@ -3,99 +3,63 @@ defmodule GSMLG.AdminWeb.BrowserAPI.ArtifactDownload do
 
   import Plug.Conn
 
-  alias GSMLG.AdminWeb.BrowserAPI.{ByteRange, Response}
+  alias GSMLG.AdminWeb.BrowserAPI.Response
   alias GSMLG.Browser
   alias GSMLG.Browser.Error
 
-  @chunk_size 65_536
   @media_type ~r{\A[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*\z}i
 
-  def send(conn, actor, artifact_id) do
-    case Browser.open_artifact(actor, artifact_id) do
-      {:ok, %{size: size} = artifact} when is_integer(size) and size >= 0 ->
-        serve(conn, actor, artifact_id, artifact)
+  def send(conn, actor, artifact_id, mode \\ :api) do
+    start = fn artifact, status, length, content_range ->
+      conn
+      |> artifact_headers(artifact, mode)
+      |> maybe_content_range(content_range)
+      |> put_resp_header("content-length", Integer.to_string(length))
+      |> start_response(status, length)
+    end
 
-      {:error, %Error{} = error} ->
-        Response.from_browser(conn, error)
-
-      _invalid ->
-        internal_error(conn)
+    case Browser.stream_artifact(
+           actor,
+           artifact_id,
+           get_req_header(conn, "range"),
+           start,
+           &chunk/2
+         ) do
+      {:ok, sent} -> sent
+      {:interrupted, :closed, sent} -> halt(sent)
+      {:interrupted, _, _} -> exit({:shutdown, :browser_artifact_read_failed})
+      {:invalid_range, artifact} -> invalid_range(conn, artifact, mode)
+      {:error, %Error{} = error} -> download_error(conn, error, mode)
     end
   end
 
-  defp serve(conn, _actor, _artifact_id, %{size: 0} = artifact) do
-    case ByteRange.parse(get_req_header(conn, "range"), 0) do
-      :full -> conn |> artifact_headers(artifact) |> send_resp(200, "")
-      :invalid -> invalid_range(conn, artifact)
-    end
+  defp start_response(conn, status, 0), do: send_resp(conn, status, "")
+  defp start_response(conn, status, _length), do: send_chunked(conn, status)
+
+  defp download_error(conn, error, :api), do: Response.from_browser(conn, error)
+
+  defp download_error(conn, %Error{code: code}, :web)
+       when code in ["not_found", "artifact_not_verified"],
+       do: send_resp(conn, 404, "Not found")
+
+  defp download_error(conn, _, :web), do: send_resp(conn, 503, "Browser artifact unavailable")
+
+  defp artifact_headers(conn, artifact, :web) do
+    encoded_filename = URI.encode(artifact.filename, &URI.char_unreserved?/1)
+
+    conn
+    |> put_resp_header("content-type", media_type(artifact.content_type))
+    |> put_resp_header(
+      "content-disposition",
+      "attachment; filename=browser-artifact; filename*=UTF-8''#{encoded_filename}"
+    )
+    |> put_resp_header("accept-ranges", "bytes")
+    |> put_resp_header("cache-control", "private, no-store")
+    |> put_resp_header("x-content-type-options", "nosniff")
+    |> put_resp_header("x-artifact-sha256", artifact.sha256)
   end
 
-  defp serve(conn, actor, artifact_id, artifact) do
-    case ByteRange.parse(get_req_header(conn, "range"), artifact.size) do
-      :full -> stream(conn, actor, artifact_id, artifact, 0, artifact.size - 1, 200)
-      {:ok, {first, last}} -> stream(conn, actor, artifact_id, artifact, first, last, 206)
-      :invalid -> invalid_range(conn, artifact)
-    end
-  end
-
-  defp stream(conn, actor, artifact_id, artifact, first, last, status) do
-    [{^first, first_last}] = ByteRange.chunks(first, last, @chunk_size) |> Enum.take(1)
-
-    case read(actor, artifact_id, first, first_last) do
-      {:ok, bytes} ->
-        conn =
-          conn
-          |> artifact_headers(artifact)
-          |> maybe_content_range(status, first, last, artifact.size)
-          |> send_chunked(status)
-
-        case chunk(conn, bytes) do
-          {:ok, conn} -> stream_remaining(conn, actor, artifact_id, first_last + 1, last)
-          {:error, _client_closed} -> conn
-        end
-
-      {:error, %Error{} = error} ->
-        Response.from_browser(conn, error)
-
-      _invalid ->
-        internal_error(conn)
-    end
-  end
-
-  defp stream_remaining(conn, _actor, _artifact_id, next, last) when next > last, do: conn
-
-  defp stream_remaining(conn, actor, artifact_id, next, last) do
-    next
-    |> ByteRange.chunks(last, @chunk_size)
-    |> Enum.reduce_while(conn, fn {first, chunk_last}, conn ->
-      case read(actor, artifact_id, first, chunk_last) do
-        {:ok, bytes} ->
-          case chunk(conn, bytes) do
-            {:ok, conn} -> {:cont, conn}
-            {:error, _client_closed} -> {:halt, conn}
-          end
-
-        _error ->
-          exit({:shutdown, :browser_artifact_read_failed})
-      end
-    end)
-  end
-
-  defp read(actor, artifact_id, first, last) do
-    expected = last - first + 1
-
-    case Browser.read_artifact_range(actor, artifact_id, first, last) do
-      {:ok, bytes} when is_binary(bytes) and byte_size(bytes) == expected -> {:ok, bytes}
-      {:ok, _invalid} -> {:error, :unexpected_chunk_size}
-      error -> error
-    end
-  rescue
-    _exception -> {:error, :artifact_read_failed}
-  catch
-    _kind, _reason -> {:error, :artifact_read_failed}
-  end
-
-  defp artifact_headers(conn, artifact) do
+  defp artifact_headers(conn, artifact, :api) do
     conn
     |> put_resp_header("content-type", media_type(artifact.content_type))
     |> put_resp_header("accept-ranges", "bytes")
@@ -103,35 +67,30 @@ defmodule GSMLG.AdminWeb.BrowserAPI.ArtifactDownload do
     |> Response.security_headers()
   end
 
-  defp maybe_content_range(conn, 206, first, last, size),
-    do: put_resp_header(conn, "content-range", "bytes #{first}-#{last}/#{size}")
+  defp maybe_content_range(conn, nil), do: conn
+  defp maybe_content_range(conn, range), do: put_resp_header(conn, "content-range", range)
 
-  defp maybe_content_range(conn, _status, _first, _last, _size), do: conn
+  defp invalid_range(conn, artifact, mode) do
+    conn =
+      conn
+      |> artifact_headers(artifact, mode)
+      |> put_resp_header("content-range", "bytes */#{artifact.size}")
 
-  defp invalid_range(conn, artifact) do
-    conn
-    |> artifact_headers(artifact)
-    |> put_resp_header("content-range", "bytes */#{artifact.size}")
-    |> Response.error(
-      416,
-      "artifact",
-      "invalid_range",
-      "The requested Browser artifact range is invalid.",
-      false,
-      "correct_request"
-    )
-  end
+    case mode do
+      :web ->
+        send_resp(conn, 416, "")
 
-  defp internal_error(conn) do
-    Response.error(
-      conn,
-      500,
-      "internal",
-      "browser_internal_error",
-      "The Browser operation could not be completed.",
-      false,
-      nil
-    )
+      :api ->
+        Response.error(
+          conn,
+          416,
+          "artifact",
+          "invalid_range",
+          "The requested Browser artifact range is invalid.",
+          false,
+          "correct_request"
+        )
+    end
   end
 
   defp media_type(value) when is_binary(value) do
