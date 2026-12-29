@@ -106,7 +106,7 @@ defmodule GSMLG.Storage.ImageProcessor do
 
     with {:ok, image} <- Operation.thumbnail(path, width, height: height, crop: crop) do
       Image.write_to_stream(image, suffix, save_opts)
-      |> Stream.into(File.stream!(dst, [:write, :binary]))
+      |> Stream.into(File.stream!(dst))
       |> Stream.run()
     end
   rescue
