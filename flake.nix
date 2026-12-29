@@ -1,6 +1,6 @@
 {
   inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/release-26.05";
+    nixpkgs.url = "github:nixos/nixpkgs/release-26.11";
     flake-utils.url = "github:numtide/flake-utils";
   };
 
@@ -9,8 +9,10 @@
     nixpkgs,
     flake-utils,
     ...
-  } @ inputs:
-    flake-utils.lib.eachDefaultSystem (system: let
+  } @ inputs: let
+    systems = nixpkgs.lib.intersectLists flake-utils.lib.defaultSystems nixpkgs.lib.systems.flakeExposed;
+  in
+    flake-utils.lib.eachSystem systems (system: let
       pkgs = import nixpkgs {inherit system;};
       umbrella_app = pkgs.callPackage ./pkgs/gsmlg_umbrella.nix {inherit system;};
       commander_app = pkgs.callPackage ./pkgs/gsmlg_commander.nix {inherit system;};

@@ -16,7 +16,7 @@ Docker image: [ghcr.io/gsmlg-dev/gsmlg-umbrella](https://github.com/gsmlg-dev/gs
 ## Quick Start
 
 Requires Elixir >= 1.18.0 and Erlang/OTP >= 28.0. The
-[devenv](https://devenv.sh/) environment provides Elixir 1.18.5 on OTP 28;
+[devenv](https://devenv.sh/) environment provides Elixir 1.18.6 on OTP 28.
 CI and Docker builders use Elixir 1.18.4 on OTP 28.
 
 ```shell
