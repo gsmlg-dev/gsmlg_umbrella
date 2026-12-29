@@ -110,6 +110,12 @@ defmodule GSMLG.AdminWeb.BrowserLiveTest do
         ] do
       assert {:ok, view, _html} = live(conn, path)
       assert has_element?(view, "main#browser-control")
+
+      assert has_element?(
+               view,
+               "#browser-control h1 svg[data-icon='brand:gsmlg-umbrella-browser']"
+             )
+
       assert has_element?(view, selector)
       assert has_element?(view, "#browser-navigation[aria-label='Browser Control']")
     end
@@ -301,6 +307,12 @@ defmodule GSMLG.AdminWeb.BrowserLiveTest do
 
     {:ok, nodes, _html} = live(conn, "/commander/#{node.commander_id}/browser")
     assert has_element?(nodes, "#browser-node-#{node.id}", node.commander_id)
+
+    assert has_element?(
+             nodes,
+             "#browser-node-#{node.id} dt svg[data-icon='brand:gsmlg-umbrella-browser-agent']"
+           )
+
     assert has_element?(nodes, "#browser-node-#{node.id}", "1.2.3")
     assert has_element?(nodes, "#browser-node-#{node.id}", "130.0.1")
     refute render(nodes) =~ "secret"

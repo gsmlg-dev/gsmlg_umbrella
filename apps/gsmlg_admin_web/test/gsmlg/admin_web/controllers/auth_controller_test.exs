@@ -36,6 +36,21 @@ defmodule GSMLG.AdminWeb.AuthControllerTest do
       assert html_response(conn, 200) =~ ~s(<html lang="en" data-theme="sunshine">)
     end
 
+    test "marks both the Umbrella and the admin sign-in panel", %{conn: conn} do
+      document = conn |> get(~p"/sign_in") |> html_response(200) |> Floki.parse_document!()
+      assert [_umbrella] = Floki.find(document, "aside svg[data-icon='brand:gsmlg-umbrella']")
+
+      assert ["data:image/svg+xml;base64," <> icon] =
+               Floki.attribute(document, "link[rel=icon]", "href")
+
+      assert Base.decode64!(icon) =~ ~s(data-icon="brand:gsmlg-umbrella-admin-web")
+
+      assert [_admin] =
+               Floki.find(document, ".si-header svg[data-icon='brand:gsmlg-umbrella-admin-web']")
+
+      assert Floki.find(document, "[data-icon-missing], [data-icon-provider]") == []
+    end
+
     test "renders unbound certificate enrollment without form certificate fields", %{conn: conn} do
       certificate = client_certificate(%{email: "display-only@example.test"})
 

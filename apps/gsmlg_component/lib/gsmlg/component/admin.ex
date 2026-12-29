@@ -5,7 +5,7 @@ defmodule GSMLG.Component.Admin do
   use Phoenix.Component
   use DuskmoonPhoenix.Component
 
-  # alias Phoenix.LiveView.JS
+  import GSMLG.Component.Static.Logo, only: [logo_gsmlg_dev: 1]
 
   attr(:page_title, :string, default: "GSMLG Admin")
   slot(:navigation)
@@ -28,9 +28,8 @@ defmodule GSMLG.Component.Admin do
             {render_slot(@navigation)}
           </:content>
         </.dm_dropdown>
-        <.dm_link navigate="/" class="hidden sm:inline-flex">
-          <%!-- # WORKAROUND(upstream): gsmlg-dev/gsmlg-nodejs#4 --%>
-          <logo-gsmlg-dev class="h-12" width="200" height="40" />
+        <.dm_link navigate="/" class="hidden sm:inline-flex text-primary-content">
+          <.logo_gsmlg_dev />
         </.dm_link>
       </:logo>
       <:user_profile>

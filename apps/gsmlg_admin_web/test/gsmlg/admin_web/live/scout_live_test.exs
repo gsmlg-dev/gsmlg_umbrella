@@ -73,6 +73,12 @@ defmodule GSMLG.AdminWeb.ScoutLiveTest do
     {:ok, view, html} = live(conn, ~p"/scout")
 
     assert html =~ "Scout Dashboard"
+
+    assert has_element?(
+             view,
+             ".scout-header h1 svg[data-icon='brand:gsmlg-umbrella-scout-server']"
+           )
+
     assert has_element?(view, "#scout-fetch-form")
     assert has_element?(view, "#scout-jobs")
     assert has_element?(view, "#scout-agents")

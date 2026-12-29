@@ -30,6 +30,10 @@ defmodule GSMLG.Web.Hologram.LayoutTest do
 
       assert Floki.find(document, "[phx-hook=ThemeSwitcher]") != []
       assert Floki.find(document, "header svg path") != []
+
+      assert Floki.find(document, "header a[href='/'] svg[data-icon='brand:gsmlg-umbrella']") !=
+               []
+
       assert Floki.find(document, "header svg[data-icon='ui:external-link']") != []
       assert Floki.find(document, "[data-icon-missing], [data-icon-provider]") == []
       assert Floki.find(document, "main h1") == []
@@ -37,6 +41,10 @@ defmodule GSMLG.Web.Hologram.LayoutTest do
       assert [_tool_link] = Floki.find(document, "footer a[href='/toolbox/ip_geo']")
       assert [_language] = Floki.find(document, "footer a[href='?lang=en'][aria-current=true]")
       assert [_stylesheet] = Floki.find(document, "link[rel=stylesheet][href^='/assets/css/app']")
+
+      assert Floki.attribute(document, "link[rel=icon]", "href") ==
+               [GSMLG.Component.Static.Logo.favicon_href("brand:gsmlg-umbrella")]
+
       assert [theme_color] = Floki.find(document, "meta[name=theme-color]")
       assert [color] = Floki.attribute(theme_color, "content")
       assert color =~ ~r/^#[0-9a-f]{6}$/i

@@ -13,9 +13,12 @@
         <%!-- Header row --%>
         <div class="flex items-start justify-between mb-8">
           <div>
-            <p class="font-mono text-[10px] tracking-[0.5em] uppercase text-primary/50 mb-1">
-              ⬡ GSMLG · BITW
-            </p>
+            <div class="mb-1 flex items-center gap-2">
+              <.dm_icon name="brand:gsmlg-umbrella-admin-web" variant="small" class="size-6" />
+              <p class="font-mono text-[10px] tracking-[0.5em] uppercase text-primary/50">
+                GSMLG · BITW
+              </p>
+            </div>
             <h1
               class="font-mono text-3xl font-bold text-base-content tracking-tight"
               style="text-shadow: 0 0 30px color-mix(in oklch, var(--color-primary) 15%, transparent);"
@@ -155,8 +158,9 @@
           <.link navigate={~p"/commander/list"} class="group">
             <div class="border border-base-300 group-hover:border-info group-hover:bg-info/5 transition-all duration-150 rounded p-3">
               <.dm_icon
-                name="ui:terminal"
-                class="w-4 h-4 text-info mb-2 opacity-70 group-hover:opacity-100"
+                name="brand:gsmlg-umbrella-commander"
+                variant="small"
+                class="size-5 mb-2"
               />
               <p class="font-mono text-xs font-medium text-base-content/80 group-hover:text-base-content leading-tight">
                 Commander

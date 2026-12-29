@@ -173,7 +173,10 @@ defmodule GSMLG.AdminWeb.BrowserLive.Index do
             <p class="text-sm font-semibold uppercase tracking-[0.2em] text-primary">
               Remote operations
             </p>
-            <h1 class="text-3xl font-bold text-on-surface">{@page_title}</h1>
+            <h1 class="flex items-center gap-2 text-3xl font-bold text-on-surface">
+              <.dm_icon name="brand:gsmlg-umbrella-browser" class="size-8 shrink-0" />
+              {@page_title}
+            </h1>
             <p class="mt-2 max-w-3xl text-on-surface-variant">
               Durable, policy-bound browser sessions and workflows over Commander.
             </p>
@@ -487,7 +490,10 @@ defmodule GSMLG.AdminWeb.BrowserLive.Index do
               <dd class="font-mono">browser.control/v1</dd>
               <dt class="text-on-surface-variant">Manager</dt>
               <dd>{health_label(node.metadata)}</dd>
-              <dt class="text-on-surface-variant">Browser Agent</dt>
+              <dt class="flex items-center gap-1 text-on-surface-variant">
+                <.dm_icon name="brand:gsmlg-umbrella-browser-agent" variant="small" class="size-4" />
+                Browser Agent
+              </dt>
               <dd>{version_label(node.metadata, "agent_version")}</dd>
               <dt class="text-on-surface-variant">Browser binary</dt>
               <dd>{version_label(node.metadata, "browser_version")}</dd>

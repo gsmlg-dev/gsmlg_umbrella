@@ -89,7 +89,9 @@ defmodule GSMLG.AdminWeb.ScoutLive.DashboardLive do
       <div class="scout-page">
         <section class="scout-header">
           <div>
-            <h1>Scout Dashboard</h1>
+            <h1 class="flex items-center gap-2">
+              <.dm_icon name="brand:gsmlg-umbrella-scout-server" class="size-7" /> Scout Dashboard
+            </h1>
           </div>
           <div class="scout-summary" aria-label="Scout status summary">
             <div class="scout-stat" aria-label={"#{@job_count} jobs"}>

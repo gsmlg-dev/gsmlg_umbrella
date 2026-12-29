@@ -48,7 +48,10 @@ defmodule GSMLG.Web.Layouts do
       nav_class={["shadow z-20 bg-primary text-primary-content"]}
     >
       <:menu to={~p"/"}>
-        {dgettext("menu", "Home")}
+        <span class="inline-flex items-center gap-2 align-top">
+          <.dm_icon name="brand:gsmlg-umbrella" variant="mono" class="size-6" />
+          {dgettext("menu", "Home")}
+        </span>
       </:menu>
       <:menu to={~p"/blogs"}>
         {dgettext("menu", "Blog")}

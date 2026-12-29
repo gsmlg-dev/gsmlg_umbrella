@@ -15,6 +15,19 @@ defmodule GSMLG.Web.PublicNativeHTMLTest do
     assert color =~ ~r/^#[0-9a-f]{6}$/i
     assert [_root] = Floki.find(document, "html[data-theme=sunshine]")
     assert [_body] = Floki.find(document, "body.bg-surface.text-on-surface")
+
+    assert ["data:image/svg+xml;base64," <> icon] =
+             Floki.attribute(document, "link[rel=icon]", "href")
+
+    assert Base.decode64!(icon) =~ ~s(data-icon="brand:gsmlg-umbrella")
+  end
+
+  test "an organization without a project mark keeps the neutral DuskMoon group icon" do
+    document =
+      render_component(&GSMLG.Component.Github.github_owner_icon/1, owner: "zdnsweb")
+      |> native_document()
+
+    assert [_group] = Floki.find(document, "svg[data-icon='ui:users'][aria-hidden=true]")
   end
 
   test "repository groups render native tabs with matching accessible panels" do
@@ -57,6 +70,14 @@ defmodule GSMLG.Web.PublicNativeHTMLTest do
     profiles = Floki.find(document, "header a[href='https://github.com/gsmlg-dev']")
     assert profiles != []
 
+    home_links = Floki.find(document, "header a[href='/']")
+    assert home_links != []
+
+    for link <- home_links do
+      assert Floki.text(link) |> String.trim() != ""
+      assert [_icon] = Floki.find(link, "svg[data-icon='brand:gsmlg-umbrella'][aria-hidden=true]")
+    end
+
     for profile <- profiles do
       assert Floki.text(profile) =~ "GitHub"
       assert [_icon] = Floki.find(profile, "svg[data-icon='ui:external-link'][aria-hidden=true]")
@@ -65,6 +86,26 @@ defmodule GSMLG.Web.PublicNativeHTMLTest do
     for tab <- [first, second, third] do
       [panel_id] = Floki.attribute(tab, "aria-controls")
       assert [_panel] = Floki.find(document, "section[role=tabpanel]##{panel_id}")
+    end
+  end
+
+  test "the Umbrella mark is scoped to the project owner and repository" do
+    for owner <- ["gsmlg-dev", "another-owner"] do
+      repo = %{
+        "name" => "gsmlg_umbrella",
+        "full_name" => "#{owner}/gsmlg_umbrella",
+        "owner" => %{"login" => owner},
+        "updated_at" => "2026-12-25T00:00:00Z"
+      }
+
+      document =
+        render_component(&GSMLG.Component.Github.github_repo_card/1, repo: repo)
+        |> native_document()
+
+      assert [link] = Floki.find(document, "a[href='https://github.com/#{repo["full_name"]}']")
+      assert String.trim(Floki.text(link)) == "gsmlg_umbrella"
+      icons = Floki.find(link, "svg[data-icon='brand:gsmlg-umbrella'][aria-hidden=true]")
+      assert length(icons) == if(owner == "gsmlg-dev", do: 1, else: 0)
     end
   end
 

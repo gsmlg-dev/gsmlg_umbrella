@@ -9,6 +9,26 @@ defmodule GSMLG.Component.Github do
   # alias Phoenix.LiveView.JS
   use Gettext, backend: GSMLG.Component.Gettext
 
+  @owner_brands %{
+    "gsmlg" => "brand:gsmlg",
+    "gsmlg-dev" => "brand:gsmlg-dev",
+    "gsmlg-opt" => "brand:gsmlg-opt",
+    "gsmlg-app" => "brand:gsmlg-app",
+    "gsmlg-ci" => "brand:gsmlg-ci",
+    "duskmoon-dev" => "brand:duskmoon",
+    "Gao-OS" => "brand:gao-os"
+  }
+
+  attr(:owner, :string, required: true)
+
+  def github_owner_icon(assigns) do
+    assigns = assign(assigns, :brand, @owner_brands[assigns.owner])
+
+    ~H"""
+    <.dm_icon name={@brand || "ui:users"} variant={@brand && "small"} class="size-5 shrink-0" />
+    """
+  end
+
   @doc """
   Renders a github repo card.
   """
@@ -33,6 +53,12 @@ defmodule GSMLG.Component.Github do
             href={"https://github.com/#{@repo["full_name"]}"}
             target="_blank"
           >
+            <.dm_icon
+              :if={@repo["full_name"] == "gsmlg-dev/gsmlg_umbrella"}
+              name="brand:gsmlg-umbrella"
+              variant="small"
+              class="inline-block size-4 align-text-bottom"
+            />
             {@repo["name"]}
           </.dm_link>
           <a

@@ -15,7 +15,12 @@ defmodule GSMLG.AdminWeb.AdminMenu do
           id: "dashboard_overview",
           title: "Overview",
           items: [
-            %{id: "admin_home", icon: "ui:home", label: "Admin Home", path: "/"},
+            %{
+              id: "admin_home",
+              icon: "brand:gsmlg-umbrella-admin-web",
+              label: "Admin Home",
+              path: "/"
+            },
             %{
               id: "live_dashboard",
               icon: "ui:chart-bar",
@@ -69,7 +74,7 @@ defmodule GSMLG.AdminWeb.AdminMenu do
           items: [
             %{
               id: "gao_knowledge_files",
-              icon: "ui:folder",
+              icon: "brand:gsmlg-umbrella-gao-knowledge",
               label: "Library",
               path: "/gao_knowledge"
             }
@@ -113,7 +118,7 @@ defmodule GSMLG.AdminWeb.AdminMenu do
           items: [
             %{
               id: "commander_list",
-              icon: "ui:terminal",
+              icon: "brand:gsmlg-umbrella-commander",
               label: "Commanders",
               path: "/commander/list"
             },
@@ -131,12 +136,17 @@ defmodule GSMLG.AdminWeb.AdminMenu do
           items: [
             %{
               id: "browser_dashboard",
-              icon: "ui:globe",
+              icon: "brand:gsmlg-umbrella-browser",
               label: "Dashboard",
               path: "/browser",
               exact: true
             },
-            %{id: "browser_nodes", icon: "ui:network", label: "Nodes", path: "/browser/nodes"},
+            %{
+              id: "browser_nodes",
+              icon: "brand:gsmlg-umbrella-browser-agent",
+              label: "Nodes",
+              path: "/browser/nodes"
+            },
             %{
               id: "browser_profiles",
               icon: "ui:user",
@@ -167,7 +177,12 @@ defmodule GSMLG.AdminWeb.AdminMenu do
           id: "scout",
           title: "Scout",
           items: [
-            %{id: "scout_dashboard", icon: "ui:radar", label: "Scout Dashboard", path: "/scout"}
+            %{
+              id: "scout_dashboard",
+              icon: "brand:gsmlg-umbrella-scout-server",
+              label: "Scout Dashboard",
+              path: "/scout"
+            }
           ]
         },
         %{

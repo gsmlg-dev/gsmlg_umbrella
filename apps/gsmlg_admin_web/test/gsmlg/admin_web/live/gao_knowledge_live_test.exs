@@ -27,6 +27,12 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLiveTest do
     {:ok, view, _html} = live(conn, "/gao_knowledge")
 
     assert has_element?(view, "h1", "Gao Knowledge")
+
+    assert has_element?(
+             view,
+             ".knowledge-mark svg[data-icon='brand:gsmlg-umbrella-gao-knowledge']"
+           )
+
     refute has_element?(view, "#knowledge-migration")
     assert has_element?(view, "#knowledge-bundles-empty", "Connect a knowledge library")
     refute has_element?(view, "#knowledge-upload")

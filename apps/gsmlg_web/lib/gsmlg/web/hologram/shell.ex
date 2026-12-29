@@ -29,6 +29,7 @@ defmodule GSMLG.Web.Hologram.Shell do
       DuskmoonBundler.static_path(GSMLG.Web.Endpoint, "/assets/css/app.css", profile: :gsmlg_web)
     )
     |> put_state(:theme, "sunshine")
+    |> put_state(:favicon, GSMLG.Component.Static.Logo.favicon_href("brand:gsmlg-umbrella"))
     |> put_state(:theme_colors, GSMLG.Web.Layouts.theme_colors())
     |> put_state(:title, title)
     |> put_state(:layout_dom, layout_dom)
@@ -50,6 +51,7 @@ defmodule GSMLG.Web.Hologram.Shell do
           <meta name="theme-color" content={@theme_colors.sunshine} data-sunshine={@theme_colors.sunshine} data-moonlight={@theme_colors.moonlight} />
           <meta name="viewport" content="width=device-width, initial-scale=1" />
           <title>{@title} · GSMLG</title>
+          <link rel="icon" type="image/svg+xml" href={@favicon} />
           <link rel="stylesheet" href={@stylesheet} />
           <script>
             {%raw}

@@ -146,6 +146,7 @@ defmodule GSMLG.AdminWeb.CommanderLive.ShowLiveTest do
     {:ok, view, _html} = live(conn, ~p"/commander/list")
 
     html = render_async(view)
+    assert has_element?(view, "h1 svg[data-icon='brand:gsmlg-umbrella-commander']")
     assert html =~ "shell-host"
     assert html =~ ~s(href="/commander/#{agent_id}/overview")
     assert html =~ ~s(href="/commander/#{agent_id}/shell")

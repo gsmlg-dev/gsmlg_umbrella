@@ -59,7 +59,9 @@ defmodule GSMLG.AdminWeb.CommanderLive.ListLive do
       <div class="p-6">
         <div class="mb-6 flex items-center justify-between">
           <div>
-            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Commanders</h1>
+            <h1 class="flex items-center gap-2 text-2xl font-bold text-gray-900 dark:text-white">
+              <.dm_icon name="brand:gsmlg-umbrella-commander" class="size-7" /> Commanders
+            </h1>
             <p class="mt-1 text-gray-600 dark:text-gray-400">
               {total} commander(s) connected
             </p>

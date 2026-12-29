@@ -133,7 +133,8 @@ defmodule GSMLG.AdminWeb.Layouts do
         </div>
 
         <%!-- Top logo mark --%>
-        <div class="relative z-10 auth-enter-1">
+        <div class="relative z-10 flex items-center gap-3 auth-enter-1">
+          <.dm_icon name="brand:gsmlg-umbrella" class="size-9" />
           <span class="font-mono text-xs font-bold tracking-[0.3em] uppercase text-primary opacity-80">
             GSMLG · BITW
           </span>
@@ -142,7 +143,7 @@ defmodule GSMLG.AdminWeb.Layouts do
         <%!-- Center heading --%>
         <div class="relative z-10 space-y-5 auth-enter-2">
           <p class="font-mono text-[10px] tracking-[0.4em] uppercase text-primary opacity-50">
-            ⬡ ADMIN TERMINAL
+            ADMIN TERMINAL
           </p>
           <h1
             class="font-mono text-5xl font-bold leading-none tracking-tight text-base-content auth-cursor"

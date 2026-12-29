@@ -25,6 +25,13 @@ defmodule GSMLG.AdminWeb.PageControllerTest do
 
     home = conn |> get(~p"/") |> html_response(200) |> Floki.parse_document!()
     assert Floki.text(Floki.find(home, ~s(main a[href="/dashboard"]))) =~ "Live Dashboard"
+    assert [_admin] = Floki.find(home, "main svg[data-icon='brand:gsmlg-umbrella-admin-web']")
+
+    assert [_commander] =
+             Floki.find(
+               home,
+               "main a[href='/commander/list'] svg[data-icon='brand:gsmlg-umbrella-commander']"
+             )
 
     page = conn |> get(~p"/dashboard") |> html_response(200) |> Floki.parse_document!()
 

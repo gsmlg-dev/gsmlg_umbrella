@@ -53,6 +53,11 @@ Hex and npm Web versions in sync. The public app uses native HTML/HEEx.
 
 Use `<.dm_icon name="ui:search" />` with canonical IDs from the
 [DuskMoon icon catalog](https://duskmoon-dev.github.io/design/icons/).
+For project and organization identities, use the corresponding
+[DuskMoon brand](https://duskmoon-dev.github.io/design/brands/) with its full ID,
+such as `<.dm_icon name="brand:gsmlg-umbrella" />`. Use `small` for compact
+marks and `mono` to inherit the surrounding text color. Keep the visible name
+or supply `label` for a standalone mark.
 Request missing artwork in [DuskMoon Design](https://github.com/duskmoon-dev/design/issues)
 with the `internal request` label. Keep the control labeled and use a related
 original while the request is open. The [UI artwork](https://github.com/duskmoon-dev/design/tree/main/icons/ui)

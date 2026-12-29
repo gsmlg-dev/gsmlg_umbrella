@@ -54,8 +54,9 @@
           aria-selected={to_string(group == @active_repo_group)}
           aria-controls={"home-repo-panel-#{index}"}
           tabindex={if group == @active_repo_group, do: 0, else: -1}
-          class="tab shrink-0"
+          class="tab shrink-0 gap-2"
         >
+          <.github_owner_icon owner={group} />
           <span class="font-mono font-bold">{group}</span>
           <span class="rounded-full bg-surface-container-high px-2 py-0.5 font-mono text-[11px] text-on-surface-variant">
             {length(repos)}

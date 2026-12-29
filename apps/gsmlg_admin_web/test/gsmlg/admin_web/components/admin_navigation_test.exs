@@ -18,6 +18,18 @@ defmodule GSMLG.AdminWeb.Components.AdminNavigationTest do
       assert Floki.find(document, ~s(a[href="/caddy"])) == []
     end
 
+    test "the link home has a labeled inline GSMLG.DEV logo" do
+      html = render_component(&GSMLG.Component.Admin.local_app_bar/1, page_title: "Home")
+      document = Floki.parse_fragment!(html)
+      assert [logo] = Floki.find(document, "a[href='/'] svg[data-icon='brand:gsmlg-dev-lockup']")
+      assert Floki.attribute(logo, "role") == ["img"]
+      assert Floki.attribute(logo, "aria-label") == ["GSMLG.DEV"]
+      assert Floki.attribute(logo, "data-icon-variant") == ["mono"]
+
+      assert Floki.find(document, "logo-gsmlg-dev, [data-icon-missing], [data-icon-provider]") ==
+               []
+    end
+
     test "keeps theme and sign-out controls without an appbar menu" do
       html = render_component(&GSMLG.Component.Admin.local_app_bar/1, page_title: "Home")
       document = Floki.parse_fragment!(html)
@@ -54,12 +66,28 @@ defmodule GSMLG.AdminWeb.Components.AdminNavigationTest do
                  ~s(button[data-left-menu-toggle][aria-controls="admin-sidebar-scroll"][aria-expanded="true"])
                )
 
+      brands = %{
+        "admin_home" => "brand:gsmlg-umbrella-admin-web",
+        "gao_knowledge_files" => "brand:gsmlg-umbrella-gao-knowledge",
+        "commander_list" => "brand:gsmlg-umbrella-commander",
+        "browser_dashboard" => "brand:gsmlg-umbrella-browser",
+        "browser_nodes" => "brand:gsmlg-umbrella-browser-agent",
+        "scout_dashboard" => "brand:gsmlg-umbrella-scout-server"
+      }
+
       for item <- GSMLG.AdminWeb.AdminMenu.enabled_items() do
         assert [link] = Floki.find(navigation, ~s(a[href="#{item.path}"]))
         assert Floki.attribute(link, "aria-label") == [item.label]
         assert [icon] = Floki.find(link, "svg")
-        assert ["ui:" <> _ = id] = Floki.attribute(icon, "data-icon")
+        assert [id] = Floki.attribute(icon, "data-icon")
         assert id == item.icon
+
+        if brand = brands[item.id] do
+          assert id == brand
+        else
+          assert "ui:" <> _ = id
+        end
+
         assert Floki.attribute(icon, "aria-hidden") == ["true"]
         assert [_label] = Floki.find(link, "[data-left-menu-label]")
         assert [_hint] = Floki.attribute(link, "data-left-menu-tooltip")
