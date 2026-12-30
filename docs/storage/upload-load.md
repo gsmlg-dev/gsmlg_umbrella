@@ -62,6 +62,13 @@ attempts also saw HTTP 503 on `UploadPart` before bounded replay was enabled.
 Both successful runs left zero bytes under the temporary mount. The
 available space was insufficient for a 5 GiB ESS round trip.
 
+A final run on the two-scheduler VM with `STORAGE_LOAD=1 STORAGE_READERS=4`
+passed all seven checks in 11.3 s. All four objects matched on simultaneous
+readback. Publication p50 and p95 were 2,785 ms and 2,977 ms, with aggregate
+throughput of 43.0 MiB/s. This is a single loopback measurement.
+The [5 GiB source-only check](streaming-uploads.md#current-transfer-checks)
+read and verified all 40 parts at 128 MiB per part, in 64 KiB chunks.
+
 ## What to check
 
 - Four transfers reserve 32 MiB each before the first write. Six additional

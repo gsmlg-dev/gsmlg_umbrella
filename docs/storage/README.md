@@ -96,6 +96,14 @@ each batch. This excludes native image memory and ESS server memory.
 STORAGE_CLEANUP_SCALE=1 mix test apps/gsmlg_storage/test/gsmlg/storage/cleanup_worker_test.exs
 ```
 
+The isolated run on 2026-12-30 processed 1,000,000 synthetic manifests
+in 5,000 batches. Peak process memory sampled at batch boundaries was
+110,232 bytes after 10,000 entries and 110,944 bytes after 1,000,000.
+This measures retained process memory between batches. It excludes
+off-heap payload bytes and cannot detect transient in-batch peaks.
+The [versioned bucket drill](image-audit.md#local-acceptance-drill)
+also checked ordered pagination against a signed ESS endpoint.
+
 Browser deletion removes S3 objects immediately. Managed original deletion includes variants and leaves a recoverable tombstone if S3 deletion fails. Internal `Storage.delete/1` continues to soft-delete for retention-based cleanup.
 
 GaoNote has been retired. Ordinary upgrades preserve populated product sources. An explicit manual retirement can later remove the product's tables and identified legacy catalog rows after transfer verification. Inventory its referenced IDs, manifests, original keys and variants before that upgrade. External object cleanup belongs to the storage operator. See the current Knowledge runbook for the upgrade boundary. [Gao Knowledge operator runbook](../gao_knowledge/operator-runbook.md#gaonote-retirement-and-upgrade)

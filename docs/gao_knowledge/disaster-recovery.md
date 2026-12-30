@@ -41,3 +41,8 @@ Snapshot `d087ac2a129dfd868b61b033eab571b6f2c6e9bb5b8882b8b6f970593c4bfb97` cont
 | Coordinated recovery | 5,698 ms |
 
 Content restore includes verification and readback. Coordinated recovery includes cluster initialization, copying, database restore, VM startup, validation and shutdown. These timings cover a small synthetic dataset on a single host with temporary memory-backed storage. Production readiness still requires an independently stored backup, the assembled release with its deployment identity, representative volumes and storage latency. External index recovery, distributed failover, live traffic cutover and production RPO/RTO remain outside this drill.
+
+A second run with the updated storage modules and listener also passed.
+The new snapshot held the same 3 files and 8,454,192 bytes. Content restore
+took 454 ms, the idempotent retry took 143 ms, and coordinated recovery
+took 5,574 ms. The same checks ran against freshly initialized clusters.

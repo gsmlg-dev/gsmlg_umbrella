@@ -253,6 +253,9 @@ Protect both prefixes with the same access and retention controls. The manifest 
 
 ## Full service recovery, small archives and rebuild
 
+Run the [isolated recovery drill](disaster-recovery.md) to check both
+content-only and coordinated recovery before rehearsing with deployment data.
+
 Take a coordinated backup with writers and background jobs quiesced. Preserve the full ESS data root, the PostgreSQL database, the deployment configuration and secret references, the original `ESS_MASTER_KEY`, and the release/node identity. Keep durable operation intents and receipts, scan cursors and external index delivery state in the database backup. Restore the matching ESS and database snapshots into an isolated instance using the same node identity as planned for recovery. Before restoring service, compare sample key inventories and byte digests and check IAM and an existing operation receipt.
 
 A portable archive is useful for transferring current visible OKF paths and bytes. For an export, pause writes through S3, MCP, and admin for the entire bundle. Before importing, protect the destination from other writers and provision its bucket. Use a new path for each export in a protected directory on the release host. ZIP imports preserve paths and content bytes, infer the content type from the filename, and report `written`, `conflicts`, and `rejected`. An `{:ok, ...}` report can contain conflicts and partial success. Compare source and destination paths and digests before accepting the transfer. The archive excludes S3 version history and metadata, dot paths, and durable database state. Retain a full backup for recovery.
