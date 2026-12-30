@@ -23,13 +23,14 @@ defmodule GSMLG.Storage.StorageFile do
     field(:variants, :map, default: %{})
     field(:status, :string, default: "active")
     field(:uploaded_by, :string)
+    field(:variant_skip, :string, virtual: true)
     field(:backend_id, :string, virtual: true)
 
     timestamps()
   end
 
   @required_fields ~w(tenant type filename s3_key content_type size)a
-  @optional_fields ~w(checksum metadata variants status uploaded_by)a
+  @optional_fields ~w(checksum metadata variants variant_skip status uploaded_by)a
 
   @safe_path_segment ~r/^[a-z0-9_\-]+$/i
 

@@ -42,6 +42,33 @@ defmodule GSMLG.Storage.S3Client do
   def current_backend_id(config \\ Application.get_all_env(:gsmlg_storage)),
     do: config |> backend_config() |> fingerprint()
 
+  @doc "One ordered page. The caller may stop at any key, even if it deletes that key."
+  def list_keys(%{client: client, bucket: bucket}, prefix, after_key, limit) do
+    input = %{"Prefix" => prefix, "MaxKeys" => limit}
+    input = if after_key, do: Map.put(input, "StartAfter", after_key), else: input
+
+    with {:ok, page} <-
+           ExStorageServiceSdk.list_objects_v2(client, bucket, input,
+             max_control_bytes: 1_048_576
+           ),
+         more when is_boolean(more) <- page["IsTruncated"],
+         objects when is_list(objects) <- page["Contents"] || [] do
+      {:ok, Enum.map(objects, & &1["Key"]), more}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :invalid_cleanup_page}
+    end
+  end
+
+  @doc false
+  def get_manifest(%{client: client, bucket: bucket}, key) do
+    case ExStorageServiceSdk.get_object(client, bucket, key, %{}, max_body_bytes: 1_048_576) do
+      {:ok, %{status: 200, body: body}} -> {:ok, body}
+      {:ok, _} -> {:error, :invalid_storage_manifest}
+      {:error, _} = error -> error
+    end
+  end
+
   @doc "Lists every object, preserving exact keys and failing the whole scan on page errors."
   def list_objects(%{client: client, bucket: bucket}) do
     client

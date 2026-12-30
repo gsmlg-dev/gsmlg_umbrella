@@ -4,7 +4,7 @@ defmodule GSMLG.Storage.Catalog do
   alias GSMLG.Storage.{S3Client, StorageFile}
 
   @prefix ".gsmlg-storage/objects/"
-  @fields ~w(id tenant type filename s3_key content_type size checksum metadata variants status uploaded_by inserted_at updated_at)a
+  @fields ~w(id tenant type filename s3_key content_type size checksum metadata variants variant_skip status uploaded_by inserted_at updated_at)a
 
   def internal_key?(key), do: String.starts_with?(key, ".gsmlg-storage/")
 
@@ -43,7 +43,7 @@ defmodule GSMLG.Storage.Catalog do
   def fetch(id, opts \\ []) do
     with {:ok, id} <- Ecto.UUID.cast(id),
          {:ok, backend} <- backend(opts),
-         {:ok, data} <- client(opts).get_object(backend, key(id)) do
+         {:ok, data} <- read_manifest(client(opts), backend, key(id), opts[:cleanup]) do
       with {:ok, file} <- decode(data, id), do: {:ok, %{file | backend_id: backend.id}}
     else
       :error -> {:error, :invalid_id}
@@ -51,6 +51,39 @@ defmodule GSMLG.Storage.Catalog do
       {:error, _} = error -> error
     end
   end
+
+  defp read_manifest(S3Client, backend, key, true), do: S3Client.get_manifest(backend, key)
+  defp read_manifest(client, backend, key, _), do: client.get_object(backend, key)
+
+  @doc "Read an ordered page of manifest keys without loading any object bodies."
+  def page(backend, after_key, limit) when limit in 1..1_000 do
+    with {:ok, keys, more} <- client([]).list_keys(backend, @prefix, after_key, limit),
+         true <- length(keys) <= limit and (keys != [] or not more),
+         true <- ordered?(keys, after_key || "") do
+      {:ok, keys, more}
+    else
+      {:error, _} = error -> error
+      false -> {:error, :invalid_cleanup_page}
+    end
+  end
+
+  defp ordered?([], _), do: true
+
+  defp ordered?([@prefix <> _ = key | rest], previous)
+       when byte_size(key) <= 1_024 and key > previous,
+       do: ordered?(rest, key)
+
+  defp ordered?(_, _), do: false
+
+  @doc false
+  def fetch_key(backend, @prefix <> <<id::binary-size(36), ".json">>) do
+    case Ecto.UUID.cast(id) do
+      {:ok, ^id} -> fetch(id, backend: backend, cleanup: true)
+      _ -> {:error, :invalid_key}
+    end
+  end
+
+  def fetch_key(_backend, _key), do: {:error, :invalid_key}
 
   def delete(%StorageFile{} = file, opts \\ []) do
     with {:ok, backend} <- backend(opts),

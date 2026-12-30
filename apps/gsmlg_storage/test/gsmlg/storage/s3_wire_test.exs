@@ -94,6 +94,51 @@ defmodule GSMLG.Storage.S3WireTest do
     assert_wire_signature(request)
   end
 
+  test "cleanup signs a prefix-limited page with the last consumed key" do
+    prefix = ".gsmlg-storage/objects/"
+    after_key = prefix <> "a +%.json"
+
+    url =
+      endpoint(fn socket, owner ->
+        send(owner, {:page, request(socket)})
+
+        respond(socket, 200, "application/xml", """
+        <ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+          <EncodingType>url</EncodingType><IsTruncated>true</IsTruncated>
+          <Contents><Key>.gsmlg-storage%2Fobjects%2Fb.json</Key></Contents>
+          <NextContinuationToken>opaque</NextContinuationToken>
+        </ListBucketResult>
+        """)
+      end)
+
+    assert {:ok, [".gsmlg-storage/objects/b.json"], true} =
+             S3Client.list_keys(backend(url), prefix, after_key, 50)
+
+    assert_receive {:page, request}
+    ["GET", target, "HTTP/1.1"] = request_line(request)
+    query = target |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
+
+    assert %{
+             "list-type" => "2",
+             "max-keys" => "50",
+             "prefix" => ^prefix,
+             "start-after" => ^after_key
+           } = query
+
+    assert_wire_signature(request)
+  end
+
+  test "cleanup stops reading a manifest above one MiB" do
+    url =
+      endpoint(fn socket, _owner ->
+        request(socket)
+        respond(socket, 200, "application/json", :binary.copy(" ", 1_048_577))
+      end)
+
+    assert {:error, %Error{code: :body_too_large}} =
+             S3Client.get_manifest(backend(url), ".gsmlg-storage/objects/large.json")
+  end
+
   test "S3 GET and range failures retain status codes required by callers" do
     for {status, code} <- [{404, "NoSuchKey"}, {416, "InvalidRange"}] do
       url =

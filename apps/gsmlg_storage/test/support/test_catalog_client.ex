@@ -44,6 +44,19 @@ defmodule GSMLG.Storage.TestCatalogClient do
     :ok
   end
 
+  def list_keys(backend, prefix, after_key, limit) do
+    keys =
+      Agent.get(state(), fn objects ->
+        for {{bucket, key}, _} <- objects,
+            bucket == backend.bucket,
+            String.starts_with?(key, prefix),
+            key > (after_key || ""),
+            do: key
+      end)
+
+    {:ok, keys |> Enum.sort() |> Enum.take(limit), length(keys) > limit}
+  end
+
   def list_objects(backend) do
     objects =
       Agent.get(state(), fn objects ->

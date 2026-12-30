@@ -170,8 +170,13 @@ defmodule GSMLG.Storage.ObjectOperationsTest do
              await_variants(fn -> Storage.upload({"wide.png", wide}, "test", "attachment") end)
 
     assert_received {"GET", _}
-    assert {:ok, %{variants: variants}} = Catalog.fetch(saved.id)
-    assert variants == %{}
+    assert {:ok, current} = Catalog.fetch(saved.id)
+    assert current.variants == %{}
+    assert current.variant_skip == "decode-limit/v1/" <> checksum(wide)
+    refute Storage.missing_variants?(current)
+    assert Storage.missing_variants?(%{current | checksum: checksum("replacement")})
+    assert :ok = await_variants(&GSMLG.Storage.CleanupWorker.run_cleanup/0)
+    refute_received {"GET", _}
     assert :ets.info(objects, :size) == 1
   end
 

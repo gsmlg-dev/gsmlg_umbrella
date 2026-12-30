@@ -280,7 +280,8 @@ defmodule GSMLG.Storage do
         current, _backend ->
           {:ok, current}
       end,
-      backend_id: file.backend_id
+      backend_id: file.backend_id,
+      cleanup: true
     )
   end
 
@@ -512,6 +513,21 @@ defmodule GSMLG.Storage do
   end
 
   def purge(_file), do: {:error, :not_deleted}
+
+  @doc false
+  def purge_before(file, cutoff) do
+    with_locked_file(
+      file.id,
+      fn current, backend ->
+        if DateTime.before?(current.updated_at, cutoff),
+          do: purge_current_file(current, backend),
+          else: {:ok, current}
+      end,
+      purge: true,
+      backend_id: file.backend_id,
+      cleanup: true
+    )
+  end
 
   @doc "Deletes an exact browser object, retaining managed attachment and sync protections."
   def delete_object(key, backend_id) do
@@ -1048,18 +1064,35 @@ defmodule GSMLG.Storage do
   Regenerates variants for a file.
   """
   def regenerate_variants(%StorageFile{} = file) do
-    with :ok <- ImageProcessor.eligible(file), do: regenerate_variant_batch([file])
+    with :ok <- ImageProcessor.eligible(file), do: variant_task([file], :all)
   end
 
   @doc false
-  def regenerate_variant_batch([]), do: :ok
+  def missing_variants?(%StorageFile{status: "active"} = file) do
+    ImageProcessor.eligible(file) == :ok and
+      not skipped_image?(file) and
+      Enum.any?(variant_definitions(file.type), fn {name, _} ->
+        not Map.has_key?(file.variants || %{}, to_string(name))
+      end)
+  end
 
-  def regenerate_variant_batch(files) do
-    # A cleanup batch takes one slot for its whole lifetime. Do not race
-    # 50 workers for two slots or build a queue of waiting image processes.
+  def missing_variants?(_file), do: false
+
+  # Only a verified original is safe to remember across scans. Revisit
+  # after a checksum change or a revision to the decoder limits.
+  @decode_policy "decode-limit/v1/"
+  defp skipped_image?(%{checksum: checksum, variant_skip: @decode_policy <> checksum}), do: true
+  defp skipped_image?(_), do: false
+
+  @doc false
+  def regenerate_variant_batch([]), do: :ok
+  def regenerate_variant_batch(refs), do: variant_task(refs, :missing)
+
+  defp variant_task(refs, mode) do
+    # One slot per sequential batch. Never queue image bodies or decoded manifests.
     with {:ok, _} <-
            Task.Supervisor.start_child(GSMLG.TaskSupervisor, fn ->
-             UploadSlots.run(:variant, fn -> Enum.each(files, &do_generate_variants/1) end)
+             UploadSlots.run(:variant, fn -> Enum.each(refs, &do_generate_variants(&1, mode)) end)
            end),
          do: :ok
   end
@@ -1069,7 +1102,7 @@ defmodule GSMLG.Storage do
   defp with_locked_file(id, operation, opts) do
     with {:ok, backend} <- locked_backend(opts) do
       Repo.transaction(fn ->
-        file = lock_file(id, backend)
+        file = lock_file(id, backend, opts[:cleanup])
 
         if opts[:backend_id] && file.backend_id != opts[:backend_id],
           do: Repo.rollback(:backend_changed)
@@ -1100,14 +1133,14 @@ defmodule GSMLG.Storage do
     end
   end
 
-  defp lock_file(id, backend) do
+  defp lock_file(id, backend, cleanup \\ false) do
     id = Ecto.UUID.cast!(id)
     # Serialize mutations of the same managed object across participating writers.
     Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
       "storage:object:" <> id
     ])
 
-    case Catalog.fetch(id, backend: backend) do
+    case Catalog.fetch(id, backend: backend, cleanup: cleanup) do
       {:ok, file} -> file
       {:error, reason} -> Repo.rollback(reason)
     end
@@ -1238,44 +1271,58 @@ defmodule GSMLG.Storage do
     if ContentType.image?(file.content_type), do: regenerate_variants(file)
   end
 
-  defp do_generate_variants(%StorageFile{} = file) do
+  defp do_generate_variants(ref, mode) do
     with_locked_file(
-      file.id,
+      ref.id,
       fn
         %StorageFile{status: "active"} = current, backend ->
-          generate_current_variants(current, backend)
+          if mode == :all or missing_variants?(current),
+            do: generate_current_variants(current, backend, mode)
 
         _file, _backend ->
           {:error, :not_active}
       end,
-      backend_id: file.backend_id
+      backend_id: ref.backend_id,
+      cleanup: mode == :missing
     )
   end
 
-  defp generate_current_variants(file, backend) do
-    ImageProcessor.with_original(file, backend, fn path ->
-      previous = file.variants || %{}
+  defp generate_current_variants(file, backend, mode) do
+    case ImageProcessor.with_original(file, backend, &render_variants(file, backend, &1, mode)) do
+      {:error, :image_decode_limit} when is_binary(file.checksum) ->
+        Catalog.save(%{file | variant_skip: @decode_policy <> file.checksum}, backend: backend)
 
-      variants =
-        Enum.reduce(variant_definitions(file.type), previous, fn {name, opts}, acc ->
-          name = to_string(name)
+      result ->
+        result
+    end
+  end
 
-          case store_variant(file, backend, path, name, opts, acc) do
-            {:ok, variant} ->
-              Map.put(acc, name, variant)
+  defp render_variants(file, backend, path, mode) do
+    previous = file.variants || %{}
 
-            {:error, _} ->
-              Logger.warning("Variant #{name} failed for file #{file.id}")
-              acc
-          end
-        end)
+    variants =
+      variant_definitions(file.type)
+      |> Enum.reject(fn {name, _} ->
+        mode == :missing and Map.has_key?(previous, to_string(name))
+      end)
+      |> Enum.reduce(previous, fn {name, opts}, acc ->
+        name = to_string(name)
 
-      if variants != previous do
-        file
-        |> StorageFile.variants_changeset(%{variants: variants})
-        |> Catalog.update(backend: backend)
-      end
-    end)
+        case store_variant(file, backend, path, name, opts, acc) do
+          {:ok, variant} ->
+            Map.put(acc, name, variant)
+
+          {:error, _} ->
+            Logger.warning("Variant #{name} failed for file #{file.id}")
+            acc
+        end
+      end)
+
+    if variants != previous do
+      %{file | variant_skip: nil}
+      |> StorageFile.variants_changeset(%{variants: variants})
+      |> Catalog.update(backend: backend)
+    end
   end
 
   defp store_variant(file, backend, path, name, opts, variants) do

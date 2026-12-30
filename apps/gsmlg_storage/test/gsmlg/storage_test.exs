@@ -110,20 +110,9 @@ defmodule GSMLG.StorageTest do
     end
   end
 
-  defmodule OrderedCatalogClient do
-    alias GSMLG.Storage.TestCatalogClient
-    defdelegate get_object(backend, key), to: TestCatalogClient
-    defdelegate put_object(backend, key, data, content_type), to: TestCatalogClient
-    defdelegate delete_object(backend, key), to: TestCatalogClient
-
-    def list_objects(backend) do
-      with {:ok, objects} <- TestCatalogClient.list_objects(backend),
-           do: {:ok, Enum.sort_by(objects, & &1.key)}
-    end
-  end
-
   defmodule StaleSnapshotCatalogClient do
     alias GSMLG.Storage.TestCatalogClient
+    defdelegate list_keys(backend, prefix, key, limit), to: TestCatalogClient
     defdelegate list_objects(backend), to: TestCatalogClient
     defdelegate put_object(backend, key, data, content_type), to: TestCatalogClient
     defdelegate delete_object(backend, key), to: TestCatalogClient
@@ -527,9 +516,6 @@ defmodule GSMLG.StorageTest do
   end
 
   test "cleanup reaches an expired intent after the first hundred healthy manifests" do
-    Application.put_env(:gsmlg_storage, :catalog_s3_client, OrderedCatalogClient)
-    on_exit(fn -> Application.put_env(:gsmlg_storage, :catalog_s3_client, TestCatalogClient) end)
-
     for n <- 1..100 do
       file = %StorageFile{id: ordered_id(n)}
 

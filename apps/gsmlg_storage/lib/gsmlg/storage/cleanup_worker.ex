@@ -5,7 +5,13 @@ defmodule GSMLG.Storage.CleanupWorker do
   require Logger
 
   alias GSMLG.Storage
-  alias GSMLG.Storage.{Catalog, ContentType}
+  alias GSMLG.Storage.{Catalog, S3Client}
+
+  @page_size 50
+  @pages 4
+  @recoveries 100
+  @variants 50
+  @pause 5_000
 
   def start_link(opts \\ []) do
     if Application.get_env(:gsmlg_storage, :cleanup_enabled, true) do
@@ -21,100 +27,140 @@ defmodule GSMLG.Storage.CleanupWorker do
       opts[:interval] || Application.get_env(:gsmlg_storage, :cleanup_interval, :timer.hours(1))
 
     Process.send_after(self(), :cleanup, interval)
-    {:ok, %{interval: interval, recovery_cursor: nil, variant_cursor: nil}}
+    {:ok, %{interval: interval, cursor: nil}}
   end
 
   @impl true
   def handle_info(:cleanup, state) do
-    next_state =
-      case scan(state) do
-        {:ok, next_state} -> next_state
-        {:error, _reason} -> state
+    {cursor, delay} =
+      case run_batch(state.cursor) do
+        {:ok, nil} -> {nil, state.interval}
+        {:ok, cursor} -> {cursor, min(@pause, state.interval)}
+        {:error, _reason, cursor} -> {cursor, state.interval}
       end
 
-    Process.send_after(self(), :cleanup, state.interval)
-    {:noreply, next_state}
+    Process.send_after(self(), :cleanup, delay)
+    {:noreply, %{state | cursor: cursor}}
   end
 
-  @doc "Scans durable S3 intents, including reservations with no committed Styx recovery job."
+  @doc "Run one bounded batch starting at the beginning of the catalog."
   def run_cleanup do
-    case scan(%{recovery_cursor: nil, variant_cursor: nil}) do
-      {:ok, _state} -> :ok
-      {:error, _reason} = error -> error
+    case run_batch(nil) do
+      {:ok, _cursor} -> :ok
+      {:error, reason, _cursor} -> {:error, reason}
     end
   end
 
-  defp scan(state) do
+  @doc "Resume a manual sweep with the returned cursor. A nil cursor marks the end."
+  def run_batch(cursor) do
+    case S3Client.capture_backend() do
+      {:ok, backend} -> scan(backend, resume(cursor, backend.id))
+      {:error, reason} -> failed(reason, cursor)
+    end
+  end
+
+  defp resume({id, ".gsmlg-storage/objects/" <> _ = key}, id) when byte_size(key) <= 1_024,
+    do: key
+
+  defp resume(_, _), do: nil
+
+  defp scan(backend, key) do
     now = DateTime.utc_now()
     retention = Application.get_env(:gsmlg_storage, :retention_window, 30 * 24 * 3600)
-    cutoff = DateTime.add(now, -retention, :second)
 
-    with {:ok, files} <- Catalog.list() do
-      recoverable =
-        Enum.filter(
-          files,
-          &(expired_processing_intent?(&1, now) or
-              (&1.status == "deleted" and DateTime.before?(&1.updated_at, cutoff)))
-        )
+    batch = %{
+      now: now,
+      cutoff: DateTime.add(now, -retention, :second),
+      key: key,
+      pages: 0,
+      scanned: 0,
+      failed: 0,
+      recoveries: 0,
+      variants: []
+    }
 
-      variants =
-        Enum.filter(
-          files,
-          &(&1.status == "active" and &1.variants == %{} and ContentType.image?(&1.content_type))
-        )
+    {result, batch} = pages(backend, batch)
+    Storage.regenerate_variant_batch(Enum.reverse(batch.variants))
 
-      {recovery_batch, recovery_cursor} =
-        batch(recoverable, Map.get(state, :recovery_cursor), 100)
+    counts =
+      batch
+      |> Map.take([:pages, :scanned, :failed, :recoveries])
+      |> Map.put(:variants, length(batch.variants))
 
-      {variant_batch, variant_cursor} = batch(variants, Map.get(state, :variant_cursor), 50)
+    :telemetry.execute([:gsmlg, :storage, :cleanup], counts, %{})
+    result
+  end
 
-      Enum.each(recovery_batch, fn file ->
+  defp pages(backend, batch) do
+    case Catalog.page(backend, batch.key, @page_size) do
+      {:ok, keys, more} ->
+        batch =
+          Enum.reduce_while(keys, %{batch | pages: batch.pages + 1}, fn key, acc ->
+            acc =
+              visit(Catalog.fetch_key(backend, key), %{acc | key: key, scanned: acc.scanned + 1})
+
+            if full?(acc), do: {:halt, acc}, else: {:cont, acc}
+          end)
+
         cond do
-          expired_processing_intent?(file, now) ->
-            Storage.recover_upload(file)
-
-          file.status == "deleted" and DateTime.before?(file.updated_at, cutoff) ->
-            Storage.purge(file)
-
-          true ->
-            :ok
+          not more and (keys == [] or List.last(keys) == batch.key) -> {{:ok, nil}, batch}
+          batch.pages == @pages or full?(batch) -> {{:ok, cursor(backend, batch.key)}, batch}
+          true -> pages(backend, batch)
         end
-      end)
 
-      Storage.regenerate_variant_batch(variant_batch)
-
-      {:ok, Map.merge(state, %{recovery_cursor: recovery_cursor, variant_cursor: variant_cursor})}
-    else
-      {:error, _reason} = error ->
-        Logger.warning("Storage cleanup could not read S3 manifests")
-        error
+      {:error, reason} ->
+        {failed(reason, cursor(backend, batch.key)), batch}
     end
   end
 
-  # Advance even after a failed recovery or variant attempt, so one
-  # persistent failure cannot consume every later tick's bounded batch.
-  defp batch(files, cursor, limit) do
-    sorted = Enum.sort_by(files, & &1.id)
+  defp full?(batch), do: batch.recoveries == @recoveries or length(batch.variants) == @variants
 
-    {before_cursor, after_cursor} =
-      Enum.split_while(sorted, &(not is_nil(cursor) and &1.id <= cursor))
+  defp cursor(_backend, nil), do: nil
+  defp cursor(backend, key), do: {backend.id, :binary.copy(key)}
 
-    selected = Enum.take(after_cursor ++ before_cursor, limit)
+  # A rejected or non-advancing marker cannot be retried indefinitely.
+  # Transient failures keep the last completed page, including earlier work this tick.
+  defp failed(reason, cursor) do
+    Logger.warning("Storage cleanup could not list S3 manifests")
 
-    next_cursor =
-      case List.last(selected) do
-        nil -> cursor
-        file -> file.id
-      end
-
-    {selected, next_cursor}
+    case reason do
+      :invalid_cleanup_page -> {:error, reason, nil}
+      %ExStorageServiceSdk.Error{http_status: 400} -> {:error, reason, nil}
+      _ -> {:error, reason, cursor}
+    end
   end
 
-  # Only processing reservations may expire; active objects remain durable.
-  defp expired_processing_intent?(%{status: "processing", metadata: metadata}, now) do
-    expiry = metadata["upload_expires_at"]
+  defp visit({:error, reason}, batch) when reason in [:not_found, :invalid_key], do: batch
+  defp visit({:error, _}, batch), do: %{batch | failed: batch.failed + 1}
 
-    case expiry && DateTime.from_iso8601(expiry) do
+  defp visit({:ok, file}, batch) do
+    cond do
+      expired_processing_intent?(file, batch.now) ->
+        recovered(Storage.recover_upload(file), batch)
+
+      file.status == "deleted" and DateTime.before?(file.updated_at, batch.cutoff) ->
+        recovered(Storage.purge_before(file, batch.cutoff), batch)
+
+      Storage.missing_variants?(file) ->
+        ref = %{id: :binary.copy(file.id), backend_id: file.backend_id}
+        %{batch | variants: [ref | batch.variants]}
+
+      true ->
+        batch
+    end
+  end
+
+  defp recovered(result, batch) do
+    failures = if match?({:error, _}, result), do: batch.failed + 1, else: batch.failed
+    %{batch | recoveries: batch.recoveries + 1, failed: failures}
+  end
+
+  defp expired_processing_intent?(
+         %{status: "processing", metadata: %{"upload_expires_at" => expiry}},
+         now
+       )
+       when is_binary(expiry) do
+    case DateTime.from_iso8601(expiry) do
       {:ok, expires_at, _} -> not DateTime.after?(expires_at, now)
       _ -> false
     end
