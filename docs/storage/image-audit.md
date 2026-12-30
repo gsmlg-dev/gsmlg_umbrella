@@ -38,6 +38,14 @@ restart at the last completed page and deduplicate partial findings by ref.
 Start over if the service expires the cursor or the backend changes. Scans
 are not point-in-time snapshots, so reconfirm findings before recovery.
 
+Keep each invocation's output in a separate private file. If the process died
+mid-line, discard that incomplete JSON line. Use the last complete `page` as
+the checkpoint and add only that page's cumulative counts to the final
+counts of the next invocation. Do not sum every page. If no page completed,
+restart that invocation with the same input cursor. Compare repeat findings
+by `ref` and keep one copy of identical observations. Recheck conflicting
+observations against the live manifest before drawing a conclusion.
+
 ## Interpreting results
 
 | Result | Meaning |
@@ -54,3 +62,51 @@ For missing or damaged originals, check object version history and independent
 backups. The scanner does not establish their availability. Validate candidate
 bytes against the saved checksum before planning a separate restore. Avoid
 regenerating thumbnails until the original has been verified.
+
+## Checking recovery candidates without a restore
+
+1. Match the report `ref` to the exact manifest key, then reread the manifest.
+   Confirm the identity, status, object key, size and trusted SHA-256. Stop
+   if the target changed or there is no trusted digest.
+2. For history checks, use a separate reader with `s3:ListBucketVersions`
+   and `s3:GetObjectVersion`. Follow listing pagination, filter by exact key
+   and exclude delete markers. Request a specific version ID and verify the
+   response identifies that version. Enabling versioning after an incident
+   cannot recover bytes that had already been overwritten.
+3. When no historical copy matches, locate an independent backup using its
+   own inventory. Stream either source in bounded chunks, counting bytes
+   and updating SHA-256. Accept only a complete read matching both manifest
+   values. Record the source version or backup snapshot and verification
+   result privately. An ETag or matching size alone is insufficient.
+4. Leave the object, manifest and variants untouched. A matching candidate
+   still requires a separate restore decision and a fresh target check.
+
+## Local acceptance drill
+
+From the umbrella root with dependencies installed, use a fresh test VM.
+The drill needs a writable temporary directory and a loopback listener. It
+does not need a database, external credentials or an existing bucket.
+
+```sh
+MIX_ENV=test mix run --no-start scripts/test/storage_image_recovery.exs
+```
+
+The script starts a disposable ESS instance at `127.0.0.1` on an ephemeral
+port. A setup identity creates a versioned bucket and six synthetic image
+manifests. The drill uses a separate read-only identity after setup. It
+removes the temporary data on test teardown.
+
+The checks cover three two-entry pages. Default screening misses a same-size
+overwrite that `--verify-all` detects. The full run has one each of
+`verified`, `risk`, `damaged`, `missing`, `unknown` and `skipped`. The script
+interrupts the scanner during page two, rejects the cursor in the wrong
+verification mode, then resumes from page one's checkpoint. Five emitted
+findings reduce to the same four unique findings as the uninterrupted scan.
+
+Only the previous version of the overwritten object matches its manifest.
+The missing object has no ESS history and matches a separate local backup
+fixture outside the ESS data tree. Both checks stream bytes. The script
+compares version listings before and after verification, and allows only GET
+and HEAD in the ESS router trace. The printed GET count includes listings.
+This drill tests byte integrity with synthetic data. It does not verify
+production backup availability, image decoding or a live restore.
