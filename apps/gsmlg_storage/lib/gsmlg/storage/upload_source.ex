@@ -12,7 +12,18 @@ defmodule GSMLG.Storage.UploadSource do
   end
 
   @chunk 65_536
-  @part_size 5 * 1024 * 1024
+  @min_part 5 * 1024 * 1024
+
+  # The embedded ESS removes two metadata keys per part and updates its
+  # listing index in a single Concord transaction (128 operations). Leave
+  # room for the index entries. Only the signing range grows, never a read.
+  @max_parts 40
+
+  @doc "Choose a 64 KiB aligned S3 part size for the supported upload range."
+  def part_size(size) when is_integer(size) and size >= 0 do
+    span = @max_parts * @chunk
+    max(@min_part, div(size + span - 1, span) * @chunk)
+  end
 
   def with_file(path, name, limit, fun) do
     with {:ok, %{type: :regular, size: size}} <- File.stat(path),
@@ -77,7 +88,12 @@ defmodule GSMLG.Storage.UploadSource do
   defp check_size(_, _), do: :ok
 
   defp scan(input, name, size) do
-    state = %{hash: :crypto.hash_init(:sha256), mime: ContentType.start_detection(), parts: []}
+    state = %{
+      hash: :crypto.hash_init(:sha256),
+      mime: ContentType.start_detection(),
+      parts: [],
+      part_size: part_size(size)
+    }
 
     with {:ok, state} <- scan_parts(input, 0, size, state),
          :ok <- check_end(input, size) do
@@ -93,7 +109,7 @@ defmodule GSMLG.Storage.UploadSource do
   end
 
   defp scan_parts(input, offset, left, state) do
-    count = min(left, @part_size)
+    count = min(left, state.part_size)
     # Content-MD5 is the S3 transport header. SHA-256 binds both the
     # signed request and the actual bytes independently of that header.
     hashes = {:crypto.hash_init(:sha256), :crypto.hash_init(:md5)}

@@ -22,15 +22,25 @@ and offsets per part. Reads are positional, so replacing the path cannot
 redirect an active transfer. The producer verifies each signed part again
 before yielding its final chunk and checks the end of the file.
 
-A file up to 5 MiB uses a streamed PUT. Larger transfers send sequential 5 MiB
-S3 parts, each produced in 64 KiB reads. On a transient error such as 503,
-the SDK can resend the same numbered part with the same upload ID. Each
-attempt reads the pinned source again and checks its original digest.
+A file up to 5 MiB uses a streamed PUT. Larger transfers send sequential
+S3 parts. The part size starts at 5 MiB and grows above 200 MiB so a file
+needs at most 40 parts. The 5 GiB limit uses 128 MiB parts. All reads
+remain bounded at 64 KiB, including on replay.
+
+This keeps multipart cleanup in the embedded ESS within Concord's
+128-operation transaction limit. On the pinned ESS version a 103-part
+upload reached publication and then returned HTTP 500 during part cleanup.
+A failed completion alone cannot prove an object is absent. Managed uploads
+retain the existing compensation and tombstone recovery path.
+
+On a transient error such as 503, the SDK can resend the same numbered
+part with the same upload ID. Each attempt reads the pinned source again
+and checks its original digest.
 Each part gets at most three attempts within the client timeout. Retrying
 never consumes the incoming stream twice. A terminal part failure or a
-completion error triggers a best-effort abort. Configure the bucket to expire incomplete multipart
-uploads after a node crash. For ordinary admin uploads only the short manifest
-publication step holds a database lock. Uploads with expired or changed intents
+completion error triggers a best-effort abort. Configure the bucket to expire
+incomplete multipart uploads after a node crash. For ordinary admin uploads
+only the short manifest publication step holds a database lock. Uploads with expired or changed intents
 cannot become active.
 
 Gao Knowledge retains its 32 MiB limit. Its disk-backed reader feeds the
@@ -136,7 +146,7 @@ unsigned 8- or 16-bit bands. Outputs are limited to 4,096 pixels per dimension.
 These checks affect derived images only. They do not remove the original.
 Keep a separate memory budget for native libvips allocations.
 
-## Transfer check
+## Historical transfer check with fixed 5 MiB parts
 
 A Linux loopback run used the locked S3 SDK and a streaming HTTP test server.
 Each row used a fresh BEAM with a sparse file containing a distinct marker
@@ -168,7 +178,7 @@ The default largest object is 32 MiB. Set `STORAGE_LARGE_MIB=512` or
 `STORAGE_LARGE_MIB=5120` only after provisioning enough **disk** for staged
 bytes, all multipart data and the assembled object.
 
-The default six tests passed on a loopback run with PostgreSQL 16.2,
+The earlier six-test suite passed on a loopback run with PostgreSQL 16.2,
 ESS and SDK 0.10.11, Concord 3.3.1 and Gaoxy 0.16.10. The isolated run used
 a 2 GiB Gaoxy capacity model and a temporary memory-backed test mount.
 The 5 MiB minus one byte, 5 MiB, 5 MiB plus one byte and 32 MiB round trips
@@ -176,3 +186,15 @@ took 761, 567, 664 and 3,549 ms respectively. Sampled whole-VM RSS including
 ESS and the client peaked at 141.5 MiB. The ESS and upload directory peaked
 at 106.3 MiB and was empty after teardown. The larger SDK measurements above
 use a different sink and do not measure a durable 5 GiB round trip.
+
+## Current transfer checks
+
+See [load test](upload-load.md) for concurrent writes, readback and recovery.
+For a source-only 5 GiB check on a filesystem that supports sparse files,
+run the following command. It reads the entire file twice and checks every
+part boundary, the chunk size and the overall digest. It does not write
+an S3 object.
+
+```sh
+STORAGE_UPLOAD_SCALE=1 mix test apps/gsmlg_storage/test/gsmlg/storage/upload_source_test.exs
+```

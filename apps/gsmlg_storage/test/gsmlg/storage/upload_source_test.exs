@@ -34,6 +34,60 @@ defmodule GSMLG.Storage.UploadSourceTest do
     end
   end
 
+  test "part planning respects both S3 and embedded ESS transaction limits through 5 GiB" do
+    assert UploadSource.part_size(40 * @part) == @part
+    assert UploadSource.part_size(40 * @part + 1) == @part + @chunk
+    assert UploadSource.part_size(5 * 1024 * 1024 * 1024) == 128 * 1024 * 1024
+
+    for size <- @part..(5 * 1024 * 1024 * 1024)//@chunk, delta <- [-1, 0, 1] do
+      bytes = size + delta
+      part = UploadSource.part_size(bytes)
+      assert part >= @part and rem(part, @chunk) == 0
+      assert div(bytes + part - 1, part) <= 40
+    end
+  end
+
+  if System.get_env("STORAGE_UPLOAD_SCALE") == "1" do
+    @tag timeout: 600_000
+    test "the full 5 GiB source is hashed and replayed in bounded chunks", %{tmp_dir: dir} do
+      size = 5 * 1024 * 1024 * 1024
+      path = Path.join(dir, "large.bin")
+      part_size = UploadSource.part_size(size)
+      sparse(path, size)
+
+      File.open!(path, [:read, :write, :binary], fn io ->
+        for n <- 0..39, do: :ok = :file.pwrite(io, n * part_size, <<n>>)
+      end)
+
+      assert :ok =
+               UploadSource.with_file(path, "large.bin", size, fn source ->
+                 assert length(source.parts) == 40
+
+                 {count, hash} =
+                   Enum.reduce(Enum.with_index(source.parts), {0, :crypto.hash_init(:sha256)}, fn
+                     {part, n}, {offset, hash} ->
+                       assert part.offset == offset
+                       assert part.size == part_size
+                       check_part(source, part, n, hash)
+                   end)
+
+                 assert count == size
+                 assert Base.encode16(:crypto.hash_final(hash), case: :lower) == source.checksum
+                 :ok
+               end)
+    end
+
+    defp check_part(source, part, n, hash) do
+      chunks = UploadSource.stream(source, part)
+
+      Enum.reduce(chunks, {part.offset, hash}, fn bytes, {pos, state} ->
+        assert byte_size(bytes) == @chunk
+        if pos == part.offset, do: assert(:binary.first(bytes) == n)
+        {pos + byte_size(bytes), :crypto.hash_update(state, bytes)}
+      end)
+    end
+  end
+
   test "a one-shot stream is bounded before enumeration, per chunk and at EOF" do
     forbidden = fn _ -> flunk("invalid stream reached the storage backend") end
     never = Stream.map([:first], fn _ -> flunk("oversized stream consumed") end)

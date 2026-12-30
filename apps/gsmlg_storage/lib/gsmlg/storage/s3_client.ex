@@ -248,7 +248,7 @@ defmodule GSMLG.Storage.S3Client do
          do: put_object(%{client: client, bucket: bucket}, key, data, content_type)
   end
 
-  @doc "Streams a file from a pinned descriptor in 64 KiB chunks, with 5 MiB S3 parts."
+  @doc "Streams a file from a pinned descriptor in 64 KiB chunks, with at most 40 S3 parts."
   def put_file(bucket, key, path, content_type) do
     limit = Application.get_env(:gsmlg_storage, :max_file_size, 5 * 1024 * 1024 * 1024)
 
