@@ -23,7 +23,8 @@ defmodule GSMLG.AdminWeb.BrowserAPI.ArtifactDownload do
            artifact_id,
            get_req_header(conn, "range"),
            start,
-           &chunk/2
+           &chunk/2,
+           resume: true
          ) do
       {:ok, sent} -> sent
       {:interrupted, :closed, sent} -> halt(sent)
@@ -34,6 +35,12 @@ defmodule GSMLG.AdminWeb.BrowserAPI.ArtifactDownload do
   end
 
   defp start_response(conn, status, 0), do: send_resp(conn, status, "")
+
+  defp start_response(%{adapter: {Gaoxy.PlugAdapter, _}} = conn, status, _length) do
+    # Keep the socket write idle deadline for stalled clients.
+    conn |> Gaoxy.HTTP.put_stream_timeout(:infinity) |> send_chunked(status)
+  end
+
   defp start_response(conn, status, _length), do: send_chunked(conn, status)
 
   defp download_error(conn, error, :api), do: Response.from_browser(conn, error)

@@ -509,7 +509,9 @@ defmodule GSMLG.Browser do
   @doc """
   Streams one authorized download. The sink starts only after validating the
   requested range and upstream headers. A failure after that interrupts the
-  response and must never start a second download.
+  response and must never start a second download. Set `resume: true` only
+  for bounded sink state to allow conditional range recovery after a
+  storage connection closes.
   """
   @spec stream_artifact(
           map(),
@@ -520,21 +522,31 @@ defmodule GSMLG.Browser do
         ) ::
           result(acc) | {:invalid_range, map()} | {:interrupted, :closed | :storage_failed, acc}
         when acc: term()
-  def stream_artifact(actor, artifact_id, headers, start, write) do
+  @spec stream_artifact(
+          map(),
+          Ecto.UUID.t(),
+          [binary()],
+          (map(), 200 | 206, non_neg_integer(), binary() | nil -> acc),
+          (acc, binary() -> {:ok, acc} | {:error, term()}),
+          keyword()
+        ) ::
+          result(acc) | {:invalid_range, map()} | {:interrupted, :closed | :storage_failed, acc}
+        when acc: term()
+  def stream_artifact(actor, artifact_id, headers, start, write, opts \\ []) do
     with {:ok, artifact} <- open_artifact(actor, artifact_id) do
       metadata = Map.delete(artifact, :source)
       start_sink = fn status, length, range -> start.(metadata, status, length, range) end
 
       case GSMLG.Storage.ByteRange.parse(headers, artifact.size) do
         :invalid -> {:invalid_range, metadata}
-        :full -> stream_content(artifact, :full, start_sink, write)
-        {:ok, range} -> stream_content(artifact, range, start_sink, write)
+        :full -> stream_content(artifact, :full, start_sink, write, opts)
+        {:ok, range} -> stream_content(artifact, range, start_sink, write, opts)
       end
     end
   end
 
-  defp stream_content(artifact, range, start, write) do
-    case ArtifactContent.stream(artifact, range, start, write) do
+  defp stream_content(artifact, range, start, write, opts) do
+    case ArtifactContent.stream(artifact, range, start, write, opts) do
       {:ok, _} = ok -> ok
       {:interrupted, :closed, sink} -> {:interrupted, :closed, sink}
       {:interrupted, _, sink} -> {:interrupted, :storage_failed, sink}

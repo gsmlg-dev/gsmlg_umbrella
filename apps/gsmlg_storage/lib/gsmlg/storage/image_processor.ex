@@ -54,7 +54,9 @@ defmodule GSMLG.Storage.ImageProcessor do
                do: {:ok, :crypto.hash_update(hash, bytes)}
         end
 
-        case S3Client.stream_object(backend, file.s3_key, file.size, :full, start, write) do
+        case S3Client.stream_object(backend, file.s3_key, file.size, :full, start, write,
+               resume: true
+             ) do
           {:ok, hash} ->
             digest = Base.encode16(:crypto.hash_final(hash), case: :lower)
             if file.checksum in [nil, digest], do: :ok, else: {:error, :image_integrity_failed}

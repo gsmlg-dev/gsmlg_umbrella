@@ -7,17 +7,19 @@ defmodule GSMLG.Browser.ArtifactContent do
 
   # The caller has already selected a verified artifact belonging to the actor.
   # Keep the manifest and GET on one backend even if configuration changes.
-  def stream(%{source: {:storage, id}, size: size, sha256: digest}, range, start, write) do
+  def stream(artifact, range, start, write, opts \\ [])
+
+  def stream(%{source: {:storage, id}, size: size, sha256: digest}, range, start, write, opts) do
     with {:ok, backend} <- S3Client.capture_backend(),
          {:ok, %{status: "active", size: ^size, checksum: ^digest} = file} <-
            Catalog.fetch(id, backend: backend) do
-      S3Client.stream_object(backend, file.s3_key, size, range, start, write)
+      S3Client.stream_object(backend, file.s3_key, size, range, start, write, opts)
     else
       _ -> {:error, :storage_failed}
     end
   end
 
-  def stream(%{source: {:inline, bytes}, size: size}, range, start, write)
+  def stream(%{source: {:inline, bytes}, size: size}, range, start, write, _opts)
       when byte_size(bytes) == size do
     {first, last, sink} =
       case range do
@@ -39,5 +41,5 @@ defmodule GSMLG.Browser.ArtifactContent do
     end)
   end
 
-  def stream(_invalid, _range, _start, _write), do: {:error, :storage_failed}
+  def stream(_invalid, _range, _start, _write, _opts), do: {:error, :storage_failed}
 end

@@ -396,45 +396,71 @@ defmodule GSMLG.Storage.S3Client do
          do: read_object(client, bucket, key, %{"Range" => "bytes=#{first}-#{last}"})
   end
 
+  @stream_options [timeout: :infinity, read_idle_timeout: 60_000]
+  @resume_delays [150, 500]
+
   @doc """
   Streams one object or inclusive byte range against its manifest size.
 
-  Starts the sink only after validating S3's response. The sink receives the
-  status, length and optional Content-Range. Each write must finish before the
-  next chunk is acknowledged. An interrupted stream cannot be retried here.
+  Starts the sink once, after validating S3's response. Each write must
+  finish before the next chunk is acknowledged. Set `resume: true` for
+  sinks with bounded state. After a transport disconnect, up to two
+  conditional range requests can continue at the last acknowledged byte.
   """
-  def stream_object(%{client: client, bucket: bucket}, key, size, range, start, write) do
-    {input, status, length, content_range} = stream_request(size, range)
-    opts = [timeout: :infinity, read_idle_timeout: 60_000]
+  def stream_object(backend, key, size, range, start, write, opts \\ []) do
+    # The SDK discards its reducer state on errors. Keep only the most recent
+    # acknowledged sink and offset, private to the process running the sink.
+    checkpoint = if opts[:resume], do: :ets.new(__MODULE__, [:private, :set])
 
-    with {:ok, response} <-
-           ExStorageServiceSdk.get_object_stream(client, bucket, key, input, opts),
-         {:ok, sink} <-
-           start_sink(client.transport, response, status, length, content_range, start) do
-      reducer = fn bytes, {acc, left} -> write_chunk(bytes, acc, left, write) end
+    try do
+      request = stream_request(size, range)
+      stream = %{backend: backend, key: key, size: size, checkpoint: checkpoint, write: write}
 
-      case client.transport.consume(response, {sink, length}, reducer, timeout: 60_000) do
-        {:ok, {acc, 0}, _} -> {:ok, acc}
-        {:ok, {acc, _}, _} -> {:interrupted, :short_body, acc}
-        {:error, %Error{code: :sink_closed}} -> {:interrupted, :closed, sink}
-        {:error, reason} -> {:interrupted, reason, sink}
+      with {:ok, response, sink, etag} <- open_stream(stream, request, nil, start) do
+        consume_stream(stream, request, response, sink, etag, @resume_delays)
       end
+    after
+      if checkpoint, do: :ets.delete(checkpoint)
     end
   end
 
-  defp stream_request(size, :full), do: {%{}, 200, size, nil}
+  defp stream_request(size, :full),
+    do: %{input: %{}, status: 200, length: size, last: size - 1, content_range: nil}
 
   defp stream_request(size, {first, last}) when first >= 0 and first <= last and last < size do
-    {%{"Range" => "bytes=#{first}-#{last}"}, 206, last - first + 1,
-     "bytes #{first}-#{last}/#{size}"}
+    %{
+      input: %{"Range" => "bytes=#{first}-#{last}"},
+      status: 206,
+      length: last - first + 1,
+      last: last,
+      content_range: "bytes #{first}-#{last}/#{size}"
+    }
+  end
+
+  defp open_stream(%{backend: %{client: client, bucket: bucket}, key: key}, request, etag, start) do
+    {input, opts} =
+      if etag do
+        {Map.put(request.input, "IfMatch", etag),
+         [max_attempts: 1, skip_region_correction: true] ++ @stream_options}
+      else
+        {request.input, @stream_options}
+      end
+
+    with {:ok, response} <-
+           ExStorageServiceSdk.get_object_stream(client, bucket, key, input, opts) do
+      start_sink(client.transport, response, request, etag, start)
+    end
   end
 
   # Until consume/4 takes ownership we must close on both rejection and exceptions.
-  defp start_sink(transport, response, status, length, content_range, start) do
+  defp start_sink(transport, response, request, expected_etag, start) do
     with {:ok, headers} <- ExStorageServiceSdk.S3.Decoder.decode_headers("GetObject", response),
-         true <- response.status == status and headers["ContentRange"] == content_range,
-         true <- headers["ContentLength"] in [nil, length] do
-      {:ok, start.(status, length, content_range)}
+         true <-
+           response.status == request.status and headers["ContentRange"] == request.content_range,
+         true <- headers["ContentLength"] in [nil, request.length],
+         etag <- resume_etag(response, request),
+         true <- is_nil(expected_etag) or etag == expected_etag do
+      {:ok, response, start.(request.status, request.length, request.content_range), etag}
     else
       _ ->
         transport.close(response)
@@ -445,6 +471,75 @@ defmodule GSMLG.Storage.S3Client do
       transport.close(response)
       :erlang.raise(kind, reason, __STACKTRACE__)
   end
+
+  defp resume_etag(response, request) do
+    headers =
+      Enum.group_by(response.headers, fn {name, _} -> String.downcase(name) end, &elem(&1, 1))
+
+    with [etag] <- headers["etag"],
+         true <- String.match?(etag, ~r/\A"[A-Za-z0-9.:_=-]{1,256}"\z/),
+         true <- headers["content-length"] == [Integer.to_string(request.length)],
+         true <- Map.get(headers, "content-range", []) == List.wrap(request.content_range) do
+      etag
+    else
+      _ -> nil
+    end
+  end
+
+  defp consume_stream(stream, request, response, sink, etag, delays) do
+    transport = stream.backend.client.transport
+
+    reducer = fn bytes, {acc, left} ->
+      with {:ok, updated} <- write_chunk(bytes, acc, left, stream.write) do
+        if stream.checkpoint, do: :ets.insert(stream.checkpoint, {:progress, updated})
+        {:ok, updated}
+      end
+    end
+
+    case transport.consume(response, {sink, request.length}, reducer, timeout: 60_000) do
+      {:ok, {acc, 0}, _} ->
+        {:ok, acc}
+
+      {:ok, {acc, _}, _} ->
+        {:interrupted, :short_body, acc}
+
+      {:error, reason} ->
+        latest = progress(stream.checkpoint, {sink, request.length})
+        interrupted(stream, request, reason, latest, etag, delays)
+    end
+  end
+
+  defp progress(nil, initial), do: initial
+  defp progress(table, initial), do: :ets.lookup_element(table, :progress, 2, initial)
+
+  defp interrupted(
+         stream,
+         request,
+         %Error{category: :transport, code: :closed},
+         {acc, left},
+         etag,
+         [delay | rest]
+       )
+       when is_binary(etag) and left > 0 and left < request.length do
+    first = request.last - left + 1
+    remaining = stream_request(stream.size, {first, request.last})
+    # Spread reconnects after a burst of simultaneous disconnects.
+    wait = delay + :rand.uniform(delay)
+    :telemetry.execute([:gsmlg, :storage, :read_resume], %{count: 1, delay_ms: wait}, %{})
+    Process.sleep(wait)
+
+    with {:ok, response, ^acc, ^etag} <-
+           open_stream(stream, remaining, etag, fn _, _, _ -> acc end) do
+      consume_stream(stream, remaining, response, acc, etag, rest)
+    else
+      {:error, reason} -> {:interrupted, reason, acc}
+    end
+  end
+
+  defp interrupted(_, _, %Error{code: :sink_closed}, {acc, _}, _, _),
+    do: {:interrupted, :closed, acc}
+
+  defp interrupted(_, _, reason, {acc, _}, _, _), do: {:interrupted, reason, acc}
 
   defp write_chunk(bytes, acc, left, write) when byte_size(bytes) <= left do
     case write.(acc, bytes) do

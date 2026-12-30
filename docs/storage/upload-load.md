@@ -19,7 +19,29 @@ export PLUG_TMPDIR="$TMPDIR"
 STORAGE_LOAD=1 mix run --no-start scripts/test/storage_uploads.exs
 ```
 
-## Loopback results
+## Conditional read recovery
+
+Set `STORAGE_LOAD=1 STORAGE_READERS=4` to run four 32 MiB writers followed
+by four concurrent signed readers. A closed upstream connection can trigger
+up to two conditional GETs per reader. Count
+`[:gsmlg, :storage, :read_resume]` events to distinguish an uninterrupted
+read from a recovered one. The event reports `count` and `delay_ms`.
+Each reader must finish with the original digest. A separate test checks
+that ESS returns 206 for a matching ETag and 412 for the same condition
+after a same-length replacement.
+
+On the isolated one-scheduler VM described below, three consecutive runs
+verified all 12 objects with eight conditional GETs. A fourth run stopped
+during publication with `:outcome_indeterminate`. The writer did not
+replay the ambiguous operation. Gaoxy 0.16.10 has a 50 ms admission
+deadline, so a long scheduler stall can still interrupt a request.
+
+With two schedulers, all eight checks passed in 16.5 s. The four-writer
+run published at 31.44 MiB/s with p50 of 3,971 ms and p95 of 4,070 ms.
+All four reads matched, the six excess writers were rejected, and teardown
+left the test mount empty. Peak sampled RSS was 166.4 MiB for this run.
+
+## Earlier loopback results
 
 The isolated Linux run used precompiled project modules, PostgreSQL 16.2
 with a two-connection pool, ESS and SDK 0.10.11, Concord 3.3.1 and Gaoxy
@@ -50,8 +72,7 @@ With this setting, the isolated four-writer, four-reader test passed
 three consecutive runs with two BEAM schedulers. Publication throughput
 ranged from 32.95 to 38.96 MiB/s. With one scheduler, two of three
 isolated trials passed and one still hit the admission deadline.
-Use `STORAGE_READERS=4` to repeat this stress check. A closed response
-fails the check even when the upload succeeded.
+These measurements predate conditional read recovery.
 
 The 512 MiB run selected only the single-file test. All 40 parts reached
 ESS, with a part size of 13,434,880 bytes and a shorter last part. The
@@ -96,6 +117,13 @@ read and verified all 40 parts at 128 MiB per part, in 64 KiB chunks.
 
 ## Larger files and simultaneous reads
 
+The [Storage acceptance workflow](../../.github/workflows/storage-acceptance.yml)
+runs the 5 GiB non-sparse case on a disk-backed GitHub runner. Start it
+from Actions using **Run workflow**. It also runs when its workflow file
+changes on main. The job checks disk space, the test result, transfer size,
+part size and cleanup. The `storage` log lines report elapsed time and
+sampled resource peaks.
+
 Use a fresh VM and a dedicated disk with room for the staged input, all
 parts, the assembled object, other test data and the free-space floor.
 For 5 GiB provision at least 20 GiB free and verify the filesystem quota
@@ -125,7 +153,8 @@ The concurrent writers always use lazy streams.
 
 `STORAGE_READERS` controls the separate readback phase after all four
 uploads finish. The default is one. Set it to 2, 3 or 4 to exercise
-concurrent GETs. The script fails if a read is interrupted or mismatched.
+concurrent GETs. The script fails if a read cannot recover or the digest
+does not match.
 
 ## Multipart completion regression
 

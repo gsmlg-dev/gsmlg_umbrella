@@ -160,7 +160,7 @@ defmodule GSMLG.Storage.ImageAudit do
     start = fn _, _, _ -> :crypto.hash_init(:sha256) end
     write = fn hash, bytes -> {:ok, :crypto.hash_update(hash, bytes)} end
 
-    case S3Client.stream_object(backend, file.s3_key, size, :full, start, write) do
+    case S3Client.stream_object(backend, file.s3_key, size, :full, start, write, resume: true) do
       {:ok, hash} ->
         digest = :crypto.hash_final(hash) |> Base.encode16(case: :lower)
 

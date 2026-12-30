@@ -36,8 +36,17 @@ normalized range. Invalid ranges return 416 before the data GET. A matching
 
 The S3 endpoint must honor byte ranges with 206 and the matching
 `Content-Range`. A mismatched range or manifest length returns 502 before
-download starts. If the upstream fails mid-transfer, the connection ends
-without a second response. Clients can resume with a new range request.
+download starts.
+
+After a mid-body upstream disconnect, public downloads and Browser artifact
+downloads can resume at the first byte the sink has yet to accept. This
+requires a single strong S3 ETag, an exact length and progress on the
+current request. Up to two signed GETs can fetch the remainder of the
+original range on the same backend. Each sends `If-Match` and requires 206,
+the same ETag, the exact remaining length and a matching `Content-Range`.
+The downstream response starts only once. A failed precondition, invalid
+response, downstream write failure or exhausted retry budget ends the
+transfer. Clients can issue a new range request.
 
 ## Managed identities and cleanup
 

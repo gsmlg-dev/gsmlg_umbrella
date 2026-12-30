@@ -418,7 +418,7 @@ defmodule GSMLG.GaoKnowledge.DisasterRecovery do
     Map.new(objects, fn %{key: key, size: size} ->
       start = fn 200, ^size, nil -> :crypto.hash_init(:sha256) end
       write = fn sha, bytes -> {:ok, :crypto.hash_update(sha, bytes)} end
-      {:ok, state} = S3Client.stream_object(backend, key, size, :full, start, write)
+      {:ok, state} = S3Client.stream_object(backend, key, size, :full, start, write, resume: true)
       {key, [size, Base.encode16(:crypto.hash_final(state), case: :lower)]}
     end)
   end

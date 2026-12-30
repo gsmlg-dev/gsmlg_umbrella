@@ -117,6 +117,28 @@ defmodule GSMLG.Storage.UploadAcceptance do
     end
   end
 
+  test "signed range reads are pinned to the original object", %{backend: backend} do
+    %{client: client, bucket: bucket} = backend
+    key = "conditional-#{Ecto.UUID.generate()}"
+    assert {:ok, _} = S3.put_object(client, bucket, key, "abcdef")
+
+    try do
+      assert {:ok, %{etag: etag}} = S3Client.head_object(backend, key)
+      assert is_binary(etag)
+      input = %{"Range" => "bytes=2-5", "IfMatch" => etag}
+
+      assert {:ok, %{status: 206, body: "cdef", headers: headers}} =
+               S3.get_object(client, bucket, key, input)
+
+      assert {"etag", etag} in headers
+      assert {"content-range", "bytes 2-5/6"} in headers
+      assert {:ok, _} = S3.put_object(client, bucket, key, "ghijkl")
+      assert {:error, %{http_status: 412}} = S3.get_object(client, bucket, key, input)
+    after
+      assert {:ok, _} = S3.delete_object(client, bucket, key)
+    end
+  end
+
   test "oversize stream is never pulled", ctx do
     {:ok, before} = S3Client.list_objects(ctx.backend)
     size = Storage.max_file_size() + 1
@@ -382,7 +404,10 @@ defmodule GSMLG.Storage.UploadAcceptance do
 
     start = fn 200, ^size, nil -> :crypto.hash_init(:sha256) end
     write = fn hash, bytes -> {:ok, :crypto.hash_update(hash, bytes)} end
-    assert {:ok, hash} = S3Client.stream_object(backend, key, size, :full, start, write)
+
+    assert {:ok, hash} =
+             S3Client.stream_object(backend, key, size, :full, start, write, resume: true)
+
     assert hex(hash) == digest
     :ok
   end

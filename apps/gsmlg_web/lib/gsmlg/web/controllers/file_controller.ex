@@ -80,7 +80,9 @@ defmodule GSMLG.Web.FileController do
               |> send_chunked(status)
             end
 
-            S3Client.stream_object(backend, s3_key, total_size, range, start, &chunk/2)
+            S3Client.stream_object(backend, s3_key, total_size, range, start, &chunk/2,
+              resume: true
+            )
             |> finish_download(conn)
         end
     end
