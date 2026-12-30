@@ -286,6 +286,16 @@ defmodule GSMLG.Storage.S3Client do
       return_response: true
     ]
 
+    # UploadPart replaces one numbered part in the same upload. Its source
+    # re-reads a fixed range and checks the original digest on every attempt.
+    # A one-shot producer has already been spooled before this point.
+    opts =
+      if operation == "UploadPart" do
+        Keyword.merge(opts, replayable: true, max_attempts: 3, overall_timeout: client.timeout)
+      else
+        opts
+      end
+
     with {:ok, result, response} <-
            ExStorageServiceSdk.call(
              client,

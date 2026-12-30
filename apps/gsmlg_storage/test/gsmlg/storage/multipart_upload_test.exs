@@ -45,13 +45,16 @@ defmodule GSMLG.Storage.MultipartUploadTest do
       """)
     end
 
-    defp respond(%{method: "PUT", query_params: %{"partNumber" => _}} = conn, body, options) do
-      case options[:etag] do
-        :missing -> send_resp(conn, 200, "")
-        :empty -> conn |> put_resp_header("etag", "") |> send_resp(200, "")
-        {:value, value} -> conn |> put_resp_header("etag", value) |> send_resp(200, "")
-        _ -> conn |> put_resp_header("etag", etag(body)) |> send_resp(200, "")
+    defp respond(%{method: "PUT", query_params: %{"partNumber" => "2"}} = conn, body, options) do
+      if :atomics.add_get(options[:part_calls], 1, 1) <= options[:unavailable] do
+        xml(conn, 503, "<Error><Code>ServiceUnavailable</Code></Error>")
+      else
+        part_response(conn, body, options)
       end
+    end
+
+    defp respond(%{method: "PUT", query_params: %{"partNumber" => _}} = conn, body, options) do
+      part_response(conn, body, options)
     end
 
     defp respond(%{method: "POST", query_params: %{"uploadId" => _}} = conn, body, options) do
@@ -97,6 +100,15 @@ defmodule GSMLG.Storage.MultipartUploadTest do
 
     defp respond(%{method: "DELETE"} = conn, _, _), do: send_resp(conn, 204, "")
 
+    defp part_response(conn, body, options) do
+      case options[:etag] do
+        :missing -> send_resp(conn, 200, "")
+        :empty -> conn |> put_resp_header("etag", "") |> send_resp(200, "")
+        {:value, value} -> conn |> put_resp_header("etag", value) |> send_resp(200, "")
+        _ -> conn |> put_resp_header("etag", etag(body)) |> send_resp(200, "")
+      end
+    end
+
     defp read_all(conn, chunks) do
       case read_body(conn, length: 1_048_576) do
         {:more, chunk, conn} -> read_all(conn, [chunk | chunks])
@@ -139,7 +151,12 @@ defmodule GSMLG.Storage.MultipartUploadTest do
 
     options =
       Keyword.merge(
-        [test_pid: self(), complete: complete],
+        [
+          test_pid: self(),
+          complete: complete,
+          part_calls: :atomics.new(1, []),
+          unavailable: context[:unavailable] || 0
+        ],
         context
         |> Map.take([:initiate, :etag, :fail_complete, :complete_response])
         |> Map.to_list()
@@ -188,6 +205,39 @@ defmodule GSMLG.Storage.MultipartUploadTest do
     assert first == ctx.first
     assert second == ctx.second
     assert_received {:s3_request, "POST", %{"uploadId" => _}, _, _}
+  end
+
+  @tag unavailable: 1
+  test "a transient 503 replays just the failed part from the stage", ctx do
+    stream = File.stream!(ctx.path, 65_536) |> Stream.each(fn _ -> send(self(), :chunk) end)
+    source = {:stream, "check.pdf", byte_size(ctx.content), stream}
+    assert {:ok, %{status: "active"}} = Storage.upload(source, "admin", "attachment")
+    for _ <- 1..ceil(byte_size(ctx.content) / 65_536), do: assert_received(:chunk)
+    refute_received :chunk
+    assert_received {:s3_request, "PUT", %{"partNumber" => "1"}, _, _}
+
+    for _ <- 1..2 do
+      assert_received {:s3_request, "PUT", %{"partNumber" => "2", "uploadId" => "test-upload-id"},
+                       bytes, [_]}
+
+      assert bytes == ctx.second
+    end
+
+    refute_received {:s3_request, "PUT", _, _, _}
+    assert_received {:s3_request, "POST", %{"uploadId" => "test-upload-id"}, _, _}
+    refute_received {:s3_request, "DELETE", _, _, _}
+  end
+
+  @tag unavailable: 10
+  test "persistent 503 stops at three attempts, aborts and leaves no active manifest", ctx do
+    assert {:error, %ExStorageServiceSdk.Error{http_status: 503, attempt: 3}} =
+             Storage.upload(ctx.path, "admin", "attachment")
+
+    for _ <- 1..3, do: assert_received({:s3_request, "PUT", %{"partNumber" => "2"}, _, _})
+    refute_received {:s3_request, "PUT", %{"partNumber" => "2"}, _, _}
+    assert_received {:s3_request, "DELETE", %{"uploadId" => "test-upload-id"}, _, _}
+    refute_received {:s3_request, "POST", %{"uploadId" => _}, _, _}
+    assert TestCatalogClient.count(status: "active") == 0
   end
 
   @tag etag: :missing

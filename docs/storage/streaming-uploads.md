@@ -23,8 +23,12 @@ redirect an active transfer. The producer verifies each signed part again
 before yielding its final chunk and checks the end of the file.
 
 A file up to 5 MiB uses a streamed PUT. Larger transfers send sequential 5 MiB
-S3 parts, each produced in 64 KiB reads. Failed parts and completion errors
-trigger a best-effort abort. Configure the bucket to expire incomplete multipart
+S3 parts, each produced in 64 KiB reads. On a transient error such as 503,
+the SDK can resend the same numbered part with the same upload ID. Each
+attempt reads the pinned source again and checks its original digest.
+Each part gets at most three attempts within the client timeout. Retrying
+never consumes the incoming stream twice. A terminal part failure or a
+completion error triggers a best-effort abort. Configure the bucket to expire incomplete multipart
 uploads after a node crash. For ordinary admin uploads only the short manifest
 publication step holds a database lock. Uploads with expired or changed intents
 cannot become active.
