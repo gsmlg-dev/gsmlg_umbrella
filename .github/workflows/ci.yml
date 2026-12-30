@@ -191,8 +191,8 @@ jobs:
           key: ${{ runner.os }}-dialyzer-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-${{ hashFiles('mix.lock', 'ess-source.lock') }}
           restore-keys: ${{ runner.os }}-dialyzer-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-
 
-      - name: Run Dialyzer
-        # Note: Dialyzer warnings are pre-existing in the codebase.
-        # Making this non-blocking until they are addressed.
-        continue-on-error: true
-        run: mix dialyzer
+      - name: Test Dialyzer regression checks
+        run: elixir scripts/test/dialyzer_check_test.exs
+
+      - name: Reject new Dialyzer warnings
+        run: elixir scripts/check_dialyzer.exs

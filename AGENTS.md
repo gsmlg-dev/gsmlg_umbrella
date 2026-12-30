@@ -28,6 +28,7 @@ mix compile --warnings-as-errors
 # Linting
 mix format --check-formatted
 mix credo --strict
+elixir scripts/check_dialyzer.exs
 
 # Database
 mix ecto.create && mix ecto.migrate
@@ -71,7 +72,7 @@ Uses [devenv](https://devenv.sh/) (Nix-based). `devenv shell` automatically:
 
 ## CI
 
-GitHub Actions runs on every push: `compile --warnings-as-errors`, `format --check-formatted`, `credo --strict`, and `dialyzer` (non-blocking). Tests run on pushes to main/develop and PRs to main. CI uses Elixir 1.18.4 + OTP 28, Node.js 26 LTS/npm, PostgreSQL 16. Node selection follows the root `.node-version`; `package.json` declares Node.js >= 24.
+GitHub Actions runs `mix compile --warnings-as-errors`, `mix format --check-formatted`, `mix credo --strict`, the [Dialyzer regression check](docs/reference/dialyzer.md) and tests on pushes to main/develop and PRs to main. New Dialyzer warnings and incomplete analysis fail CI. CI uses Elixir 1.18.4 + OTP 28, Node.js 26 LTS/npm and PostgreSQL 16. Node selection follows the root `.node-version`. The root `package.json` declares Node.js >= 24.
 
 The project requires Elixir >= 1.18.0 and OTP >= 28.0. Development uses the locked Nix Elixir 1.18.6 package. CI and Docker builders use Elixir 1.18.4, whose regular and Alpine images support both amd64 and arm64.
 
