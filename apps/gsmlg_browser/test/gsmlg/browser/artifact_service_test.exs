@@ -54,6 +54,12 @@ defmodule GSMLG.Browser.ArtifactServiceTest do
       do: {:ok, binary_part("stored-content", first, last - first + 1)}
   end
 
+  defmodule ControlledStorage do
+    def prepare_upload(_, _, _, _), do: {:error, :upload_capacity}
+    def finalize_upload(id, _opts), do: Process.get(:finalize_upload).(id)
+    defdelegate reject_upload(id), to: FakeStorage
+  end
+
   setup do
     actor = actor_fixture()
     node = node_fixture()
@@ -229,6 +235,109 @@ defmodule GSMLG.Browser.ArtifactServiceTest do
     assert_received {:storage_rejected, _reservation}
     refute_received :acked
     refute_received {:storage_finalized, _, _}
+  end
+
+  test "temporary failures allow a fresh signed reservation without reviving old handles", ctx do
+    content = "body"
+    manifest = manifest(ctx, content, "download", "text/plain", "file.txt", "signed_upload")
+    opts = [storage: FakeStorage, upload_base_url: "https://admin.example.test"]
+    agent = ctx.node.commander_id
+
+    assert {:error, :upload_capacity} =
+             ArtifactService.prepare_upload(
+               agent,
+               manifest,
+               Keyword.put(opts, :storage, ControlledStorage)
+             )
+
+    refute Repo.get(Artifact, manifest.artifact_id)
+
+    for reason <- [:upload_capacity, :upload_busy, :upload_unavailable, :upload_expired] do
+      {:ok, artifact, target} = ArtifactService.prepare_upload(agent, manifest, opts)
+
+      {:ok, handle} =
+        ArtifactService.begin_upload(artifact.id, target.token, target.headers,
+          storage: ControlledStorage
+        )
+
+      assert {:error, :upload_busy} = ArtifactService.prepare_upload(agent, manifest, opts)
+      Process.put(:finalize_upload, fn _id -> {:error, reason} end)
+
+      assert {:error, ^reason} = ArtifactService.finish_upload(handle)
+      assert %Artifact{status: "pending", storage_ref: nil} = Repo.get!(Artifact, artifact.id)
+      ref = handle.reservation_id
+      assert_received {:storage_rejected, ^ref}
+      assert {:ok, next, retry} = ArtifactService.prepare_upload(agent, manifest, opts)
+      refute target.token == retry.token
+      refute ref == next.storage_ref
+
+      assert {:error, :invalid_upload_token} =
+               ArtifactService.begin_upload(artifact.id, target.token, target.headers, opts)
+
+      assert {:error, :stale_upload_generation} = ArtifactService.finish_upload(handle)
+      assert :ok = ArtifactService.abort_upload(handle)
+
+      assert {:ok, new_handle} =
+               ArtifactService.begin_upload(next.id, retry.token, retry.headers, opts)
+
+      assert :ok = ArtifactService.abort_upload(new_handle)
+    end
+  end
+
+  test "a late or duplicate finish cannot delete a valid object", ctx do
+    manifest = manifest(ctx, "x", "download", "text/plain", "file.txt", "signed_upload")
+    opts = [storage: FakeStorage, upload_base_url: "https://admin.example.test"]
+
+    {:ok, artifact, target} =
+      ArtifactService.prepare_upload(ctx.node.commander_id, manifest, opts)
+
+    {:ok, handle} =
+      ArtifactService.begin_upload(artifact.id, target.token, target.headers,
+        storage: ControlledStorage
+      )
+
+    Process.put(:finalize_upload, fn id ->
+      assert {:error, :stale_upload_generation} = ArtifactService.finish_upload(handle)
+      {:ok, %{id: id}}
+    end)
+
+    assert {:ok, %Artifact{status: "verified"}} =
+             ArtifactService.finish_upload(handle, ack: fn _, _ -> :ok end)
+
+    assert {:error, :stale_upload_generation} = ArtifactService.finish_upload(handle)
+    assert :ok = ArtifactService.abort_upload(handle)
+
+    assert {:error, :invalid_artifact_state} =
+             ArtifactService.prepare_upload(ctx.node.commander_id, manifest, opts)
+
+    refute_received {:storage_rejected, _}
+  end
+
+  test "expiry during transfer prevents publication and acknowledgement", ctx do
+    manifest = manifest(ctx, "x", "download", "text/plain", "file.txt", "signed_upload")
+    opts = [storage: FakeStorage, upload_base_url: "https://admin.example.test"]
+
+    {:ok, artifact, target} =
+      ArtifactService.prepare_upload(ctx.node.commander_id, manifest, opts)
+
+    {:ok, handle} =
+      ArtifactService.begin_upload(artifact.id, target.token, target.headers,
+        storage: ControlledStorage
+      )
+
+    Process.put(:finalize_upload, fn id ->
+      Repo.update_all(from(item in Artifact, where: item.id == ^artifact.id),
+        set: [upload_expires_at: DateTime.add(DateTime.utc_now(), -1, :second)]
+      )
+
+      {:ok, %{id: id}}
+    end)
+
+    assert {:error, :upload_expired} =
+             ArtifactService.finish_upload(handle, ack: fn _, _ -> flunk("expired") end)
+
+    assert %Artifact{status: "pending", storage_ref: nil} = Repo.get!(Artifact, artifact.id)
+    assert_received {:storage_rejected, _}
   end
 
   test "artifact metadata is bounded/redacted and only verified artifacts can be opened by owner",
@@ -583,6 +692,56 @@ defmodule GSMLG.Browser.ArtifactServiceTest do
 
     refute first.payload["required_headers"]["x-browser-upload-token"] ==
              second.payload["required_headers"]["x-browser-upload-token"]
+  end
+
+  test "late RPC failure and duplicate preparation cannot reset a newer attempt", ctx do
+    manifest =
+      manifest(
+        ctx,
+        String.duplicate("y", 100_000),
+        "download",
+        "text/plain",
+        "file.txt",
+        "remote_pending"
+      )
+
+    opts = [storage: FakeStorage, upload_base_url: "https://admin.example.test"]
+    {:ok, pending} = ArtifactService.register_pending(ctx.node.commander_id, manifest)
+
+    success = fn request ->
+      {:ok,
+       %RPCResponse{
+         protocol_version: 1,
+         request_id: request.request_id,
+         result: %{"artifact_id" => pending.id, "status" => "uploaded"}
+       }}
+    end
+
+    timeout = fn request ->
+      headers = request.payload["required_headers"]
+
+      {:ok, old} =
+        ArtifactService.begin_upload(pending.id, headers["x-browser-upload-token"], headers, opts)
+
+      :ok = ArtifactService.abort_upload(old)
+
+      assert {:ok, current} =
+               ArtifactService.transfer_pending(pending, Keyword.put(opts, :dispatch, success))
+
+      send(self(), {:new_ref, current.storage_ref})
+      {:error, :rpc_timeout}
+    end
+
+    assert {:error, :rpc_timeout} =
+             ArtifactService.transfer_pending(pending, Keyword.put(opts, :dispatch, timeout))
+
+    assert_received {:new_ref, ref}
+
+    assert {:error, :stale_upload_generation} =
+             ArtifactService.transfer_pending(pending, Keyword.put(opts, :dispatch, success))
+
+    assert %Artifact{status: "uploading", storage_ref: ^ref} = Repo.get!(Artifact, pending.id)
+    refute_received {:storage_rejected, ^ref}
   end
 
   defp manifest(ctx, content, kind, mime, filename, transfer_mode) do

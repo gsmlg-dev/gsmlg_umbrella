@@ -33,6 +33,22 @@ Gao Knowledge retains its 32 MiB limit. Its disk-backed reader feeds the
 existing create-only ESS operation with a pinned bucket generation. Browser
 artifact PUTs keep their capability, content length, digest and expiry checks.
 
+### Browser finalization
+
+Each attempt uses a new reservation, token and object key. Consuming the
+token and claiming finalization are separate conditional updates. A short
+storage transaction records a claim on the processing manifest. File
+inspection, hashing and the S3 payload PUT run outside that transaction.
+A second transaction rechecks identity, backend, expiry and cancellation
+before activation. Manifest requests still run under the object lock.
+The Browser row moves to verified only for the matching reservation.
+
+A duplicate or stale completion returns HTTP 409 without revoking the winner.
+A digest mismatch rejects the artifact with HTTP 422. On HTTP 503 request
+a fresh target for the same artifact after backoff. Never replay the spent
+capability. Temporary failures can leave a processing manifest until expiry
+recovery. Restore access to the original backend before cleaning it up.
+
 ## Capacity
 
 The per-node defaults for `gsmlg_storage` are configurable using the

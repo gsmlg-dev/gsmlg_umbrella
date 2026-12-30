@@ -111,51 +111,104 @@ defmodule GSMLG.Storage do
     end
   end
 
-  @doc "Finalizes a bounded reservation using streaming size/hash and bounded object-store writes."
+  @doc """
+  Claims a single-use reservation and streams its payload outside the object lock.
+
+  Each retry needs a new reservation with its own random object key. An interrupted
+  attempt retains its processing manifest for rejection or expiry recovery.
+  """
   def finalize_upload(reservation_id, opts \\ [])
 
   def finalize_upload(reservation_id, opts) when is_binary(reservation_id) do
     UploadSlots.run(:transfer, fn ->
-      with_locked_file(
-        reservation_id,
-        fn
-          %StorageFile{status: "processing"} = reservation, backend ->
-            finalize_reservation(reservation, backend, opts)
-
-          _file, _backend ->
-            {:error, :invalid_upload_reservation}
-        end,
-        []
-      )
+      with {:ok, id} <- Ecto.UUID.cast(reservation_id),
+           {:ok, claim, backend} <- with_locked_file(id, &claim_reservation/2, []),
+           path <- reservation_path(id),
+           :ok <- transfer_reservation(claim, backend, path, opts),
+           {:ok, active} <-
+             with_locked_file(id, &publish_reservation(&1, &2, claim), backend_id: backend.id) do
+        _ = UploadDisk.remove(path)
+        {:ok, active}
+      else
+        :error -> {:error, :invalid_upload_reservation}
+        {:error, reason} -> reservation_failure(reason)
+      end
     end)
   end
 
   def finalize_upload(_reservation_id, _opts), do: {:error, :invalid_upload_reservation}
 
-  defp finalize_reservation(reservation, backend, opts) do
-    client = Keyword.get(opts, :s3_client, storage_client())
+  defp claim_reservation(%StorageFile{status: "processing"} = file, backend) do
+    cond do
+      file.metadata["upload_claim"] ->
+        {:error, :upload_already_claimed}
 
-    path = reservation_path(reservation.id)
+      upload_expired?(file) ->
+        {:error, :upload_expired}
 
-    with false <- upload_expired?(reservation),
-         :ok <-
-           UploadSource.with_file(path, reservation.filename, reservation.size, fn source ->
-             finalize_source(source, reservation, path, backend, client)
-           end),
-         {:ok, active} <-
-           reservation
-           |> StorageFile.status_changeset(%{status: "active"})
-           |> Catalog.update(backend: backend) do
-      _ = UploadDisk.remove(path)
-      {:ok, active}
-    else
-      true -> {:error, :upload_integrity_failed}
-      {:error, {:file_too_large, _, _}} -> {:error, :upload_integrity_failed}
-      {:error, {:file_read_error, _}} -> {:error, :upload_read_failed}
-      {:error, %Ecto.Changeset{}} -> {:error, :upload_commit_failed}
-      {:error, _reason} = error -> error
+      file.metadata["upload_backend_id"] != backend.id ->
+        {:error, :backend_changed}
+
+      true ->
+        metadata = Map.put(file.metadata, "upload_claim", Ecto.UUID.generate())
+
+        changeset = StorageFile.changeset(file, %{metadata: metadata})
+
+        with {:ok, claim} <- Catalog.update(changeset, backend: backend),
+             do: {:ok, claim, backend}
     end
   end
+
+  defp claim_reservation(%StorageFile{status: "active"}, _), do: {:error, :upload_already_claimed}
+  defp claim_reservation(_, _), do: {:error, :invalid_upload_reservation}
+
+  defp transfer_reservation(claim, backend, path, opts) do
+    client = Keyword.get(opts, :s3_client, storage_client())
+
+    UploadDisk.hold(path, fn ->
+      UploadSource.with_file(path, claim.filename, claim.size, fn source ->
+        finalize_source(source, claim, path, backend, client)
+      end)
+    end)
+  rescue
+    UploadSource.ReadError -> {:error, :upload_integrity_failed}
+  end
+
+  defp publish_reservation(current, backend, claim) do
+    cond do
+      current.status != "processing" or
+          current.metadata["upload_claim"] != claim.metadata["upload_claim"] ->
+        {:error, :invalid_upload_reservation}
+
+      S3Client.current_backend_id() != backend.id ->
+        {:error, :backend_changed}
+
+      upload_expired?(current) or upload_expired?(claim) ->
+        {:error, :upload_expired}
+
+      current.metadata["upload_backend_id"] != backend.id ->
+        {:error, :backend_changed}
+
+      true ->
+        metadata = Map.drop(current.metadata, ["upload_claim", "upload_backend_id"])
+        activate_upload(%{current | metadata: metadata}, backend, claim)
+    end
+  end
+
+  defp reservation_failure({:file_too_large, _, _}), do: {:error, :upload_integrity_failed}
+
+  defp reservation_failure(reason)
+       when reason in [
+              :upload_expired,
+              :upload_already_claimed,
+              :invalid_upload_reservation,
+              :upload_integrity_failed,
+              :upload_capacity,
+              :upload_busy
+            ],
+       do: {:error, reason}
+
+  defp reservation_failure(_), do: {:error, :upload_unavailable}
 
   defp finalize_source(source, file, path, backend, client) do
     cond do

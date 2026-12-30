@@ -113,6 +113,13 @@ defmodule GSMLG.AdminWeb.Plugs.BrowserArtifactUploadIngress do
       {:ok, _artifact} ->
         empty_response(conn, 204)
 
+      {:error, :stale_upload_generation} ->
+        empty_response(conn, 409)
+
+      {:error, reason}
+      when reason in [:upload_busy, :upload_capacity, :upload_unavailable, :upload_expired] ->
+        empty_response(conn, 503)
+
       {:error, _reason} ->
         _ = service.abort_upload(handle)
         empty_response(conn, 422)

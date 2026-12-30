@@ -79,28 +79,9 @@ defmodule GSMLG.Browser.ArtifactService do
     with :ok <- Enabled.ensure(),
          {:ok, _owner} <- validate_manifest_owner(agent_id, manifest),
          :ok <- validate_manifest(manifest),
-         {:ok, base_url} <- upload_base_url(opts),
-         {:ok, ttl} <- upload_ttl_seconds(opts),
-         expires_at <- DateTime.add(DateTime.utc_now(), ttl, :second),
-         {:ok, artifact} <- ensure_upload_artifact(manifest, expires_at, storage),
-         token <- Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false),
-         {:ok, artifact} <-
-           artifact
-           |> Artifact.verification_changeset(%{
-             upload_token_digest: token_digest(token),
-             upload_expires_at: expires_at
-           })
-           |> Repo.update() do
-      target = %{
-        method: "PUT",
-        url: upload_url(base_url, artifact.id),
-        token: token,
-        expires_at: expires_at,
-        headers: expected_headers(artifact, token),
-        follow_redirects: false
-      }
-
-      {:ok, artifact, target}
+         {:ok, artifact} <- signed_upload_artifact(manifest),
+         {:ok, current} <- reset_expired_upload(artifact, opts) do
+      prepare_pending_upload(current, storage, opts)
     end
   end
 
@@ -143,6 +124,7 @@ defmodule GSMLG.Browser.ArtifactService do
     with :ok <- Enabled.ensure() do
       case handle.storage.write_upload(handle.reservation_id, chunk) do
         :ok -> :ok
+        {:error, reason} = error when reason in [:upload_capacity, :upload_busy] -> error
         {:error, _reason} -> {:error, :upload_write_failed}
       end
     end
@@ -155,62 +137,72 @@ defmodule GSMLG.Browser.ArtifactService do
   @doc false
   def finish_upload(%UploadHandle{} = handle, opts) do
     with :ok <- Enabled.ensure(),
-         %Artifact{status: "uploading"} = artifact <- Repo.get(Artifact, handle.artifact_id),
+         {:ok, artifact} <- claim_finalization(handle),
+         :ok <- validate_not_expired(artifact),
          {:ok, stored} <- handle.storage.finalize_upload(handle.reservation_id, []),
          {:ok, verified} <- mark_verified(artifact, stored),
          owner when not is_nil(owner) <- artifact_owner(verified) do
       finish_ack(owner, verified, opts)
     else
-      nil ->
-        {:error, :not_found}
-
-      %Artifact{} ->
-        {:error, :invalid_artifact_state}
-
-      {:error, _reason} ->
-        _ = reject_upload(handle)
-        {:error, :artifact_integrity_failed}
+      nil -> {:error, :not_found}
+      {:error, reason} -> finish_failure(handle, reason)
     end
   end
 
   def finish_upload(_handle, _opts), do: {:error, :invalid_upload_handle}
 
-  def abort_upload(%UploadHandle{} = handle) do
-    with :ok <- Enabled.ensure() do
-      case Repo.get(Artifact, handle.artifact_id) do
-        nil ->
-          :ok
+  # Claim before taking a transfer slot. A duplicate finish must not receive
+  # a busy result and reset the attempt already using the last slot.
+  defp claim_finalization(handle) do
+    query =
+      from(item in Artifact,
+        where: item.id == ^handle.artifact_id and item.storage_ref == ^handle.reservation_id,
+        where: item.status == "uploading" and item.storage_type == "storage_reservation",
+        where: is_nil(item.upload_token_digest),
+        select: item
+      )
 
-        %Artifact{status: status} when status in ["verified", "rejected"] ->
-          :ok
-
-        %Artifact{status: "uploading", storage_ref: reservation_id} = artifact
-        when reservation_id == handle.reservation_id ->
-          case reset_pending_upload(artifact, handle.storage) do
-            {:ok, _pending} -> :ok
-            {:error, _reason} = error -> error
-          end
-
-        %Artifact{} ->
-          :ok
-      end
+    case Repo.update_all(query, set: [storage_type: "storage_finalizing"]) do
+      {1, [artifact]} -> {:ok, artifact}
+      {0, []} -> {:error, :stale_upload_generation}
     end
+  end
+
+  # Losing a concurrent finalization does not entitle us to revoke its reservation.
+  defp finish_failure(_handle, reason)
+       when reason in [
+              :upload_already_claimed,
+              :invalid_upload_reservation,
+              :stale_upload_generation
+            ],
+       do: {:error, :stale_upload_generation}
+
+  defp finish_failure(handle, :upload_integrity_failed) do
+    _ = discard_upload(handle, "rejected")
+    {:error, :artifact_integrity_failed}
+  end
+
+  defp finish_failure(handle, reason) do
+    _ = abort_upload(handle)
+
+    if reason in [:upload_capacity, :upload_busy, :upload_expired],
+      do: {:error, reason},
+      else: {:error, :upload_unavailable}
+  end
+
+  def abort_upload(%UploadHandle{} = handle) do
+    with :ok <- Enabled.ensure(), do: discard_upload(handle, "pending")
   end
 
   def abort_upload(_handle), do: {:error, :invalid_upload_handle}
 
-  defp reject_upload(%UploadHandle{} = handle) do
-    _ = handle.storage.reject_upload(handle.reservation_id)
-
+  defp discard_upload(handle, status) do
     case Repo.get(Artifact, handle.artifact_id) do
-      %Artifact{status: "uploading", storage_ref: reservation_id} = artifact
-      when reservation_id == handle.reservation_id ->
-        mark_rejected(artifact)
+      %Artifact{status: "uploading", storage_ref: ref} = current
+      when ref == handle.reservation_id ->
+        with {:ok, _} <- retire_upload(current, handle.storage, status), do: :ok
 
-      %Artifact{} ->
-        :ok
-
-      nil ->
+      _ ->
         :ok
     end
   end
@@ -329,15 +321,22 @@ defmodule GSMLG.Browser.ArtifactService do
   defp upload_pending(owner, node, artifact, opts) do
     storage = Keyword.get(opts, :storage, GSMLG.Storage)
 
-    with {:ok, uploading, target} <- prepare_pending_upload(artifact, storage, opts),
-         payload <-
-           artifact_identity(owner, uploading)
-           |> Map.merge(%{
-             "upload_url" => target.url,
-             "required_headers" => target.headers
-           }),
-         deadline <- DateTime.add(DateTime.utc_now(), rpc_timeout_ms(), :millisecond),
-         {:ok, result} <-
+    with {:ok, uploading, target} <- prepare_pending_upload(artifact, storage, opts) do
+      dispatch_upload(owner, node, uploading, target, storage, opts)
+    end
+  end
+
+  defp dispatch_upload(owner, node, artifact, target, storage, opts) do
+    payload =
+      artifact_identity(owner, artifact)
+      |> Map.merge(%{
+        "upload_url" => target.url,
+        "required_headers" => target.headers
+      })
+
+    deadline = DateTime.add(DateTime.utc_now(), rpc_timeout_ms(), :millisecond)
+
+    with {:ok, result} <-
            CommanderBridge.call(
              node,
              "artifact.upload",
@@ -346,7 +345,7 @@ defmodule GSMLG.Browser.ArtifactService do
                owner,
                "artifact.upload",
                artifact,
-               uploading.storage_ref
+               artifact.storage_ref
              ),
              deadline,
              opts
@@ -369,13 +368,17 @@ defmodule GSMLG.Browser.ArtifactService do
 
   defp recover_upload_failure(owner, artifact, storage, opts, reason) do
     case Repo.get(Artifact, artifact.id) do
+      %Artifact{storage_ref: ref} when ref != artifact.storage_ref ->
+        {:error, reason}
+
       %Artifact{status: "verified", ack_status: "acked"} = verified ->
         {:ok, verified}
 
       %Artifact{status: "verified"} = verified ->
         finish_ack(owner, verified, opts)
 
-      %Artifact{status: "uploading"} = uploading ->
+      %Artifact{status: "uploading", upload_token_digest: token} = uploading
+      when is_binary(token) ->
         case reset_pending_upload(uploading, storage) do
           {:ok, _pending} -> {:error, reason}
           {:error, _reset_reason} -> {:error, :artifact_upload_reset_failed}
@@ -389,7 +392,7 @@ defmodule GSMLG.Browser.ArtifactService do
     end
   end
 
-  defp prepare_pending_upload(artifact, storage, opts) do
+  defp prepare_pending_upload(%Artifact{status: "pending"} = artifact, storage, opts) do
     with {:ok, base_url} <- upload_base_url(opts),
          {:ok, ttl} <- upload_ttl_seconds(opts),
          expires_at <- DateTime.add(DateTime.utc_now(), ttl, :second),
@@ -426,49 +429,31 @@ defmodule GSMLG.Browser.ArtifactService do
     end
   end
 
-  defp reset_pending_upload(%Artifact{status: "uploading"} = artifact, storage) do
-    Repo.transaction(fn ->
-      current =
-        Repo.one(from(item in Artifact, where: item.id == ^artifact.id, lock: "FOR UPDATE"))
+  defp prepare_pending_upload(%Artifact{status: "uploading"}, _, _), do: {:error, :upload_busy}
+  defp prepare_pending_upload(_, _, _), do: {:error, :invalid_artifact_state}
 
-      case current do
-        %Artifact{status: "uploading", storage_ref: storage_ref}
-        when storage_ref == artifact.storage_ref ->
-          case storage.reject_upload(storage_ref) do
-            :ok ->
-              reset_upload_row(current)
+  defp reset_pending_upload(artifact, storage), do: retire_upload(artifact, storage, "pending")
 
-            {:ok, _reservation} ->
-              reset_upload_row(current)
+  defp retire_upload(artifact, storage, status) do
+    attrs =
+      if status == "pending",
+        do: %{storage_type: nil, storage_ref: nil},
+        else: %{rejected_at: DateTime.utc_now()}
 
-            {:error, reason} ->
-              Repo.rollback(reason)
-          end
+    attrs = Map.merge(attrs, %{status: status, upload_token_digest: nil, upload_expires_at: nil})
 
-        %Artifact{} = latest ->
-          latest
+    # A fresh attempt has its own UUID. Never run storage cleanup under the
+    # artifact row lock, and never let a late RPC tear down a newer attempt.
+    case change_generation(artifact, attrs) do
+      {:ok, _} = ok ->
+        _ = storage.reject_upload(artifact.storage_ref)
+        ok
 
-        nil ->
-          Repo.rollback(:not_found)
-      end
-    end)
-  end
+      {:error, :stale_upload_generation} ->
+        {:ok, Repo.get(Artifact, artifact.id)}
 
-  defp reset_pending_upload(%Artifact{} = artifact, _storage), do: {:ok, artifact}
-
-  defp reset_upload_row(artifact) do
-    artifact
-    |> Artifact.verification_changeset(%{
-      status: "pending",
-      storage_type: nil,
-      storage_ref: nil,
-      upload_token_digest: nil,
-      upload_expires_at: nil
-    })
-    |> Repo.update()
-    |> case do
-      {:ok, pending} -> pending
-      {:error, reason} -> Repo.rollback(reason)
+      error ->
+        error
     end
   end
 
@@ -518,96 +503,41 @@ defmodule GSMLG.Browser.ArtifactService do
       else: {:error, :inline_artifact_too_large}
   end
 
-  defp ensure_upload_artifact(manifest, expires_at, storage) do
+  defp signed_upload_artifact(manifest) do
+    attrs = canonical_manifest(manifest)
+
     case Repo.get(Artifact, manifest.artifact_id) do
       nil ->
-        with {:ok, prepared} <-
-               storage.prepare_upload(
-                 "browser",
-                 "browser_artifact",
-                 storage_attrs(manifest, expires_at),
-                 max_bytes: max_artifact_bytes()
-               ),
-             reservation_id when is_binary(reservation_id) <- Map.get(prepared, :id),
-             result <-
-               insert_manifest(manifest, %{
-                 status: "uploading",
-                 storage_type: "storage_reservation",
-                 storage_ref: reservation_id,
-                 ack_status: "not_ready"
-               }) do
-          case result do
-            {:ok, artifact} ->
-              {:ok, artifact}
+        {:ok, struct!(Artifact, attrs)}
 
-            {:error, _reason} = error ->
-              _ = storage.reject_upload(reservation_id)
-              error
-          end
-        else
-          _invalid -> {:error, :storage_prepare_failed}
-        end
-
-      %Artifact{status: "uploading"} = existing ->
-        if canonical(existing) == canonical_manifest(manifest),
-          do: {:ok, existing},
-          else: {:error, :artifact_id_conflict}
-
-      %Artifact{} = existing ->
-        if canonical(existing) == canonical_manifest(manifest),
-          do: {:ok, existing},
+      %Artifact{} = artifact ->
+        if canonical(artifact) == attrs,
+          do: {:ok, artifact},
           else: {:error, :artifact_id_conflict}
     end
   end
 
-  defp mark_verified(artifact, stored) do
-    case Map.get(stored, :id) do
-      id when is_binary(id) ->
-        Repo.transaction(fn ->
-          current =
-            Repo.one(from(item in Artifact, where: item.id == ^artifact.id, lock: "FOR UPDATE"))
-
-          case current do
-            %Artifact{status: "uploading", storage_ref: ^id} ->
-              current
-              |> Artifact.verification_changeset(%{
-                status: "verified",
-                storage_type: "storage",
-                storage_ref: id,
-                verified_at: DateTime.utc_now(),
-                upload_expires_at: nil,
-                ack_status: "pending"
-              })
-              |> Repo.update()
-              |> case do
-                {:ok, verified} -> verified
-                {:error, reason} -> Repo.rollback(reason)
-              end
-
-            %Artifact{} ->
-              Repo.rollback(:stale_upload_generation)
-
-            nil ->
-              Repo.rollback(:not_found)
-          end
-        end)
-
-      _invalid ->
-        {:error, :invalid_storage_result}
-    end
+  defp mark_verified(%Artifact{storage_ref: id} = artifact, %{id: id}) when is_binary(id) do
+    change_generation(artifact, %{
+      status: "verified",
+      storage_type: "storage",
+      verified_at: DateTime.utc_now(),
+      upload_expires_at: nil,
+      ack_status: "pending"
+    })
   end
+
+  defp mark_verified(_, _), do: {:error, :invalid_storage_result}
 
   defp persist_pending_reservation(artifact, reservation_id, token, expires_at, storage) do
     result =
-      artifact
-      |> Artifact.verification_changeset(%{
+      save_reservation(artifact, %{
         status: "uploading",
         storage_type: "storage_reservation",
         storage_ref: reservation_id,
         upload_token_digest: token_digest(token),
         upload_expires_at: expires_at
       })
-      |> Repo.update()
 
     case result do
       {:ok, _artifact} = ok ->
@@ -619,18 +549,45 @@ defmodule GSMLG.Browser.ArtifactService do
     end
   end
 
-  defp mark_rejected(artifact) do
-    case artifact
-         |> Artifact.verification_changeset(%{
-           status: "rejected",
-           rejected_at: DateTime.utc_now(),
-           upload_token_digest: nil,
-           upload_expires_at: nil
-         })
-         |> Repo.update() do
-      {:ok, _artifact} -> :ok
-      {:error, _changeset} -> {:error, :upload_abort_failed}
+  # A refused reservation must not leave a signed artifact row behind.
+  defp save_reservation(%Artifact{__meta__: %{state: :built}} = artifact, attrs) do
+    changeset = Artifact.manifest_changeset(%Artifact{}, Map.merge(canonical(artifact), attrs))
+
+    with {:ok, _} <- Repo.insert(changeset, on_conflict: :nothing, conflict_target: :id),
+         %Artifact{storage_ref: ref} = saved when ref == attrs.storage_ref <-
+           Repo.get(Artifact, artifact.id) do
+      {:ok, saved}
+    else
+      {:error, _} -> {:error, :invalid_artifact}
+      _ -> {:error, :stale_upload_generation}
     end
+  end
+
+  defp save_reservation(artifact, attrs), do: change_generation(artifact, attrs)
+
+  defp change_generation(artifact, attrs) do
+    Repo.transaction(fn ->
+      current =
+        Repo.one(from(item in Artifact, where: item.id == ^artifact.id, lock: "FOR UPDATE"))
+
+      cond do
+        is_nil(current) ->
+          Repo.rollback(:not_found)
+
+        current.status != artifact.status or current.storage_ref != artifact.storage_ref or
+            current.upload_token_digest != artifact.upload_token_digest ->
+          Repo.rollback(:stale_upload_generation)
+
+        attrs.status == "verified" and validate_not_expired(current) != :ok ->
+          Repo.rollback(:upload_expired)
+
+        true ->
+          case current |> Artifact.verification_changeset(attrs) |> Repo.update() do
+            {:ok, updated} -> updated
+            {:error, reason} -> Repo.rollback(reason)
+          end
+      end
+    end)
   end
 
   defp validate_manifest_owner(

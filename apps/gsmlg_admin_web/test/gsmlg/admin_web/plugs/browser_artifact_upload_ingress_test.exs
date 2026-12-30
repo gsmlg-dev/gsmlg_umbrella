@@ -25,9 +25,11 @@ defmodule GSMLG.AdminWeb.Plugs.BrowserArtifactUploadIngressTest do
     def finish_upload(handle) do
       send(self(), {:finish_upload, handle})
 
-      if Process.get(:upload_mode) == :reject_finish,
-        do: {:error, :integrity_failed},
-        else: {:ok, %{}}
+      case Process.get(:upload_mode) do
+        :reject_finish -> {:error, :integrity_failed}
+        {:finish_error, reason} -> {:error, reason}
+        _ -> {:ok, %{}}
+      end
     end
 
     def abort_upload(handle) do
@@ -136,6 +138,28 @@ defmodule GSMLG.AdminWeb.Plugs.BrowserArtifactUploadIngressTest do
     assert failed.resp_body == ""
     assert_received {:finish_upload, %{id: ^id}}
     assert_received {:abort_upload, %{id: ^id}}
+  end
+
+  test "retryable and stale completions never abort the winner or disclose storage errors" do
+    for {reason, status} <- [
+          upload_capacity: 503,
+          upload_busy: 503,
+          upload_unavailable: 503,
+          upload_expired: 503,
+          stale_upload_generation: 409
+        ] do
+      id = Ecto.UUID.generate()
+      Process.put(:upload_mode, {:finish_error, reason})
+
+      conn =
+        upload_conn(id, valid_token(), "body")
+        |> BrowserArtifactUploadIngress.call(service: Service)
+
+      assert conn.status == status
+      assert conn.resp_body == ""
+      assert_received {:finish_upload, %{id: ^id}}
+      refute_received {:abort_upload, _handle}
+    end
   end
 
   test "aborts a claimed upload when the client disconnects during body streaming" do

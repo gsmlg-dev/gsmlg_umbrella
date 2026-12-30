@@ -32,6 +32,10 @@ defmodule GSMLG.Browser.Telemetry do
     service_unavailable
     stale_upload_generation
     storage_prepare_failed
+    upload_busy
+    upload_capacity
+    upload_expired
+    upload_unavailable
   )
 
   def measure_reconcile(job_id, operation) when is_function(operation, 0) do

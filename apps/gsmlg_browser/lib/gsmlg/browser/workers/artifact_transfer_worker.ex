@@ -37,9 +37,21 @@ defmodule GSMLG.Browser.Workers.ArtifactTransferWorker do
 
   defp transfer(artifact) do
     case ArtifactService.transfer_pending(artifact) do
-      {:ok, _artifact} -> :ok
-      {:error, reason} when reason in [:node_offline, :rpc_timeout] -> {:snooze, 30}
-      {:error, _reason} -> {:error, "browser_artifact_transfer_failed"}
+      {:ok, _artifact} ->
+        :ok
+
+      {:error, reason}
+      when reason in [
+             :node_offline,
+             :rpc_timeout,
+             :upload_busy,
+             :upload_capacity,
+             :upload_unavailable
+           ] ->
+        {:snooze, 30}
+
+      {:error, _reason} ->
+        {:error, "browser_artifact_transfer_failed"}
     end
   end
 
