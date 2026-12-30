@@ -63,11 +63,17 @@ defmodule GSMLG.AdminWeb.StorageLive.IndexTest do
         [] ->
           send(pid, {:s3_put, key, bytes})
 
-          Agent.update(state, fn {pid, current} ->
-            {pid, [{key, byte_size(bytes)} | List.keydelete(current, key, 0)]}
-          end)
+          if bytes == Application.get_env(:gsmlg_storage, :inventory_rejected_body) do
+            conn
+            |> put_resp_content_type("application/xml")
+            |> send_resp(400, "<Error><Code>BadDigest</Code></Error>")
+          else
+            Agent.update(state, fn {pid, current} ->
+              {pid, [{key, byte_size(bytes)} | List.keydelete(current, key, 0)]}
+            end)
 
-          send_resp(conn, 200, "")
+            send_resp(conn, 200, "")
+          end
       end
     end
 
@@ -110,7 +116,9 @@ defmodule GSMLG.AdminWeb.StorageLive.IndexTest do
       :s3_endpoint,
       :s3_access_key_id,
       :s3_secret_access_key,
-      :inventory_test_state
+      :inventory_test_state,
+      :inventory_rejected_body,
+      :upload_staging_dir
     ]
 
     original = Map.new(keys, &{&1, Application.fetch_env(:gsmlg_storage, &1)})
@@ -782,6 +790,74 @@ defmodule GSMLG.AdminWeb.StorageLive.IndexTest do
     )
 
     assert has_element?(view, "#storage-objects", key)
+  end
+
+  test "a partial batch keeps only failed entries for retry without re-uploading successes", %{
+    conn: conn
+  } do
+    GSMLG.Storage.TestCatalogClient.setup!()
+    Application.put_env(:gsmlg_storage, :inventory_rejected_body, "retry bytes")
+    {:ok, view, _} = live(conn, ~p"/storage")
+    assert eventually(fn -> has_element?(view, "#storage-objects", "outside.txt") end)
+    view |> element("#toggle-storage-upload") |> render_click()
+
+    upload =
+      file_input(view, "#storage-upload-form", :files, [
+        %{name: "complete.txt", content: "first bytes", type: "text/plain"},
+        %{name: "retry.txt", content: "retry bytes", type: "text/plain"}
+      ])
+
+    render_upload(upload, "complete.txt")
+    render_upload(upload, "retry.txt")
+    backend = GSMLG.Storage.Inventory.current_backend_id()
+    fields = %{tenant: "admin", type: "document", backend: backend}
+    view |> form("#storage-upload-form", fields) |> render_submit()
+    assert_receive {:s3_put, _, "first bytes"}
+    assert_receive {:s3_put, _, "retry bytes"}
+    assert eventually(fn -> not has_element?(view, "#storage-upload-form", "complete.txt") end)
+    assert has_element?(view, "#storage-upload-form", "retry.txt")
+    assert has_element?(view, "#storage-upload-form [role=alert]", "Try again")
+    assert has_element?(view, "#storage-upload-form input[name=tenant][value=admin]")
+    assert has_element?(view, "#storage-upload-form input[name=type][value=document]")
+    assert GSMLG.Storage.TestCatalogClient.count(status: "active") == 1
+
+    Application.delete_env(:gsmlg_storage, :inventory_rejected_body)
+    view |> form("#storage-upload-form") |> render_submit()
+    assert_receive {:s3_put, _, "retry bytes"}
+    refute_received {:s3_put, _, "first bytes"}
+    refute has_element?(view, "#storage-upload-form")
+    assert GSMLG.Storage.TestCatalogClient.count(status: "active") == 2
+  end
+
+  @tag :tmp_dir
+  test "cancelling a failed file releases its staging space", %{conn: conn, tmp_dir: dir} do
+    GSMLG.Storage.TestCatalogClient.setup!()
+    Application.put_env(:gsmlg_storage, :upload_staging_dir, dir)
+    Application.put_env(:gsmlg_storage, :inventory_rejected_body, "cancel bytes")
+    {:ok, view, _} = live(conn, ~p"/storage")
+    assert eventually(fn -> has_element?(view, "#storage-objects", "outside.txt") end)
+    view |> element("#toggle-storage-upload") |> render_click()
+
+    upload =
+      file_input(view, "#storage-upload-form", :files, [
+        %{name: "cancel.txt", content: "cancel bytes", type: "text/plain"}
+      ])
+
+    render_upload(upload, "cancel.txt")
+    backend = GSMLG.Storage.Inventory.current_backend_id()
+
+    view
+    |> form("#storage-upload-form", %{tenant: "admin", type: "document", backend: backend})
+    |> render_submit()
+
+    assert has_element?(view, "#storage-upload-form [role=alert]")
+    refute File.ls!(dir) == []
+    view |> element("#storage-upload-form [phx-click=cancel_upload]") |> render_click()
+
+    assert eventually(fn -> File.ls!(dir) == [] end)
+    refute has_element?(view, "#storage-upload-form [role=alert]")
+    refute has_element?(view, "#storage-upload-form", "cancel.txt")
+    assert GSMLG.Storage.TestCatalogClient.count(status: "active") == 0
   end
 
   test "mutation and detail events without an authenticated user do not access S3" do

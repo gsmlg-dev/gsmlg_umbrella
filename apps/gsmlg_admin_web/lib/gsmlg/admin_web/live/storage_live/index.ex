@@ -34,6 +34,7 @@ defmodule GSMLG.AdminWeb.StorageLive.Index do
         refreshed_at: nil,
         backend_id: nil,
         show_upload: false,
+        upload_failures: %{},
         upload_tenant: "",
         upload_type: "attachment"
       )
@@ -271,8 +272,12 @@ defmodule GSMLG.AdminWeb.StorageLive.Index do
   def handle_event("validate_upload", %{"tenant" => tenant, "type" => type}, socket),
     do: {:noreply, assign(socket, upload_tenant: tenant, upload_type: type)}
 
-  def handle_event("cancel_upload", %{"ref" => ref}, socket),
-    do: {:noreply, cancel_upload(socket, :files, ref)}
+  def handle_event("cancel_upload", %{"ref" => ref}, socket) do
+    {:noreply,
+     socket
+     |> cancel_upload(:files, ref)
+     |> update(:upload_failures, &Map.delete(&1, ref))}
+  end
 
   def handle_event(
         "save_upload",
@@ -288,31 +293,43 @@ defmodule GSMLG.AdminWeb.StorageLive.Index do
             content_type: entry.client_type
           }
 
-          case Storage.upload(input, String.trim(tenant), String.trim(type),
-                 backend_id: expected,
-                 uploaded_by: "admin",
-                 metadata: %{original_name: entry.client_name}
-               ) do
-            {:ok, file} -> {:ok, file}
-            {:error, reason} -> {:postpone, reason}
+          result =
+            Storage.UploadDisk.hold(path, fn ->
+              Storage.upload(input, String.trim(tenant), String.trim(type),
+                backend_id: expected,
+                uploaded_by: "admin",
+                metadata: %{original_name: entry.client_name}
+              )
+            end)
+
+          case result do
+            {:ok, _file} -> {:ok, :uploaded}
+            {:error, reason} -> {:postpone, {entry.ref, upload_failure(reason)}}
           end
         end)
 
-      count = Enum.count(results, &match?(%GSMLG.Storage.StorageFile{}, &1))
+      {uploaded, failed} = Enum.split_with(results, &(&1 == :uploaded))
+      socket = assign(socket, upload_failures: Map.new(failed))
+      socket = if uploaded == [], do: socket, else: refresh(socket)
 
-      if count > 0 do
-        {:noreply,
-         socket
-         |> assign(show_upload: false)
-         |> put_flash(:info, "#{count} file(s) uploaded")
-         |> refresh()}
-      else
-        {:noreply,
-         put_flash(
-           socket,
-           :error,
-           "Upload failed. Check the tenant and file type, then try again."
-         )}
+      cond do
+        results == [] ->
+          {:noreply, put_flash(socket, :error, "Select at least one file.")}
+
+        failed == [] ->
+          {:noreply,
+           socket
+           |> assign(show_upload: false)
+           |> put_flash(:info, "#{length(uploaded)} file(s) uploaded")}
+
+        true ->
+          {:noreply,
+           socket
+           |> assign(show_upload: true, upload_tenant: tenant, upload_type: type)
+           |> put_flash(
+             :error,
+             "#{length(uploaded)} uploaded. Retry or cancel the remaining files."
+           )}
       end
     else
       {:error, reason} -> {:noreply, put_flash(socket, :error, mutation_error(reason))}
@@ -321,6 +338,11 @@ defmodule GSMLG.AdminWeb.StorageLive.Index do
 
   def handle_event(_event, _params, socket),
     do: {:noreply, put_flash(socket, :error, "Refresh the listing before changing files.")}
+
+  defp upload_failure(reason) when reason in [:upload_capacity, :upload_busy],
+    do: error_to_string({:writer_failure, reason})
+
+  defp upload_failure(reason), do: mutation_error(reason)
 
   defp check_backend(socket, expected) do
     if is_binary(expected) and expected == socket.assigns.backend_id and

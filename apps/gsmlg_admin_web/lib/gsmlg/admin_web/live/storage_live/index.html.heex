@@ -99,6 +99,9 @@
         <.live_file_input upload={@uploads.files} />
         <div :for={entry <- @uploads.files.entries} class="flex items-center gap-2 text-sm">
           <span>{entry.client_name} — {entry.progress}%</span>
+          <span :if={@upload_failures[entry.ref]} role="alert" class="text-error">
+            {@upload_failures[entry.ref]}
+          </span>
           <.dm_btn
             type="button"
             size="sm"
@@ -113,7 +116,7 @@
           )}</span>
         </div>
         <.dm_btn type="submit" size="sm" variant="primary" disabled={is_nil(@backend_id)}>
-          Upload files
+          {if @upload_failures == %{}, do: "Upload files", else: "Upload remaining files"}
         </.dm_btn>
       </form>
 
