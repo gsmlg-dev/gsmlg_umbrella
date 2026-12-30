@@ -36,8 +36,10 @@ retain the existing compensation and tombstone recovery path.
 On a transient error such as 503, the SDK can resend the same numbered
 part with the same upload ID. Each attempt reads the pinned source again
 and checks its original digest.
-Each part gets at most three attempts within the client timeout. Retrying
-never consumes the incoming stream twice. A terminal part failure or a
+Each part gets at most three attempts. Each request keeps the client timeout
+(60 s by default). The total part deadline allows all three attempts and up
+to 3 s of SDK backoff, or 183 s at the default. Retrying never consumes
+the incoming stream twice. A terminal part failure or a
 completion error triggers a best-effort abort. Configure the bucket to expire
 incomplete multipart uploads after a node crash. For ordinary admin uploads
 only the short manifest publication step holds a database lock. Uploads with expired or changed intents

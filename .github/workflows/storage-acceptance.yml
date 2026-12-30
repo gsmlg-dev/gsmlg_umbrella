@@ -89,4 +89,10 @@ jobs:
           fi
           mix run --no-compile --no-start scripts/test/storage_uploads.exs | tee "$root/result.log"
           grep -F 'storage bytes=5368709120 sparse=false part_bytes=134217728 ' "$root/result.log"
+          # Count only completed, in-order parts. An SDK retry retains its part number.
+          awk '/^storage part=/ {
+            n++
+            if ($2 != "part=" n || $3 != "bytes=134217728" || $4 != "result=ok") bad=1
+          } END { exit (bad || n != 40) }' "$root/result.log"
+          grep -E '^storage (bytes|rss_kib)=' "$root/result.log" >> "$GITHUB_STEP_SUMMARY"
           test -z "$(find "$root" -maxdepth 1 -type d -name 'storage-*' ! -path "$root" -print -quit)"

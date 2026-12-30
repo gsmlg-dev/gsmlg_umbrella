@@ -291,7 +291,11 @@ defmodule GSMLG.Storage.S3Client do
     # A one-shot producer has already been spooled before this point.
     opts =
       if operation == "UploadPart" do
-        Keyword.merge(opts, replayable: true, max_attempts: 3, overall_timeout: client.timeout)
+        Keyword.merge(opts,
+          replayable: true,
+          max_attempts: 3,
+          overall_timeout: part_budget(client.timeout)
+        )
       else
         opts
       end
@@ -312,6 +316,11 @@ defmodule GSMLG.Storage.S3Client do
       {:ok, etag}
     end
   end
+
+  # A stalled request can consume the entire per-attempt timeout. Reserve
+  # time for two more attempts and the SDK's 1 s and 2 s backoff windows.
+  defp part_budget(:infinity), do: :infinity
+  defp part_budget(timeout), do: 3 * timeout + 3_000
 
   defp multipart_file(client, bucket, key, source, type) do
     with {:ok, %{"UploadId" => id}} when is_binary(id) and id != "" <-
@@ -355,7 +364,16 @@ defmodule GSMLG.Storage.S3Client do
     |> Enum.reduce_while({:ok, []}, fn {part, number}, {:ok, parts} ->
       request = Map.put(input, "PartNumber", number)
 
-      case send_part(client, "UploadPart", request, source, part) do
+      {elapsed, result} =
+        :timer.tc(fn -> send_part(client, "UploadPart", request, source, part) end)
+
+      :telemetry.execute(
+        [:gsmlg, :storage, :upload_part],
+        %{duration_ms: div(elapsed, 1_000), bytes: part.size},
+        %{number: number, result: elem(result, 0)}
+      )
+
+      case result do
         {:ok, etag} when is_binary(etag) and etag != "" ->
           {:cont, {:ok, [{number, etag} | parts]}}
 

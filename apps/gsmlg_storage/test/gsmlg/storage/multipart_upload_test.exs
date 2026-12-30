@@ -10,6 +10,33 @@ defmodule GSMLG.Storage.MultipartUploadTest do
   @moduletag :tmp_dir
   @part_size 5_242_880
 
+  defmodule TimeoutOnce do
+    @behaviour ExStorageServiceSdk.Transport
+    alias ExStorageServiceSdk.Transport.HTTPFetch
+
+    @impl true
+    def request(url, %{operation: "UploadPart"} = request, opts) do
+      second? = String.contains?(url, "partNumber=2")
+
+      if second?,
+        do: send(self(), {:budget, opts[:attempt], opts[:timeout], opts[:overall_timeout]})
+
+      if opts[:attempt] == 1 and second? do
+        {:error, ExStorageServiceSdk.Error.new(:transport, "timed out", code: :request_timeout)}
+      else
+        HTTPFetch.request(url, request, opts)
+      end
+    end
+
+    def request(url, request, opts), do: HTTPFetch.request(url, request, opts)
+
+    @impl true
+    defdelegate consume(response, acc, reducer, opts), to: HTTPFetch
+
+    @impl true
+    defdelegate close(response), to: HTTPFetch
+  end
+
   defmodule S3Server do
     import Plug.Conn
 
@@ -224,6 +251,21 @@ defmodule GSMLG.Storage.MultipartUploadTest do
     end
 
     refute_received {:s3_request, "PUT", _, _, _}
+    assert_received {:s3_request, "POST", %{"uploadId" => "test-upload-id"}, _, _}
+    refute_received {:s3_request, "DELETE", _, _, _}
+  end
+
+  test "a request timeout leaves a separate bounded budget for the same part", ctx do
+    backend = put_in(ctx.backend, [:client, Access.key!(:transport)], TimeoutOnce)
+
+    assert :ok =
+             S3Client.put_file(backend, "attachment.pdf", ctx.path, "application/pdf")
+
+    assert_received {:budget, 1, 60_000, 183_000}
+    assert_received {:budget, 2, 60_000, 183_000}
+    assert_received {:s3_request, "PUT", %{"partNumber" => "1"}, _, _}
+    assert_received {:s3_request, "PUT", %{"partNumber" => "2"}, second, _}
+    assert second == ctx.second
     assert_received {:s3_request, "POST", %{"uploadId" => "test-upload-id"}, _, _}
     refute_received {:s3_request, "DELETE", _, _, _}
   end

@@ -92,6 +92,12 @@ defmodule GSMLG.Storage.UploadAcceptance do
   @tag :single
   @tag timeout: 3_600_000
   test "signed uploads survive stream readback at the multipart boundary", ctx do
+    if @load == "single" do
+      event = [:gsmlg, :storage, :upload_part]
+      :ok = :telemetry.attach(__MODULE__, event, &__MODULE__.report_part/4, nil)
+      on_exit(fn -> :telemetry.detach(__MODULE__) end)
+    end
+
     extra =
       case System.get_env("STORAGE_LARGE_MIB") do
         nil -> []
@@ -291,6 +297,10 @@ defmodule GSMLG.Storage.UploadAcceptance do
         "publish_p50_ms=#{percentile(times, 50)} publish_p95_ms=#{percentile(times, 95)} " <>
         "aggregate_mib_s=#{rate} readers=#{readers}"
     )
+  end
+
+  def report_part(_, %{duration_ms: elapsed, bytes: bytes}, %{number: n, result: result}, _) do
+    IO.puts("storage part=#{n} bytes=#{bytes} result=#{result} elapsed_ms=#{elapsed}")
   end
 
   defp percentile(times, p), do: div(Enum.at(times, div(p * length(times) - 1, 100)), 1000)
