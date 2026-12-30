@@ -151,3 +151,24 @@ transport, durable production S3 readback, concurrent capacity and native
 image decoding require separate measurements. Regression tests cover
 out-of-bounds and truncated sources, digest changes, multipart failure,
 admission, thumbnail limits, and small-object readback.
+
+## Embedded ESS acceptance
+
+Run `scripts/test/storage_uploads.exs` in a fresh test VM using an empty
+PostgreSQL database named `storage_acceptance`. See its header for the command.
+The script creates a temporary ESS root and test buckets, and uses a
+two-connection pool. It covers signed writes and streamed SHA-256 readback,
+rejection before enumeration, parallel slot admission, Browser restart and
+duplicate finalization, and an independent knowledge backup and restore.
+The default largest object is 32 MiB. Set `STORAGE_LARGE_MIB=512` or
+`STORAGE_LARGE_MIB=5120` only after provisioning enough **disk** for staged
+bytes, all multipart data and the assembled object.
+
+The default six tests passed on a loopback run with PostgreSQL 16.2,
+ESS and SDK 0.10.11, Concord 3.3.1 and Gaoxy 0.16.10. The isolated run used
+a 2 GiB Gaoxy capacity model and a temporary memory-backed test mount.
+The 5 MiB minus one byte, 5 MiB, 5 MiB plus one byte and 32 MiB round trips
+took 761, 567, 664 and 3,549 ms respectively. Sampled whole-VM RSS including
+ESS and the client peaked at 141.5 MiB. The ESS and upload directory peaked
+at 106.3 MiB and was empty after teardown. The larger SDK measurements above
+use a different sink and do not measure a durable 5 GiB round trip.
