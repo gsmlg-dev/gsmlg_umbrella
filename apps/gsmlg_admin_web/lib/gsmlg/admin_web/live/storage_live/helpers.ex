@@ -69,6 +69,9 @@ defmodule GSMLG.AdminWeb.StorageLive.Helpers do
   def error_to_string(:too_many_files), do: "Too many files selected"
   def error_to_string(:not_accepted), do: "File type not accepted"
 
+  def error_to_string({:writer_failure, :upload_capacity}),
+    do: "Temporary storage is full. Try again later."
+
   def error_to_string({:writer_failure, :upload_busy}),
     do: "Upload capacity reached. Try again shortly."
 

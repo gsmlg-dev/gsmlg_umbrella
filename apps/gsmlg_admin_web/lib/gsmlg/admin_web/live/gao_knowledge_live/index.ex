@@ -379,7 +379,9 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
 
             result =
               GSMLG.Storage.UploadSlots.run(:transfer, fn ->
-                Files.upload_file(bundle, path, tmp_path, MIME.from_path(path))
+                GSMLG.Storage.UploadDisk.hold(tmp_path, fn ->
+                  Files.upload_file(bundle, path, tmp_path, MIME.from_path(path))
+                end)
               end)
 
             {:ok, result}
@@ -888,6 +890,10 @@ defmodule GSMLG.AdminWeb.GaoKnowledgeLive.Index do
 
   defp upload_error(:too_large), do: gettext("Choose a file of up to 32 MiB.")
   defp upload_error(:too_many_files), do: gettext("Choose one file at a time.")
+
+  defp upload_error({:writer_failure, :upload_capacity}),
+    do: gettext("Temporary storage is full. Try again later.")
+
   defp upload_error(_reason), do: gettext("This file could not be uploaded.")
 
   defp error_message(:revision_conflict),

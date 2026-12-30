@@ -5,7 +5,7 @@ defmodule GSMLG.Storage.UploadSource do
   The HTTP producer reads the same descriptor on demand, never a reopened path.
   """
 
-  alias GSMLG.Storage.ContentType
+  alias GSMLG.Storage.{ContentType, UploadDisk}
 
   defmodule ReadError do
     defexception message: "upload source changed during transfer"
@@ -32,30 +32,28 @@ defmodule GSMLG.Storage.UploadSource do
 
   def with_stream(chunks, name, size, limit, fun) do
     with :ok <- check_size(size, limit),
-         true <- not is_nil(Enumerable.impl_for(chunks)),
-         {:ok, path} <- Plug.Upload.random_file("gsmlg-stream") do
-      try do
-        with {:ok, result} <- File.open(path, [:raw, :write, :binary], &stage(&1, chunks, size)),
+         true <- not is_nil(Enumerable.impl_for(chunks)) do
+      UploadDisk.temporary(size, fn path ->
+        with {:ok, result} <-
+               File.open(path, [:raw, :write, :binary], &stage(path, &1, chunks, size)),
              :ok <- result do
           with_file(path, name, size, fun)
         end
-      after
-        Plug.Upload.delete(path)
-      end
+      end)
     else
       false -> {:error, :invalid_input}
       {:error, _} = error -> error
-      _ -> {:error, :upload_write_failed}
     end
   end
 
-  defp stage(io, chunks, size) do
+  defp stage(path, io, chunks, size) do
     chunks
     |> Enum.reduce_while(size, fn
       chunk, left
       when is_binary(chunk) and byte_size(chunk) in 1..@chunk and byte_size(chunk) <= left ->
-        case :file.write(io, chunk) do
+        case UploadDisk.write(path, io, chunk) do
           :ok -> {:cont, left - byte_size(chunk)}
+          {:error, :upload_capacity} = error -> {:halt, error}
           {:error, _} -> {:halt, {:error, :upload_write_failed}}
         end
 

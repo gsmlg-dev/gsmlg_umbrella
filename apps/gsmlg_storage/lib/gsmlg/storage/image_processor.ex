@@ -9,7 +9,7 @@ defmodule GSMLG.Storage.ImageProcessor do
 
   require Logger
 
-  alias GSMLG.Storage.{ContentType, S3Client, UploadSource}
+  alias GSMLG.Storage.{ContentType, S3Client, UploadDisk, UploadSource}
   alias Vix.Vips.{Image, Operation}
 
   @max_source_bytes 64 * 1024 * 1024
@@ -31,7 +31,7 @@ defmodule GSMLG.Storage.ImageProcessor do
   def with_original(file, backend, fun) do
     with :ok <- eligible(file),
          true <- vix_available?() do
-      temporary(fn path ->
+      UploadDisk.temporary(file.size, fn path ->
         with :ok <- download(file, backend, path),
              {:ok, image} <- Image.new_from_file(path, access: :VIPS_ACCESS_SEQUENTIAL),
              :ok <- check_header(Image.headers(image)) do
@@ -50,7 +50,8 @@ defmodule GSMLG.Storage.ImageProcessor do
         start = fn _, _, _ -> :crypto.hash_init(:sha256) end
 
         write = fn hash, bytes ->
-          with :ok <- :file.write(io, bytes), do: {:ok, :crypto.hash_update(hash, bytes)}
+          with :ok <- UploadDisk.write(path, io, bytes),
+               do: {:ok, :crypto.hash_update(hash, bytes)}
         end
 
         case S3Client.stream_object(backend, file.s3_key, file.size, :full, start, write) do
@@ -83,7 +84,7 @@ defmodule GSMLG.Storage.ImageProcessor do
     height = opts[:height] || width
 
     if width in 1..@max_thumbnail and height in 1..@max_thumbnail do
-      temporary(fn dst ->
+      UploadDisk.temporary(@max_source_bytes, fn dst ->
         with :ok <- render(path, dst, width, height, opts) do
           UploadSource.with_file(dst, "thumbnail", @max_source_bytes, fun)
         end
@@ -105,21 +106,30 @@ defmodule GSMLG.Storage.ImageProcessor do
       end
 
     with {:ok, image} <- Operation.thumbnail(path, width, height: height, crop: crop) do
-      Image.write_to_stream(image, suffix, save_opts)
-      |> Stream.into(File.stream!(dst))
-      |> Stream.run()
+      stream = Image.write_to_stream(image, suffix, save_opts)
+
+      with {:ok, result} <-
+             File.open(dst, [:write, :raw, :binary], &write_image(dst, &1, stream)),
+           do: result
     end
   rescue
     _ -> {:error, :image_processing_failed}
   end
 
-  defp temporary(fun) do
-    with {:ok, path} <- Plug.Upload.random_file("gsmlg-image") do
-      try do
-        fun.(path)
-      after
-        Plug.Upload.delete(path)
+  defp write_image(path, io, stream) do
+    Enum.reduce_while(stream, @max_source_bytes, fn chunk, left ->
+      size = IO.iodata_length(chunk)
+
+      with true <- size <= left, :ok <- UploadDisk.write(path, io, chunk) do
+        {:cont, left - size}
+      else
+        false -> {:halt, {:error, :image_too_large}}
+        error -> {:halt, error}
       end
+    end)
+    |> case do
+      left when is_integer(left) -> :ok
+      error -> error
     end
   end
 

@@ -4,9 +4,10 @@
 
 LiveView sends 64 KiB chunks. Both storage and Gao Knowledge use the same
 writer. It acknowledges each chunk after a successful local file write and
-checks the declared length again at close. The upload channel owns the Plug
-temporary file until consumption or termination. A cancelled or incomplete
-upload is discarded.
+checks the declared length again at close. The upload channel owns the
+staged file and its disk reservation through form submission. A failed
+entry stays available for retry or cancellation. Successful entries are
+consumed once. A cancelled or incomplete upload is discarded.
 
 `GSMLG.Storage.upload/4` accepts a file path, a Plug upload, or
 `{:stream, filename, byte_count, chunks}`. Supply a lazy enumerable of binary
@@ -47,13 +48,65 @@ Saturation rejects additional requests without queueing file contents.
 Background cleanup retries missing variants. The storage upload form respects
 the smaller of the configured file limit and 5 GiB.
 
-Set `PLUG_TMPDIR` to a private, quota-controlled directory on persistent
-disk. Verify the mount and free space on each node. A memory-backed temporary
-directory charges file pages to the container's memory budget. At the default
-limits ten simultaneous 5 GiB files can occupy 50 GiB before consumption.
-Reserve additional space for internal streams, variants and Browser upload
-reservations. The reservation directory has its own `upload_reservation_dir`
-setting. Enforce per-client admission at the proxy as appropriate.
+### Disk admission and deployment
+
+Give each node its own private, disk-backed directories. The following
+Compose fragment assumes a dedicated 12 GiB volume with a hard filesystem
+quota provisioned on the host. Create the host directory with mode 0700
+and ownership matching the release user before starting the container.
+
+```yaml
+services:
+  gsmlg:
+    volumes:
+      - /srv/gsmlg/upload-node-1:/var/lib/gsmlg/uploads
+    environment:
+      PLUG_TMPDIR: /var/lib/gsmlg/uploads
+      GSMLG_UPLOAD_RESERVATION_DIR: /var/lib/gsmlg/uploads/browser
+      GSMLG_UPLOAD_DISK_BYTES: "8589934592"
+      GSMLG_UPLOAD_DISK_MIN_FREE_BYTES: "268435456"
+```
+
+Verify the mount type, quota and available space inside the container.
+Avoid tmpfs for production staging because file pages consume memory.
+By default ordinary files use `gsmlg-staging` under `PLUG_TMPDIR` or the
+system temporary directory. Browser reservations default to
+`gsmlg-storage-uploads` under the system temporary directory. Keep paths
+stable across restarts. The storage worker checks both directories on
+startup. It rejects symlinks and group- or world-writable leaf directories.
+The runtime needs `df -Pk`. An unreadable capacity probe denies admission.
+
+Each node counts the two directories together when they share a filesystem
+device. Different devices each get the configured byte limit. The default
+limit is 8 GiB and the minimum free space is 256 MiB. At most 1,024 files
+can be reserved per device. The node checks both conditions before creating
+a stage or publishing a Browser reservation.
+
+- The new declaration plus all outstanding declarations fits in the byte limit.
+- Available bytes cover the free-space floor, the new declaration and only
+  the **unwritten** portion of outstanding reservations.
+
+The worker rechecks on subsequent writes after one second or at the next
+chunk beyond a 4 MiB window. It receives sizes and paths only. Writes remain
+in the producer. Filesystem quotas cover external writes, allocation overhead
+and races between probes. When nodes share a volume, assign separate directories
+and hard quotas. Keep the sum of node budgets below the volume's usable space.
+Never mount one staging directory in multiple running nodes.
+
+A private zero-length marker stores the file UUID, byte limit and expiry.
+The startup scan reconciles marked files, keeps active reservations and removes
+abandoned transient files. A transfer can pin its file through cancellation.
+Failed unlinks remain charged and are retried on a 30-second sweep. Do not
+remove markers manually. Drain in-flight Browser uploads before upgrading.
+Older unmarked reservations cannot be finalized and must be requested again.
+
+`GSMLG.Storage.UploadDisk.stats/0` reports reserved and written bytes, file
+count and oldest age per device, plus rejected admissions since worker startup.
+The worker emits `[:gsmlg, :storage, :upload_disk]` for occupied devices every
+30 seconds and `[:gsmlg, :storage, :upload_disk, :rejected]` on denial.
+Enforce per-client request limits at the proxy as appropriate.
+
+### Image processing
 
 Variant generation streams the original to a separate temporary file and
 verifies the recorded digest when present. The automatic raster path skips

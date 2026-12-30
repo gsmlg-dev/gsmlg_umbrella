@@ -12,7 +12,7 @@ defmodule GSMLG.Storage do
   alias GSMLG.Repo
   alias GSMLG.Storage.{StorageFile, StorageFolder, StorageConfig, S3Client, ContentType, Catalog}
 
-  alias GSMLG.Storage.{ImageProcessor, UploadSlots, UploadSource}
+  alias GSMLG.Storage.{ImageProcessor, UploadDisk, UploadSlots, UploadSource}
 
   @max_filename_bytes 255
 
@@ -25,15 +25,18 @@ defmodule GSMLG.Storage do
     with true <- is_binary(tenant) and is_binary(type),
          filename when is_binary(filename) <- attrs[:filename],
          content_type when is_binary(content_type) <- attrs[:content_type],
-         size when is_integer(size) and size >= 0 and size <= max_bytes <- attrs[:size],
+         size when is_integer(size) and size >= 0 <- attrs[:size],
+         :ok <- if(size <= max_bytes, do: :ok, else: {:error, :upload_too_large}),
          checksum when is_binary(checksum) <- attrs[:checksum],
          true <- Regex.match?(~r/\A[0-9a-f]{64}\z/, checksum),
          %DateTime{} = expires_at <- attrs[:expires_at],
          true <- DateTime.after?(expires_at, DateTime.utc_now()),
          {:ok, sanitized} <- sanitize_filename(filename),
          s3_key <- generate_s3_key(tenant, type, sanitized, content_type),
+         {:ok, backend} <- S3Client.capture_backend(),
+         id = Ecto.UUID.generate(),
          reservation <-
-           StorageFile.changeset(%StorageFile{}, %{
+           StorageFile.changeset(%StorageFile{id: id}, %{
              tenant: tenant,
              type: type,
              filename: sanitized,
@@ -43,19 +46,19 @@ defmodule GSMLG.Storage do
              checksum: checksum,
              metadata: %{
                "upload_expires_at" => DateTime.to_iso8601(expires_at),
+               "upload_backend_id" => backend.id,
                "max_bytes" => max_bytes
              },
              variants: %{},
              status: "processing"
            }),
-         {:ok, backend} <- S3Client.capture_backend(),
-         {:ok, file} <- Catalog.update(reservation, backend: backend) do
-      case create_reservation_file(file.id) do
-        :ok ->
+         :ok <- UploadDisk.reserve(id, size, expires_at) do
+      case Catalog.update(reservation, backend: backend) do
+        {:ok, file} ->
           {:ok, file}
 
-        {:error, _reason} = error ->
-          _ = Catalog.delete(file, backend: backend)
+        {:error, _} = error ->
+          _ = UploadDisk.remove(reservation_path(id))
           error
       end
     else
@@ -69,37 +72,44 @@ defmodule GSMLG.Storage do
 
   @doc "Appends one bounded request-body chunk to a durable upload reservation."
   def write_upload(reservation_id, chunk) when is_binary(reservation_id) and is_binary(chunk) do
-    with %StorageFile{status: "processing"} = reservation <-
-           get(reservation_id),
-         true <- not upload_expired?(reservation),
-         {:ok, io} <-
-           :file.open(String.to_charlist(reservation_path(reservation.id)), [
-             :read,
-             :write,
-             :binary
-           ]) do
-      result =
-        with {:ok, current_size} <- :file.position(io, :eof),
-             true <- current_size + byte_size(chunk) <= reservation.size,
-             :ok <- :file.write(io, chunk),
-             :ok <- :file.sync(io) do
-          :ok
-        else
-          false -> {:error, :upload_too_large}
-          {:error, _reason} -> {:error, :upload_write_failed}
-        end
-
-      :file.close(io)
-      result
+    with %StorageFile{status: "processing"} = file <- get(reservation_id),
+         false <- upload_expired?(file),
+         nil <- file.metadata["upload_claim"] do
+      path = reservation_path(file.id)
+      UploadDisk.hold(path, fn -> append_chunk(path, chunk, file.size) end)
     else
       nil -> {:error, :not_found}
-      %StorageFile{} -> {:error, :invalid_upload_reservation}
-      false -> {:error, :upload_expired}
-      {:error, _reason} -> {:error, :upload_write_failed}
+      true -> {:error, :upload_expired}
+      _ -> {:error, :invalid_upload_reservation}
     end
   end
 
   def write_upload(_reservation_id, _chunk), do: {:error, :invalid_upload_chunk}
+
+  defp append_chunk(path, chunk, size) do
+    result =
+      File.open(path, [:read, :write, :raw, :binary], fn io ->
+        with {:ok, offset} <- :file.position(io, :eof),
+             true <- offset + byte_size(chunk) <= size,
+             :ok <- UploadDisk.write(path, io, chunk) do
+          :file.sync(io)
+        end
+      end)
+
+    case result do
+      {:ok, :ok} ->
+        :ok
+
+      {:ok, false} ->
+        {:error, :upload_too_large}
+
+      {:ok, {:error, reason}} when reason in [:upload_capacity, :enospc, :edquot] ->
+        {:error, :upload_capacity}
+
+      _ ->
+        {:error, :upload_write_failed}
+    end
+  end
 
   @doc "Finalizes a bounded reservation using streaming size/hash and bounded object-store writes."
   def finalize_upload(reservation_id, opts \\ [])
@@ -136,7 +146,7 @@ defmodule GSMLG.Storage do
            reservation
            |> StorageFile.status_changeset(%{status: "active"})
            |> Catalog.update(backend: backend) do
-      _ = File.rm(path)
+      _ = UploadDisk.remove(path)
       {:ok, active}
     else
       true -> {:error, :upload_integrity_failed}
@@ -171,27 +181,26 @@ defmodule GSMLG.Storage do
   end
 
   defp reject_current_upload(file, backend) do
-    case file do
-      %StorageFile{status: "processing"} = file ->
-        case File.rm(reservation_path(file.id)) do
-          :ok ->
-            file
-            |> StorageFile.status_changeset(%{status: "deleted"})
-            |> Catalog.update(backend: backend)
+    result =
+      if file.status == "processing", do: remove_reservation_file(file.id), else: :ok
 
-          {:error, :enoent} ->
-            file
-            |> StorageFile.status_changeset(%{status: "deleted"})
-            |> Catalog.update(backend: backend)
+    if result in [:ok, {:error, :enoent}] do
+      file
+      |> StorageFile.status_changeset(%{status: "deleted"})
+      |> Catalog.update(backend: backend)
+    else
+      {:error, :upload_reject_failed}
+    end
+  end
 
-          {:error, _reason} ->
-            {:error, :upload_reject_failed}
-        end
+  # Old, expired reservations predate the disk ledger. Only remove their
+  # UUID path after locking the corresponding processing manifest.
+  defp remove_reservation_file(id) do
+    path = reservation_path(id)
 
-      file ->
-        file
-        |> StorageFile.status_changeset(%{status: "deleted"})
-        |> Catalog.update(backend: backend)
+    case UploadDisk.remove(path) do
+      {:error, :enoent} -> File.rm(path)
+      result -> result
     end
   end
 
@@ -1371,21 +1380,6 @@ defmodule GSMLG.Storage do
 
   # --- Configuration ---
 
-  defp create_reservation_file(reservation_id) do
-    with :ok <- File.mkdir_p(reservation_dir()),
-         {:ok, io} <-
-           :file.open(String.to_charlist(reservation_path(reservation_id)), [
-             :write,
-             :binary,
-             :exclusive
-           ]) do
-      :file.close(io)
-    else
-      {:error, :eexist} -> :ok
-      {:error, _reason} -> {:error, :upload_reservation_failed}
-    end
-  end
-
   defp upload_expired?(%StorageFile{metadata: %{"upload_expires_at" => value}}) do
     case DateTime.from_iso8601(value) do
       {:ok, expires_at, _offset} -> not DateTime.after?(expires_at, DateTime.utc_now())
@@ -1395,15 +1389,7 @@ defmodule GSMLG.Storage do
 
   defp upload_expired?(_file), do: true
 
-  defp reservation_path(reservation_id), do: Path.join(reservation_dir(), reservation_id)
-
-  defp reservation_dir do
-    Application.get_env(
-      :gsmlg_storage,
-      :upload_reservation_dir,
-      Path.join(System.tmp_dir!(), "gsmlg-storage-uploads")
-    )
-  end
+  defp reservation_path(id), do: Path.join(UploadDisk.reservation_dir(), id)
 
   defp storage_client,
     do: Application.get_env(:gsmlg_storage, :upload_s3_client, S3Client)

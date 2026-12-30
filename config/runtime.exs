@@ -141,6 +141,23 @@ if key = System.get_env("GSMLG_API_PROVIDER_KEY") do
   config :gsmlg, :api_provider_encryption_key, key
 end
 
+# Local staging is node-specific and must be configured before storage starts.
+for {env, key} <- [
+      {"GSMLG_UPLOAD_DISK_BYTES", :upload_disk_bytes},
+      {"GSMLG_UPLOAD_DISK_MIN_FREE_BYTES", :upload_disk_min_free_bytes}
+    ],
+    value = System.get_env(env) do
+  case Integer.parse(value) do
+    {bytes, ""} when bytes >= 0 -> config :gsmlg_storage, [{key, bytes}]
+    _ -> raise "#{env} must be a nonnegative byte count"
+  end
+end
+
+if dir = System.get_env("GSMLG_UPLOAD_RESERVATION_DIR") do
+  if Path.type(dir) != :absolute, do: raise("GSMLG_UPLOAD_RESERVATION_DIR must be absolute")
+  config :gsmlg_storage, :upload_reservation_dir, dir
+end
+
 # Reuse the existing TOML-backed public endpoint key for Hologram signing.
 if config_env() == :prod and is_nil(System.get_env("SECRET_KEY_BASE")) do
   case Application.get_env(:gsmlg_web, GSMLG.Web.Endpoint, [])[:secret_key_base] do

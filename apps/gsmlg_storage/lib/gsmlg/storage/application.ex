@@ -12,6 +12,7 @@ defmodule GSMLG.Storage.Application do
 
     children = [
       GSMLG.Storage.UploadSlots,
+      GSMLG.Storage.UploadDisk,
       GSMLG.Storage.CleanupWorker
     ]
 
