@@ -26,7 +26,10 @@ defmodule GSMLG.Storage.EmbeddedESS.Host do
     # room for multiple 64 KiB SDK writes while ESS processes each body window.
     options =
       Keyword.update!(options, :http_limits, fn limits ->
-        Map.put_new(limits, :max_buffer_bytes, 256 * 1024)
+        # HTTP/1 also caps response chunks at max_read_chunk. Align with
+        # the SDK block to reduce admission calls during parallel reads.
+        limits = Map.put_new(limits, :max_buffer_bytes, 256 * 1024)
+        Map.put_new(limits, :max_read_chunk, min(limits.max_buffer_bytes, 64 * 1024))
       end)
 
     children = [

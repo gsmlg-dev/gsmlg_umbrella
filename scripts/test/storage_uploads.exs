@@ -2,9 +2,14 @@
 # POSTGRES_DB=storage_acceptance MIX_ENV=test SKIP_SANDBOX_POOL=true \
 #   mix run --no-start scripts/test/storage_uploads.exs
 # Use a dedicated, quota-controlled TMPDIR and PLUG_TMPDIR, with at least 512 MiB
-# free. Set STORAGE_LARGE_MIB=512 or 5120 only with extra space for staging,
-# multipart objects and ESS metadata. This tests the storage API, not a browser.
+# free. Set STORAGE_LARGE_MIB=128, 512 or 5120 only with extra space for staging,
+# multipart objects and ESS metadata. STORAGE_LOAD=1 enables four simultaneous
+# 32 MiB uploads and Linux resource sampling. See docs/storage/upload-load.md.
 ExUnit.start(seed: 0)
+
+if System.get_env("STORAGE_LOAD") == "single" do
+  ExUnit.configure(exclude: [:test], include: [:single])
+end
 
 defmodule GSMLG.Storage.UploadAcceptance do
   use ExUnit.Case, async: false
@@ -14,12 +19,13 @@ defmodule GSMLG.Storage.UploadAcceptance do
   alias ExStorageServiceSdk, as: S3
   alias GSMLG.{Repo, Storage}
   alias GSMLG.GaoKnowledge.Backup
-  alias GSMLG.Storage.{Catalog, EmbeddedESS.Host, S3Client, UploadDisk, UploadSlots}
+  alias GSMLG.Storage.{Catalog, EmbeddedESS.Host, S3Client, UploadDisk, UploadSlots, UploadSource}
 
   @chunk 65_536
   @mib 1_048_576
   @part 5 * @mib
   @slots 4
+  @load System.get_env("STORAGE_LOAD")
 
   setup_all do
     assert Mix.env() == :test
@@ -43,7 +49,7 @@ defmodule GSMLG.Storage.UploadAcceptance do
     start_supervised!({Repo, pool_size: 2, pool: DBConnection.ConnectionPool})
     host = start_supervised!({Host, %{listener_ip: "127.0.0.1", listener_port: 0}})
     {_, listener, _, _} = List.keyfind(Supervisor.which_children(host), {Gaoxy.HTTP, :http}, 0)
-    %{local: {:ok, {_, port}}} = Gaoxy.info(listener, :http)
+    %{local: {:ok, {{127, 0, 0, 1}, port}}} = Gaoxy.info(listener, :http)
     {:ok, %{id: user}} = IAM.User.create_user("upload-check")
 
     {:ok, %{id: policy}} =
@@ -83,17 +89,31 @@ defmodule GSMLG.Storage.UploadAcceptance do
     :ok
   end
 
+  @tag :single
   @tag timeout: 3_600_000
   test "signed uploads survive stream readback at the multipart boundary", ctx do
     extra =
       case System.get_env("STORAGE_LARGE_MIB") do
         nil -> []
-        size when size in ["512", "5120"] -> [String.to_integer(size) * @mib]
+        size when size in ["128", "512", "5120"] -> [String.to_integer(size) * @mib]
       end
 
-    for size <- [@part - 1, @part, @part + 1, 32 * @mib] ++ extra do
-      {us, :ok} = :timer.tc(fn -> roundtrip(ctx.backend, size, 1) end)
-      IO.puts("storage bytes=#{size} roundtrip_ms=#{div(us, 1000)}")
+    sizes = [@part - 1, @part, @part + 1, 32 * @mib] ++ extra
+    sizes = if @load == "single", do: [List.last(sizes)], else: sizes
+
+    for size <- sizes do
+      sparse = size >= 32 * @mib and System.get_env("STORAGE_SPARSE") == "1"
+
+      run = fn ->
+        if sparse, do: sparse_roundtrip(ctx, size), else: roundtrip(ctx.backend, size, 1)
+      end
+
+      {us, :ok} = measure(ctx.root, fn -> :timer.tc(run) end)
+
+      IO.puts(
+        "storage bytes=#{size} sparse=#{sparse} part_bytes=#{UploadSource.part_size(size)} " <>
+          "roundtrip_ms=#{div(us, 1000)}"
+      )
     end
   end
 
@@ -155,8 +175,45 @@ defmodule GSMLG.Storage.UploadAcceptance do
     verify(ctx.backend, reservation.id, @chunk, digest)
   end
 
-  @tag timeout: 120_000
+  test "a disconnected producer leaves no stage, slot or published object", ctx do
+    owner = self()
+    {:ok, before} = S3Client.list_objects(ctx.backend)
+
+    input =
+      Stream.map(0..(@part - 1)//@chunk, fn offset ->
+        if offset == @mib do
+          send(owner, :staged)
+          Process.sleep(:infinity)
+        end
+
+        :binary.copy("x", @chunk)
+      end)
+
+    producer = Task.async(fn -> upload(@part, input) end)
+    assert_receive :staged, 5_000
+    assert [%{reserved: @part, written: @mib}] = Map.values(UploadDisk.stats().devices)
+    assert transfers() == 1
+    assert nil == Task.shutdown(producer, :brutal_kill)
+
+    # Registry and UploadDisk each observe the owner's exit asynchronously.
+    assert Enum.any?(1..100, fn _ ->
+             Process.sleep(10)
+             transfers() == 0 and UploadDisk.stats().devices == %{}
+           end)
+
+    assert File.ls!(Application.fetch_env!(:gsmlg_storage, :upload_staging_dir)) == []
+    assert {:ok, ^before} = S3Client.list_objects(ctx.backend)
+    roundtrip(ctx.backend, @mib, 14)
+  end
+
+  @tag timeout: 300_000
   test "saturation rejects before staging and the next upload succeeds", ctx do
+    size = if @load == "1", do: 32 * @mib, else: @mib
+    measure(ctx.root, fn -> saturate(ctx.backend, size) end)
+    roundtrip(ctx.backend, @mib, 11)
+  end
+
+  defp saturate(backend, size) do
     owner = self()
 
     holders =
@@ -172,7 +229,8 @@ defmodule GSMLG.Storage.UploadAcceptance do
             end
           end
 
-          roundtrip(ctx.backend, @mib, id, wait)
+          file = publish(size, id + 20, wait)
+          {System.monotonic_time(:microsecond), file}
         end)
       end
 
@@ -182,13 +240,41 @@ defmodule GSMLG.Storage.UploadAcceptance do
     assert [%{reserved: reserved, count: @slots, written: 0}] =
              Map.values(UploadDisk.stats().devices)
 
-    assert reserved == @slots * @mib
-    denied = for _ <- 1..(10 - @slots), do: Task.async(fn -> upload(@mib, reject) end)
+    assert reserved == @slots * size
+    assert transfers() == @slots
+    denied = for _ <- 1..(10 - @slots), do: Task.async(fn -> upload(size, reject) end)
     assert Task.await_many(denied) == List.duplicate({:error, :upload_busy}, 10 - @slots)
+    start = System.monotonic_time(:microsecond)
     for %{pid: pid} <- holders, do: send(pid, :resume)
-    assert Task.await_many(holders, 90_000) == List.duplicate(:ok, @slots)
-    roundtrip(ctx.backend, @mib, 11)
+    results = Task.await_many(holders, 180_000)
+    assert transfers() == 0
+    assert UploadDisk.stats().devices == %{}
+
+    readers = String.to_integer(System.get_env("STORAGE_READERS", "1"))
+    assert readers in 1..@slots
+    times = Enum.sort(for {done, _} <- results, do: done - start)
+    report(times, reserved, length(denied), readers)
+    check = fn {_, file} -> verify(backend, file.id, size, file.checksum) end
+
+    results
+    |> Task.async_stream(check, max_concurrency: readers, timeout: 90_000)
+    |> Enum.each(fn result -> assert result == {:ok, :ok} end)
   end
+
+  defp report(times, reserved, rejected, readers) do
+    rate = Float.round(reserved * 1_000_000 / (@mib * List.last(times)), 2)
+
+    IO.puts(
+      "storage slots=#{@slots} rejected=#{rejected} reserved_bytes=#{reserved} " <>
+        "publish_p50_ms=#{percentile(times, 50)} publish_p95_ms=#{percentile(times, 95)} " <>
+        "aggregate_mib_s=#{rate} readers=#{readers}"
+    )
+  end
+
+  defp percentile(times, p), do: div(Enum.at(times, div(p * length(times) - 1, 100)), 1000)
+
+  defp transfers,
+    do: Enum.count(1..@slots, &(Registry.lookup(UploadSlots, {:transfer, &1}) != []))
 
   @tag timeout: 120_000
   test "a separate knowledge backup verifies and restores while storage accepts uploads", ctx do
@@ -237,6 +323,39 @@ defmodule GSMLG.Storage.UploadAcceptance do
   end
 
   defp roundtrip(backend, size, id, wait \\ fn -> :ok end) do
+    file = publish(size, id, wait)
+    verify(backend, file.id, size, file.checksum)
+  end
+
+  # Keep first and last parts unique. Alternating interior parts let LocalCAS
+  # reuse blobs while the S3 client still sends the complete signed stream.
+  defp sparse_roundtrip(ctx, size) do
+    path = Path.join(ctx.root, "sparse-#{size}.bin")
+    part = UploadSource.part_size(size)
+
+    File.open!(path, [:write, :exclusive, :raw, :binary], fn io ->
+      Enum.each(0..(size - 1)//part, fn offset ->
+        marker =
+          if offset == 0 or offset + part >= size,
+            do: offset,
+            else: 1 + rem(div(offset, part), 2)
+
+        :ok = :file.pwrite(io, offset, <<size::64, marker::64>>)
+      end)
+
+      :ok = :file.pwrite(io, size - 1, <<0>>)
+    end)
+
+    digest = digest(File.stream!(path, @chunk))
+
+    assert {:ok, %{status: "active", checksum: ^digest, size: ^size} = file} =
+             Storage.upload(path, "test", "attachment")
+
+    File.rm!(path)
+    verify(ctx.backend, file.id, size, digest)
+  end
+
+  defp publish(size, id, wait) do
     chunks =
       Stream.map(0..(size - 1)//@chunk, fn offset ->
         block = :crypto.hash(:sha256, <<id, offset::64>>)
@@ -244,8 +363,7 @@ defmodule GSMLG.Storage.UploadAcceptance do
         binary_part(:binary.copy(block, div(@chunk, 32)), 0, n)
       end)
 
-    digest =
-      Enum.reduce(chunks, :crypto.hash_init(:sha256), &:crypto.hash_update(&2, &1)) |> hex()
+    digest = digest(chunks)
 
     input =
       Stream.transform(chunks, false, fn chunk, ready ->
@@ -255,7 +373,7 @@ defmodule GSMLG.Storage.UploadAcceptance do
 
     assert {:ok, %{status: "active", checksum: ^digest, size: ^size} = file} = upload(size, input)
 
-    verify(backend, file.id, size, digest)
+    file
   end
 
   defp verify(backend, id, size, digest) do
@@ -269,10 +387,50 @@ defmodule GSMLG.Storage.UploadAcceptance do
     :ok
   end
 
+  defp digest(chunks),
+    do: Enum.reduce(chunks, :crypto.hash_init(:sha256), &:crypto.hash_update(&2, &1)) |> hex()
+
   defp hex(hash), do: Base.encode16(:crypto.hash_final(hash), case: :lower)
 
   defp upload(size, chunks),
     do: Storage.upload({:stream, "check.bin", size, chunks}, "test", "attachment")
+
+  defp measure(root, fun) do
+    if @load in ["1", "single"] do
+      sampler = Task.async(fn -> sample(root, 0, 0, 0) end)
+
+      try do
+        fun.()
+      after
+        send(sampler.pid, :stop)
+        Task.await(sampler, 10_000)
+      end
+    else
+      fun.()
+    end
+  end
+
+  defp sample(root, rss, binaries, disk) do
+    [_, kb] = Regex.run(~r/VmRSS:\s+(\d+)/, File.read!("/proc/self/status"))
+    # Staging files can disappear while du walks the directory.
+    sample = System.cmd("du", ["-sk", root], stderr_to_stdout: true)
+    rss = max(rss, String.to_integer(kb))
+    binaries = max(binaries, :erlang.memory(:binary))
+
+    disk =
+      case sample do
+        {usage, 0} -> max(disk, elem(Integer.parse(usage), 0))
+        {_, _} -> disk
+      end
+
+    receive do
+      :stop ->
+        assert disk > 0, "could not measure the test root"
+        IO.puts("storage rss_kib=#{rss} binary_bytes=#{binaries} root_kib=#{disk}")
+    after
+      150 -> sample(root, rss, binaries, disk)
+    end
+  end
 
   defp configure(root) do
     metadata = Path.join(root, "metadata")
