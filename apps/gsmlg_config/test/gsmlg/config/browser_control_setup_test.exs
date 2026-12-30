@@ -4,12 +4,18 @@ defmodule GSMLG.Config.BrowserControlSetupTest do
   alias GSMLG.Config.Setup
 
   setup do
-    previous_browser = Application.get_env(:gsmlg_browser, :settings)
+    previous_browser = Application.get_all_env(:gsmlg_browser)
     previous_styx = Application.get_env(:gsmlg, Styx)
     previous_commander = Application.get_env(:gsmlg_commander, GSMLG.Commander)
 
     on_exit(fn ->
-      restore_env(:gsmlg_browser, :settings, previous_browser)
+      # setup_browser/1 also sets individual limits and the signed upload URL.
+      for {key, _} <- Application.get_all_env(:gsmlg_browser),
+          not Keyword.has_key?(previous_browser, key) do
+        Application.delete_env(:gsmlg_browser, key)
+      end
+
+      Application.put_all_env(gsmlg_browser: previous_browser)
       restore_env(:gsmlg, Styx, previous_styx)
       restore_env(:gsmlg_commander, GSMLG.Commander, previous_commander)
     end)

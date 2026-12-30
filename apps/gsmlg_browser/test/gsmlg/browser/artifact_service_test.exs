@@ -6,6 +6,8 @@ defmodule GSMLG.Browser.ArtifactServiceTest do
   alias GSMLG.Browser.Workers.ArtifactAckWorker
   alias GSMLG.Commander.Protocol.{ArtifactManifest, RPCResponse}
 
+  @upload_base_url "https://admin.example.test/browser-artifact-uploads"
+
   defmodule FakeStorage do
     def prepare_upload(tenant, type, attrs, _opts) do
       id = Ecto.UUID.generate()
@@ -172,7 +174,7 @@ defmodule GSMLG.Browser.ArtifactServiceTest do
     assert {:ok, %Artifact{status: "uploading"} = artifact, target} =
              ArtifactService.prepare_upload(ctx.node.commander_id, manifest,
                storage: FakeStorage,
-               upload_base_url: "https://admin.example.test/browser-artifact-uploads"
+               upload_base_url: @upload_base_url
              )
 
     assert target.method == "PUT"
@@ -218,7 +220,7 @@ defmodule GSMLG.Browser.ArtifactServiceTest do
     {:ok, artifact, target} =
       ArtifactService.prepare_upload(ctx.node.commander_id, manifest,
         storage: FakeStorage,
-        upload_base_url: "https://admin.example.test/browser-artifact-uploads"
+        upload_base_url: @upload_base_url
       )
 
     ack = fn _job, _artifact -> send(self(), :acked) end
@@ -240,7 +242,7 @@ defmodule GSMLG.Browser.ArtifactServiceTest do
   test "temporary failures allow a fresh signed reservation without reviving old handles", ctx do
     content = "body"
     manifest = manifest(ctx, content, "download", "text/plain", "file.txt", "signed_upload")
-    opts = [storage: FakeStorage, upload_base_url: "https://admin.example.test"]
+    opts = [storage: FakeStorage, upload_base_url: @upload_base_url]
     agent = ctx.node.commander_id
 
     assert {:error, :upload_capacity} =
@@ -286,7 +288,7 @@ defmodule GSMLG.Browser.ArtifactServiceTest do
 
   test "a late or duplicate finish cannot delete a valid object", ctx do
     manifest = manifest(ctx, "x", "download", "text/plain", "file.txt", "signed_upload")
-    opts = [storage: FakeStorage, upload_base_url: "https://admin.example.test"]
+    opts = [storage: FakeStorage, upload_base_url: @upload_base_url]
 
     {:ok, artifact, target} =
       ArtifactService.prepare_upload(ctx.node.commander_id, manifest, opts)
@@ -315,7 +317,7 @@ defmodule GSMLG.Browser.ArtifactServiceTest do
 
   test "expiry during transfer prevents publication and acknowledgement", ctx do
     manifest = manifest(ctx, "x", "download", "text/plain", "file.txt", "signed_upload")
-    opts = [storage: FakeStorage, upload_base_url: "https://admin.example.test"]
+    opts = [storage: FakeStorage, upload_base_url: @upload_base_url]
 
     {:ok, artifact, target} =
       ArtifactService.prepare_upload(ctx.node.commander_id, manifest, opts)
@@ -556,7 +558,7 @@ defmodule GSMLG.Browser.ArtifactServiceTest do
     assert {:ok, %Artifact{status: "uploading"}} =
              ArtifactService.transfer_pending(pending,
                storage: FakeStorage,
-               upload_base_url: "https://admin.example.test/browser-artifact-uploads",
+               upload_base_url: @upload_base_url,
                dispatch: dispatch
              )
 
@@ -603,7 +605,7 @@ defmodule GSMLG.Browser.ArtifactServiceTest do
 
     opts = [
       storage: FakeStorage,
-      upload_base_url: "https://admin.example.test/browser-artifact-uploads",
+      upload_base_url: @upload_base_url,
       dispatch: dispatch
     ]
 
@@ -661,7 +663,7 @@ defmodule GSMLG.Browser.ArtifactServiceTest do
 
     opts = [
       storage: FakeStorage,
-      upload_base_url: "https://admin.example.test/browser-artifact-uploads",
+      upload_base_url: @upload_base_url,
       dispatch: disconnect
     ]
 
@@ -705,7 +707,7 @@ defmodule GSMLG.Browser.ArtifactServiceTest do
         "remote_pending"
       )
 
-    opts = [storage: FakeStorage, upload_base_url: "https://admin.example.test"]
+    opts = [storage: FakeStorage, upload_base_url: @upload_base_url]
     {:ok, pending} = ArtifactService.register_pending(ctx.node.commander_id, manifest)
 
     success = fn request ->
