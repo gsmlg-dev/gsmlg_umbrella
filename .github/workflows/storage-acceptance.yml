@@ -1,0 +1,92 @@
+name: Storage acceptance
+
+# Keep the large transfer out of the regular PR suite. Exercise this job on
+# its own changes on main, or start it explicitly from the Actions UI.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/storage-acceptance.yml
+
+permissions:
+  contents: read
+
+jobs:
+  signed-5gib:
+    name: 5 GiB streamed upload and signed ESS readback
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: gsmlg_test
+          POSTGRES_PASSWORD: gsmlg_test
+          POSTGRES_DB: storage_acceptance
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gsmlg_test -d storage_acceptance"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - uses: erlef/setup-beam@v1
+        id: beam
+        with:
+          elixir-version: '1.18.4'
+          otp-version: '28'
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            deps
+            _build
+          key: ${{ runner.os }}-mix-elixir-${{ steps.beam.outputs.elixir-version }}-otp-${{ steps.beam.outputs.otp-version }}-${{ hashFiles('mix.lock', 'ess-source.lock') }}
+
+      - name: Build the locked test modules
+        env:
+          MIX_ENV: test
+        run: |
+          bash scripts/bootstrap_ess.sh
+          mix deps.get
+          mix compile
+
+      - name: Stream 5 GiB through local staging and ESS on disk
+        env:
+          MIX_ENV: test
+          SKIP_SANDBOX_POOL: 'true'
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_USER: gsmlg_test
+          POSTGRES_PASSWORD: gsmlg_test
+          POSTGRES_DB: storage_acceptance
+          STORAGE_LOAD: single
+          STORAGE_LARGE_MIB: '5120'
+          STORAGE_SPARSE: '0'
+        run: |
+          set -euo pipefail
+          root=$(mktemp -d "$RUNNER_TEMP/storage-acceptance.XXXXXXXX")
+          trap 'rm -rf -- "$root"' EXIT
+          export TMPDIR="$root" PLUG_TMPDIR="$root"
+          df -hT "$root"
+          case "$(findmnt -T "$root" -n -o FSTYPE)" in
+            tmpfs|ramfs) echo "Disk-backed test directory required" >&2; exit 1 ;;
+          esac
+          # Stage, all parts, assembled object and headroom for the test VM.
+          available=$(df -Pk "$root" | awk 'NR == 2 { print $4 }')
+          if ((available < 17 * 1024 * 1024)); then
+            echo "Need at least 17 GiB free for non-sparse 5 GiB acceptance" >&2
+            exit 1
+          fi
+          mix run --no-compile --no-start scripts/test/storage_uploads.exs | tee "$root/result.log"
+          grep -F 'storage bytes=5368709120 sparse=false part_bytes=134217728 ' "$root/result.log"
+          test -z "$(find "$root" -maxdepth 1 -type d -name 'storage-*' ! -path "$root" -print -quit)"
