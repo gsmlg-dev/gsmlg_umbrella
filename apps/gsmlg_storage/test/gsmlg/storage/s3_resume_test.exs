@@ -153,7 +153,35 @@ defmodule GSMLG.Storage.S3ResumeTest do
     end
   end
 
-  test "requires a unique strong ETag, confirmed length and forward progress" do
+  test "a close before the first byte reopens only the original span with If-Match" do
+    serve("", 8, fault: :closed)
+    serve("abc", 8, range: "bytes 0-7/8", fault: :closed)
+    serve("defgh", 5, range: "bytes 3-7/8")
+    assert {:ok, 8} = read()
+    assert_received {:get, nil, nil, _}
+    assert_received {:start, 200, 8, nil}
+    assert_received {:get, "bytes=0-7", @etag, 1}
+    assert_received {:write, 0, "abc"}
+    assert_received {:get, "bytes=3-7", @etag, 1}
+    assert_received {:write, 3, "defgh"}
+    refute_received {:start, _, _, _}
+    refute_received {:write, _, _}
+    refute_received {:get, _, _, _}
+  end
+
+  test "a continuation that delivers no bytes cannot trigger another GET" do
+    serve("", 5, range: "bytes 2-6/8", fault: :closed)
+    serve("", 5, range: "bytes 2-6/8", fault: :closed)
+    assert {:interrupted, %Error{code: :closed}, 0} = read({2, 6})
+    assert_received {:get, "bytes=2-6", nil, _}
+    assert_received {:start, 206, 5, "bytes 2-6/8"}
+    assert_received {:get, "bytes=2-6", @etag, 1}
+    refute_received {:start, _, _, _}
+    refute_received {:write, _, _}
+    refute_received {:get, _, _, _}
+  end
+
+  test "requires a unique strong ETag, confirmed length and a nonempty remainder" do
     for tags <- [[], [@etag, @etag], [~s(W/"weak")], ["*"], [~s("one","two")]] do
       serve("a", 8, fault: :closed, etags: tags)
       assert {:interrupted, %Error{code: :closed}, 1} = read()
@@ -161,7 +189,7 @@ defmodule GSMLG.Storage.S3ResumeTest do
 
     serve("a", nil, fault: :closed)
     assert {:interrupted, %Error{code: :closed}, 1} = read()
-    serve("", 8, fault: :closed)
+    serve("", 8, fault: :closed, etags: [])
     assert {:interrupted, %Error{code: :closed}, 0} = read()
     serve("abcdefgh", 8, fault: :closed)
     assert {:interrupted, %Error{code: :closed}, 8} = read()
@@ -204,6 +232,8 @@ defmodule GSMLG.Storage.S3ResumeTest do
   end
 
   test "no implicit resumption, no retry on idle timeout or sink rejection" do
+    serve("", 8, fault: :closed)
+    assert {:interrupted, %Error{code: :closed}, 0} = read(:full, [])
     serve("ab", 8, fault: :closed)
     assert {:interrupted, %Error{code: :closed}, 0} = read(:full, [])
     serve("ab", 8, fault: :read_idle_timeout)

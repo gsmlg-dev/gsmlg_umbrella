@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   signed-5gib:
-    name: 5 GiB streamed upload and signed ESS readback
+    name: 5 GiB streamed upload, signed ESS readback and concurrent transfers
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -58,10 +58,10 @@ jobs:
           MIX_ENV: test
         run: |
           bash scripts/bootstrap_ess.sh
-          mix deps.get
+          mix deps.get --check-locked
           mix compile
 
-      - name: Stream 5 GiB through local staging and ESS on disk
+      - name: Verify a 5 GiB stream and 100 concurrent-load publications on disk
         env:
           MIX_ENV: test
           SKIP_SANDBOX_POOL: 'true'
@@ -88,6 +88,12 @@ jobs:
             exit 1
           fi
           mix run --no-compile --no-start scripts/test/storage_uploads.exs | tee "$root/result.log"
+          # Verify the actual runtime, including when restoring compiled modules.
+          for app in gaoxy gaoxy_http; do
+            version=$(awk -F'"' -v app="$app" '$2 == app { print $4 }' mix.lock)
+            test -n "$version"
+            grep -Fx "storage runtime=$app version=$version" "$root/result.log" >> "$GITHUB_STEP_SUMMARY"
+          done
           grep -F 'storage bytes=5368709120 sparse=false part_bytes=134217728 ' "$root/result.log"
           # Count only completed, in-order parts. An SDK retry retains its part number.
           awk '/^storage part=/ {
@@ -113,4 +119,11 @@ jobs:
             END {printf "storage part_p50_ms=%d part_p95_ms=%d part_max_ms=%d\n", p50, p95, $1}' \
             "$root/latencies" | tee -a "$GITHUB_STEP_SUMMARY"
           grep -E '^storage (bytes|rss_kib|complete_ms)=' "$root/result.log" >> "$GITHUB_STEP_SUMMARY"
+          test -z "$(find "$root" -maxdepth 1 -type d -name 'storage-*' ! -path "$root" -print -quit)"
+
+          # Start a fresh BEAM and ESS store after reclaiming the large object.
+          unset STORAGE_LARGE_MIB
+          STORAGE_LOAD=tail STORAGE_READERS=4 mix run --no-compile --no-start scripts/test/storage_uploads.exs | tee "$root/tail.log"
+          grep -F 'storage rounds=25 slots=4 readers=4 verified=100 rejected=150 expected_rejected=150 ' "$root/tail.log" >> "$GITHUB_STEP_SUMMARY"
+          grep -F 'storage verified_parts=700 ' "$root/tail.log" >> "$GITHUB_STEP_SUMMARY"
           test -z "$(find "$root" -maxdepth 1 -type d -name 'storage-*' ! -path "$root" -print -quit)"

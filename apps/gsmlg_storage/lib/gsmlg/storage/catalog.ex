@@ -81,6 +81,7 @@ defmodule GSMLG.Storage.Catalog do
   end
 
   defp read_manifest(S3Client, backend, key, true), do: S3Client.get_manifest(backend, key)
+  defp read_manifest(S3Client, backend, key, _), do: S3Client.read_catalog_manifest(backend, key)
   defp read_manifest(client, backend, key, _), do: client.get_object(backend, key)
 
   @doc "Read an ordered page of manifest keys without loading any object bodies."

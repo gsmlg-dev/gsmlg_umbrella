@@ -54,9 +54,12 @@ successive 1 MiB fixed-length Plug reads, including the final copy. A local
 gate check verifies the owner, active request and allocation before reuse.
 Underfunded reads use normal admission. Funded file responses keep their
 write deadline across the gate and socket. New budget requests still have
-a 50 ms deadline. The umbrella locks `gaoxy`, `gaoxy_http` and the
-`gaoxy_websock_adapter` package at 0.16.11. The storage host and both
-Phoenix apps require at least that version of `gaoxy_http`.
+a 50 ms deadline. In 0.16.12 the first H1 header fragment is accounted
+for once. Empty responses avoid an extra send and fixed response bodies
+can reuse settled credit. A late reservation retains its cleanup receipt
+even if the first release times out. The umbrella locks `gaoxy`, `gaoxy_http`
+and the `gaoxy_websock_adapter` package at 0.16.12. The storage host and
+both Phoenix apps require at least that version of `gaoxy_http`.
 
 A control using a signed 12 MiB part paused the receiving socket after
 4 MiB, then accepted a retry of the same part. With a 60 s write idle
@@ -157,6 +160,24 @@ reports failed SDK publications per round and withholds latency
 percentiles if any publication fails.
 The client, server and disk share one host, so these samples describe this
 workload and cannot predict production percentiles.
+
+### Gaoxy 0.16.12 integration diagnostics
+
+An initial local trial using the 0.16.12 core and HTTP code verified
+54 of 56 publications in the first 14 rounds. Two manifest writes had
+indeterminate transport outcomes. A disconnected catalog GET stopped the
+next round. A second trial stopped during payload readback in round five.
+Neither trial produced latency percentiles. The first log recorded 404s
+on the first confirmation reads, without the exact second error codes.
+The second log recorded a closed stream without a resume event. Neither
+log establishes that every disconnect came from the admission gate.
+
+The recovery tests exercise an initial conditional PUT that loses its
+response, a truncated ordinary catalog GET and a signed object GET closed
+between headers and the first byte. The latter consumes one of the two
+existing conditional retries. A continuation must make progress to earn
+the next retry. Count `storage catalog_read_retry_ms` separately from
+payload resumes.
 
 ### Gaoxy 0.16.11 results on 2026-12-31
 
@@ -286,6 +307,9 @@ changes on main. The job checks disk space, the test result, transfer size,
 part size and cleanup. The job reports total and failed HTTP attempts,
 nearest-rank p50 and p95 over all 40 completed parts, maximum part latency
 and sampled resource peaks. Part latency includes retries and SDK backoff.
+After cleanup a fresh BEAM and ESS store run the concurrent test on the
+same runner. It must verify 100 publications in 25 rounds, with 700
+completed parts and 150 excess requests rejected before staging.
 
 The default transport emits `[:gsmlg, :storage, :upload_part, :attempt]`
 for each numbered part attempt, including transient failures followed by
@@ -293,6 +317,13 @@ success. The script prints the part number, attempt, HTTP status or transport
 error, and duration. Match these lines to Gaoxy rejections, conditional GETs
 and write confirmations. A write idle timeout identifies a stalled socket
 write. A request timeout alone does not identify the stalled phase.
+
+The [5 GiB run on Gaoxy 0.16.11](https://github.com/gsmlg-dev/gsmlg_umbrella/actions/runs/52969895839)
+at `406714f` finished in 193.065 s. The 40 parts required 48 attempts.
+Part p50, p95 and maximum were 1.310 s, 7.221 s and 13.911 s. Completion
+took 36.310 s and the signed readback matched. The sampled BEAM RSS peaked
+at 174,036 KiB. Current runs check both loaded Gaoxy versions against
+`mix.lock` and reject a changed dependency resolution.
 
 The [earlier 5 GiB run](https://github.com/gsmlg-dev/gsmlg_umbrella/actions/runs/52802634496)
 at `3fece0f` finished in 869.725 s. Of the 40 parts, 28 took 1.213–1.482 s

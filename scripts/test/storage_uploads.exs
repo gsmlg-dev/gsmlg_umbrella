@@ -55,6 +55,13 @@ defmodule GSMLG.Storage.UploadAcceptance do
 
     start_supervised!({Repo, pool_size: 2, pool: DBConnection.ConnectionPool})
     host = start_supervised!({Host, %{listener_ip: "127.0.0.1", listener_port: 0}})
+
+    for app <- [:gaoxy, :gaoxy_http] do
+      version = to_string(Application.spec(app, :vsn))
+      assert version != ""
+      IO.puts("storage runtime=#{app} version=#{version}")
+    end
+
     {_, listener, _, _} = List.keyfind(Supervisor.which_children(host), {Gaoxy.HTTP, :http}, 0)
     %{local: {:ok, {{127, 0, 0, 1}, port}}} = Gaoxy.info(listener, :http)
     {:ok, %{id: user}} = IAM.User.create_user("upload-check")
@@ -109,6 +116,7 @@ defmodule GSMLG.Storage.UploadAcceptance do
         [:gaoxy, :admission_rejected],
         [:gaoxy, :resource_budget_rejected],
         [:gsmlg, :storage, :read_resume],
+        [:gsmlg, :storage, :catalog_read_retry],
         [:gsmlg, :storage, :confirmation_read_retry],
         [:gsmlg, :storage, :write_confirmation]
       ]
@@ -299,6 +307,7 @@ defmodule GSMLG.Storage.UploadAcceptance do
       [:gsmlg, :storage, :manifest_create_retry],
       [:gsmlg, :storage, :multipart_create_error],
       [:gsmlg, :storage, :read_resume],
+      [:gsmlg, :storage, :catalog_read_retry],
       [:gsmlg, :storage, :confirmation_read_retry],
       [:gsmlg, :storage, :write_confirmation],
       [:gaoxy, :admission_rejected],
@@ -335,7 +344,8 @@ defmodule GSMLG.Storage.UploadAcceptance do
   def count_transfer([:gsmlg, :storage, :read_resume], _, _, counters),
     do: :counters.add(counters, 3, 1)
 
-  def count_transfer([:gsmlg, :storage, :confirmation_read_retry] = event, measurements, meta, _) do
+  def count_transfer([:gsmlg, :storage, name] = event, measurements, meta, _)
+      when name in [:catalog_read_retry, :confirmation_read_retry] do
     report_part(event, measurements, meta, nil)
   end
 
@@ -451,6 +461,10 @@ defmodule GSMLG.Storage.UploadAcceptance do
 
   def report_part([:gsmlg, :storage, :read_resume], %{delay_ms: delay}, _, _) do
     IO.puts("storage read_resume_ms=#{delay}")
+  end
+
+  def report_part([:gsmlg, :storage, :catalog_read_retry], %{delay_ms: delay}, _, _) do
+    IO.puts("storage catalog_read_retry_ms=#{delay}")
   end
 
   def report_part([:gsmlg, :storage, :confirmation_read_retry], %{delay_ms: delay}, metadata, _) do

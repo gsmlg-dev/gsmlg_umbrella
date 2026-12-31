@@ -180,13 +180,12 @@ defmodule GSMLG.Storage.S3Client do
     end
   end
 
-  defp recover_create(
-         {:error, %Error{category: :service, http_status: 503}},
-         backend,
-         key,
-         data,
-         deadline
-       ) do
+  # A lost response can race the original PUT just like a 503. Only a
+  # fresh, conditional intent and two NoSuchKey responses reach this path.
+  defp recover_create({:error, %Error{} = error}, backend, key, data, deadline)
+       when (error.category == :service and error.http_status == 503) or
+              (error.category == :transport and is_nil(error.http_status) and
+                 error.code in [:outcome_indeterminate, :econnreset, :epipe, :enetreset, :einval]) do
     left = deadline - System.monotonic_time(:millisecond)
 
     if left > 0 do
@@ -738,7 +737,8 @@ defmodule GSMLG.Storage.S3Client do
       stream = %{backend: backend, key: key, size: size, checkpoint: checkpoint, write: write}
 
       with {:ok, response, sink, etag} <- open_initial(stream, request, start, opts[:confirm]) do
-        consume_stream(stream, request, response, sink, etag, @resume_delays)
+        delays = if checkpoint, do: @resume_delays, else: []
+        consume_stream(stream, request, response, sink, etag, delays)
       end
     after
       if checkpoint, do: :ets.delete(checkpoint)
@@ -858,15 +858,19 @@ defmodule GSMLG.Storage.S3Client do
   defp progress(nil, initial), do: initial
   defp progress(table, initial), do: :ets.lookup_element(table, :progress, 2, initial)
 
+  # The initial GET can close after sending validated headers but before
+  # the first byte. A conditional retry at the same offset consumes one of
+  # the two slots. A continuation must make progress to use another slot.
   defp interrupted(
          stream,
          request,
          %Error{category: :transport, code: :closed},
          {acc, left},
          etag,
-         [delay | rest]
+         [delay | rest] = delays
        )
-       when is_binary(etag) and left > 0 and left < request.length do
+       when is_binary(etag) and left > 0 and
+              (left < request.length or delays == @resume_delays) do
     first = request.last - left + 1
     remaining = stream_request(stream.size, {first, request.last})
     # Spread reconnects after a burst of simultaneous disconnects.
@@ -897,21 +901,59 @@ defmodule GSMLG.Storage.S3Client do
   defp write_chunk(_, _, _, _),
     do: {:error, Error.new(:protocol, "Object exceeds expected length", code: :long_body)}
 
+  # The SDK retries opening a GET, but the body is consumed after it returns.
+  # No manifest bytes have reached the caller. Discard the partial generation
+  # and allow one fresh GET, without changing payload or cleanup reads.
+  @doc false
+  def read_catalog_manifest(%{client: client, bucket: bucket}, key) do
+    started = System.monotonic_time(:millisecond)
+
+    with {:ok, response} <- ExStorageServiceSdk.get_object_stream(client, bucket, key) do
+      case consume_object(client, response) do
+        {:error, %Error{category: :transport, code: reason}} = error
+        when reason in [:closed, :econnreset, :enetreset, :epipe] ->
+          retry_catalog_read(client, bucket, key, started, error)
+
+        result ->
+          result
+      end
+    end
+  end
+
+  defp retry_catalog_read(client, bucket, key, started, error) do
+    delay = 150
+    deadline = started + min(client.timeout, 60_000)
+
+    with true <- deadline - System.monotonic_time(:millisecond) > delay,
+         :ok <- Process.sleep(delay),
+         left when left > 0 <- deadline - System.monotonic_time(:millisecond) do
+      :telemetry.execute([:gsmlg, :storage, :catalog_read_retry], %{delay_ms: delay}, %{})
+      opts = [timeout: left, max_attempts: 1, skip_region_correction: true]
+      read_object(client, bucket, key, %{}, opts)
+    else
+      _ -> error
+    end
+  end
+
   # Upload limits do not bound existing objects or internal catalog metadata.
   # Consume the SDK stream to preserve full reads above its 8 MiB buffer default.
-  defp read_object(client, bucket, key, input) do
-    with {:ok, response} <- ExStorageServiceSdk.get_object_stream(client, bucket, key, input) do
-      case ExStorageServiceSdk.S3.Decoder.decode_headers("GetObject", response) do
-        {:ok, _metadata} ->
-          with {:ok, chunks, _metadata} <-
-                 client.transport.consume(response, [], &{:ok, [&1 | &2]}, []) do
-            {:ok, chunks |> Enum.reverse() |> IO.iodata_to_binary()}
-          end
+  defp read_object(client, bucket, key, input, opts \\ []) do
+    with {:ok, response} <-
+           ExStorageServiceSdk.get_object_stream(client, bucket, key, input, opts),
+         do: consume_object(client, response)
+  end
 
-        {:error, _} = error ->
-          client.transport.close(response)
-          error
-      end
+  defp consume_object(client, response) do
+    case ExStorageServiceSdk.S3.Decoder.decode_headers("GetObject", response) do
+      {:ok, _metadata} ->
+        with {:ok, chunks, _metadata} <-
+               client.transport.consume(response, [], &{:ok, [&1 | &2]}, []) do
+          {:ok, chunks |> Enum.reverse() |> IO.iodata_to_binary()}
+        end
+
+      {:error, _} = error ->
+        client.transport.close(response)
+        error
     end
   end
 

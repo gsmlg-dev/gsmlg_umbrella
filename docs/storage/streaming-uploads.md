@@ -79,9 +79,10 @@ update. It leaves the multipart upload intact while completion is uncertain.
   probe. A different manifest, a conflicting digest or a failed payload
   stream ends the check without another GET.
 * A fresh ordinary upload creates its processing manifest with
-  `If-None-Match: *`. Only a 503 followed by two signed GETs that both
-  return 404 with `NoSuchKey` permits one more conditional creation of
-  exactly the same bytes. Both attempts require a backend that enforces
+  `If-None-Match: *`. After a service 503 or an ambiguous transport
+  failure without an HTTP status, two signed GETs must both return 404
+  with `NoSuchKey` before one more conditional creation of the exact same
+  bytes is allowed. Both attempts require a backend that enforces
   the condition atomically. Neither can overwrite a later activation.
   A failed second creation, including a 412, requires a final exact
   readback. The conditional recovery and its reads share the original
@@ -100,6 +101,13 @@ read. `[:gsmlg, :storage, :manifest_create_retry]` counts conditional
 creation retries. `[:gsmlg, :storage, :multipart_create_error]` reports
 the category and HTTP status of a failed multipart initiation. These
 events omit keys, payloads and authorization data.
+
+Ordinary catalog reads handle a disconnect after the GET headers separately.
+The reader discards the partial manifest, waits 150 ms and issues at most
+one fresh GET on the captured backend within the remaining client timeout
+(capped at 60 s from the start of the read). It never appends bytes from
+another generation. The event `[:gsmlg, :storage, :catalog_read_retry]`
+records the delay. Cleanup and write confirmation keep their own limits.
 
 Gao Knowledge retains its 32 MiB limit. Its disk-backed reader feeds the
 existing create-only ESS operation with a pinned bucket generation. Browser

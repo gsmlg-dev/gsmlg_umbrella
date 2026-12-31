@@ -190,15 +190,16 @@ defmodule GSMLG.Storage.WriteConfirmationTest do
     assert UploadDisk.stats().devices == %{}
   end
 
-  for {name, replies, expected} <- [
+  for initial <- [:unavailable, :lost],
+      {name, replies, expected} <- [
         {:accepted, [:accepted], :ok},
         {:raced, [:precondition, :same], :ok},
         {:lost, [:lost, :same], :ok},
         {:conflicting, [:precondition, :different], :unknown},
         {:still_missing, [:lost, :missing], :unknown}
       ] do
-    test "a new manifest retries its conditional creation after 503 and two NoSuchKey reads (#{name})" do
-      listen({:manifest, [:unavailable, :missing, :missing] ++ unquote(replies), nil})
+    test "a new manifest retries conditional creation after #{initial} and two NoSuchKey reads (#{name})" do
+      listen({:manifest, [unquote(initial), :missing, :missing] ++ unquote(replies), nil})
       result = Catalog.save(intent(), client: S3Client, create_only: true)
 
       assert_received {:manifest, :PUT, key, "*", data}
@@ -214,22 +215,29 @@ defmodule GSMLG.Storage.WriteConfirmationTest do
   end
 
   test "a late first creation confirmed by GET needs no second PUT" do
-    listen({:manifest, [:unavailable, :missing, :same], nil})
+    for initial <- [:unavailable, :lost] do
+      listen({:manifest, [initial, :missing, :same], nil})
 
-    assert {:ok, %{status: "processing"}} =
-             Catalog.save(intent(), client: S3Client, create_only: true)
+      assert {:ok, %{status: "processing"}} =
+               Catalog.save(intent(), client: S3Client, create_only: true)
 
-    assert_received {:manifest, :PUT, key, "*", _}
-    assert_received {:manifest, :GET, ^key, nil, ""}
-    assert_received {:manifest, :GET, ^key, nil, ""}
-    refute_received {:manifest, _, _, _, _}
+      assert_received {:manifest, :PUT, key, "*", _}
+      assert_received {:manifest, :GET, ^key, nil, ""}
+      assert_received {:manifest, :GET, ^key, nil, ""}
+      refute_received {:manifest, _, _, _, _}
+    end
   end
 
   test "a missing bucket cannot authorize another conditional creation" do
-    for last <- [:no_bucket, :missing] do
-      listen({:manifest, [:unavailable, :no_bucket, last], nil})
+    for initial <- [:unavailable, :lost],
+        {first, last} <- [
+          {:no_bucket, :no_bucket},
+          {:no_bucket, :missing},
+          {:missing, :no_bucket}
+        ] do
+      listen({:manifest, [initial, first, last], nil})
 
-      assert {:error, %Error{code: :outcome_indeterminate}} =
+      assert {:error, %Error{code: :outcome_indeterminate, retryable: false}} =
                Catalog.save(intent(), client: S3Client, create_only: true)
 
       assert_received {:manifest, :PUT, key, "*", _}
@@ -240,16 +248,18 @@ defmodule GSMLG.Storage.WriteConfirmationTest do
   end
 
   test "a lost update of an existing processing manifest cannot recreate a missing key" do
-    listen({:manifest, [:unavailable, :missing, :missing], nil})
-    file = %{intent() | id: Ecto.UUID.generate()}
+    for initial <- [:unavailable, :lost] do
+      listen({:manifest, [initial, :missing, :missing], nil})
+      file = %{intent() | id: Ecto.UUID.generate()}
 
-    assert {:error, %Error{code: :outcome_indeterminate}} =
-             Catalog.save(file, client: S3Client, create_only: true)
+      assert {:error, %Error{code: :outcome_indeterminate, retryable: false}} =
+               Catalog.save(file, client: S3Client, create_only: true)
 
-    assert_received {:manifest, :PUT, key, nil, _}
-    assert_received {:manifest, :GET, ^key, nil, ""}
-    assert_received {:manifest, :GET, ^key, nil, ""}
-    refute_received {:manifest, _, _, _, _}
+      assert_received {:manifest, :PUT, key, nil, _}
+      assert_received {:manifest, :GET, ^key, nil, ""}
+      assert_received {:manifest, :GET, ^key, nil, ""}
+      refute_received {:manifest, _, _, _, _}
+    end
   end
 
   defp assert_creation(result, :ok, id),
@@ -268,6 +278,30 @@ defmodule GSMLG.Storage.WriteConfirmationTest do
       status: "processing",
       size: 6
     }
+  end
+
+  test "a catalog fetch discards a truncated body and reads the replacement from the start" do
+    assert {:ok, %{filename: "else.txt", s3_key: "tenant/else.txt", status: "active"}} =
+             fetch_after_truncation(:different)
+  end
+
+  test "a catalog fetch returns the transport error after two truncated bodies" do
+    assert {:error, %Error{category: :transport}} = fetch_after_truncation(:truncated)
+  end
+
+  defp fetch_after_truncation(second) do
+    file = TestCatalogClient.insert_file!(%{intent() | status: "active"})
+    key = ".gsmlg-storage/objects/#{file.id}.json"
+    {:ok, backend} = S3Client.capture_backend()
+    {:ok, data} = TestCatalogClient.get_object(backend, key)
+    listen({:manifest, [:truncated, second], data})
+
+    result = Catalog.fetch(file.id, client: S3Client)
+    target = "/write-confirmation/" <> key
+    assert_received {:manifest, :GET, ^target, nil, ""}
+    assert_received {:manifest, :GET, ^target, nil, ""}
+    refute_received {:manifest, _, _, _, _}
+    result
   end
 
   test "a transient manifest read failure retries only the GET" do
@@ -399,6 +433,11 @@ defmodule GSMLG.Storage.WriteConfirmationTest do
   # Keep only the small generated JSON manifest for exact comparison. File
   # payloads use the bounded, discarding consumer below.
   defp exchange(socket, owner, method, target, headers, {:manifest, replies, original}) do
+    if method == :GET do
+      refute Map.has_key?(headers, "range")
+      refute Map.has_key?(headers, "if-match")
+    end
+
     size = String.to_integer(headers["content-length"] || "0")
     assert size in 0..4096
     {:ok, data} = if size == 0, do: {:ok, ""}, else: :gen_tcp.recv(socket, size, 5_000)
@@ -417,6 +456,11 @@ defmodule GSMLG.Storage.WriteConfirmationTest do
 
   defp manifest_reply(_, :lost, _), do: :ok
   defp manifest_reply(socket, :accepted, _), do: respond(socket, 0)
+
+  defp manifest_reply(socket, :truncated, original) do
+    :ok = respond(socket, byte_size(original))
+    :ok = :gen_tcp.send(socket, binary_part(original, 0, byte_size(original) - 1))
+  end
 
   defp manifest_reply(socket, action, original) when action in [:same, :different] do
     body =
