@@ -484,9 +484,6 @@ defmodule GSMLG.Storage.S3Client do
            }) do
       finish_multipart(backend, key, id, source, confirmation)
     else
-      {:ok, _} ->
-        {:error, :invalid_s3_multipart_upload_id}
-
       {:error, %Error{} = error} = result ->
         :telemetry.execute([:gsmlg, :storage, :multipart_create_error], %{count: 1}, %{
           category: error.category,
@@ -495,8 +492,8 @@ defmodule GSMLG.Storage.S3Client do
 
         result
 
-      {:error, _} = error ->
-        error
+      _ ->
+        {:error, :invalid_s3_multipart_upload_id}
     end
   end
 

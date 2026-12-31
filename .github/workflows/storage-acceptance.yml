@@ -98,8 +98,15 @@ jobs:
           # Print each failed attempt in the job log, without object keys or URLs.
           awk '/^storage part=/ { sub(/^elapsed_ms=/, "", $5); print $5 }' "$root/result.log" |
             sort -n > "$root/latencies"
-          awk '/^storage attempt=/ { attempts++; if ($4 !~ /^result=2[0-9][0-9]$/) failed++ }
-            END { if (attempts < 40) exit 1
+          # The SDK can repeat a part, but never replay a successful part or completion.
+          awk '/^storage attempt=/ {
+              attempts++
+              if ($3 != "part=" (done_parts + 1) || $2 != "attempt=" ++tries || tries > 3) bad=1
+              if ($4 ~ /^result=2[0-9][0-9]$/) { done_parts++; tries=0 }
+              else failed++
+            }
+            /^storage complete_ms=/ { completions++; if ($3 != "result=ok" || done_parts != 40) bad=1 }
+            END { if (bad || done_parts != 40 || tries || completions != 1) exit 1
               printf "storage attempts=%d failed_attempts=%d\n", attempts, failed
             }' "$root/result.log" | tee -a "$GITHUB_STEP_SUMMARY"
           awk 'NR==20 {p50=$1} NR==38 {p95=$1}
