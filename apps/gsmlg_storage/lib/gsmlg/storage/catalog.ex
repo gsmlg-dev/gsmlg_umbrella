@@ -10,6 +10,7 @@ defmodule GSMLG.Storage.Catalog do
 
   def save(%StorageFile{} = file, opts \\ []) do
     now = DateTime.utc_now()
+    create? = opts[:create_only] == true and is_nil(file.id) and file.status == "processing"
 
     file = %{
       file
@@ -27,12 +28,39 @@ defmodule GSMLG.Storage.Catalog do
          {:ok, backend} <- backend(opts),
          :ok <- same_backend(file, backend),
          data <- encode(file),
-         :ok <- client(opts).put_object(backend, key(file.id), data, "application/json") do
+         :ok <- put_manifest(client(opts), backend, key(file.id), data, create?) do
       {:ok, %{file | backend_id: backend.id}}
     else
       :error -> {:error, :invalid_id}
       {:error, _} = error -> error
     end
+  end
+
+  # If a response was lost, a previous generation can have the same UUID,
+  # key, checksum and even status. Only the exact attempted bytes establish
+  # success, including the claim, timestamps and caller metadata.
+  defp put_manifest(S3Client, backend, key, data, true),
+    do: S3Client.create_manifest(backend, key, data)
+
+  defp put_manifest(client, backend, key, data, _) do
+    result = client.put_object(backend, key, data, "application/json")
+
+    S3Client.confirm_write(result, :manifest, fn ->
+      manifest_matches?(client, backend, key, data)
+    end)
+  end
+
+  defp manifest_matches?(client, backend, key, data) do
+    read =
+      if client == S3Client do
+        S3Client.confirm_manifest(backend, key)
+      else
+        client.get_object(backend, key)
+      end
+
+    read == {:ok, data}
+  catch
+    _, _ -> false
   end
 
   def update(%Ecto.Changeset{} = changeset, opts \\ []) do

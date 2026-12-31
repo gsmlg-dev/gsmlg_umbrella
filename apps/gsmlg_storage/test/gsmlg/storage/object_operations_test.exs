@@ -255,16 +255,21 @@ defmodule GSMLG.Storage.ObjectOperationsTest do
     result
   end
 
-  test "upload exception compensation retains the latest durable variants" do
+  test "an exception after activation preserves the published object and durable variants", %{
+    objects: objects
+  } do
     Application.put_env(:gsmlg_storage, :catalog_s3_client, CommittedThenFailedCatalogClient)
 
     assert_raise RuntimeError, "commit failed after S3 write", fn ->
       Storage.upload({"file.txt", "text"}, "test", "attachment", variants: [])
     end
 
-    assert {:ok,
-            [%{status: "deleted", variants: %{"thumb" => %{"s3_key" => "retained/thumb.png"}}}]} =
-             Catalog.list()
+    assert {:ok, [file]} = Catalog.list()
+    assert file.status == "active"
+    assert file.variants == %{"thumb" => %{"s3_key" => "retained/thumb.png"}}
+    assert Storage.get_active(file.id) == file
+    assert :ets.lookup_element(objects, "/objects-test/" <> file.s3_key, 2) == "text"
+    refute_received {"DELETE", _}
   end
 
   test "refuses internal manifest deletion and creation", %{backend_id: id} do

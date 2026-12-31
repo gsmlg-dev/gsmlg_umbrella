@@ -94,5 +94,16 @@ jobs:
             n++
             if ($2 != "part=" n || $3 != "bytes=134217728" || $4 != "result=ok") bad=1
           } END { exit (bad || n != 40) }' "$root/result.log"
-          grep -E '^storage (bytes|rss_kib)=' "$root/result.log" >> "$GITHUB_STEP_SUMMARY"
+          # Report nearest-rank latencies including SDK retry and backoff time.
+          # Print each failed attempt in the job log, without object keys or URLs.
+          awk '/^storage part=/ { sub(/^elapsed_ms=/, "", $5); print $5 }' "$root/result.log" |
+            sort -n > "$root/latencies"
+          awk '/^storage attempt=/ { attempts++; if ($4 !~ /^result=2[0-9][0-9]$/) failed++ }
+            END { if (attempts < 40) exit 1
+              printf "storage attempts=%d failed_attempts=%d\n", attempts, failed
+            }' "$root/result.log" | tee -a "$GITHUB_STEP_SUMMARY"
+          awk 'NR==20 {p50=$1} NR==38 {p95=$1}
+            END {printf "storage part_p50_ms=%d part_p95_ms=%d part_max_ms=%d\n", p50, p95, $1}' \
+            "$root/latencies" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -E '^storage (bytes|rss_kib|complete_ms)=' "$root/result.log" >> "$GITHUB_STEP_SUMMARY"
           test -z "$(find "$root" -maxdepth 1 -type d -name 'storage-*' ! -path "$root" -print -quit)"

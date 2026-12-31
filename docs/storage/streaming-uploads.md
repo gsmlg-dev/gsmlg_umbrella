@@ -31,19 +31,75 @@ This keeps multipart cleanup in the embedded ESS within Concord's
 128-operation transaction limit. On the pinned ESS version a 103-part
 upload reached publication and then returned HTTP 500 during part cleanup.
 A failed completion alone cannot prove an object is absent. Managed uploads
-retain the existing compensation and tombstone recovery path.
+verify ambiguous publication as described below.
 
 On a transient error such as 503, the SDK can resend the same numbered
 part with the same upload ID. Each attempt reads the pinned source again
-and checks its original digest.
-Each part gets at most three attempts. Each request keeps the client timeout
-(60 s by default). The total part deadline allows all three attempts and up
-to 3 s of SDK backoff, or 183 s at the default. Retrying never consumes
-the incoming stream twice. A terminal part failure or a
-completion error triggers a best-effort abort. Configure the bucket to expire
-incomplete multipart uploads after a node crash. For ordinary admin uploads
-only the short manifest publication step holds a database lock. Uploads with expired or changed intents
-cannot become active.
+and checks its original digest. HTTPFetch can report `:einval` while
+activating a closed socket. A replayable numbered part can use the same
+SDK retry policy in this case. Attempt telemetry preserves the socket
+error. Each numbered part gets at most three attempts. A socket write times out
+after 5 s without progress, or sooner if the caller sets a shorter limit.
+Slow transfers can take longer as long as writes progress. The client still
+allows 60 s per request by default, including server processing, and 183 s
+per part including SDK backoff. A terminal part failure triggers a best-effort
+abort. Configure the bucket to expire incomplete uploads after node loss.
+
+Completion gets a single attempt. ESS verifies, hashes and assembles the
+whole object before responding. The default completion timeout scales at
+60 s per GiB with a 60 s floor and 300 s ceiling. A non-default client
+timeout stays unchanged. This budget applies only to multipart completion,
+outside the database lock. The `[:gsmlg, :storage, :complete_multipart]`
+event measures the call before any confirmation read.
+
+### Ambiguous writes
+
+The SDK can lose the response to a successful write. Connection resets,
+HTTP 500, 502, 503 or 504, malformed XML and response size limits can all
+leave publication uncertain. A multipart completion can also return HTTP
+200 without a usable ETag. For these responses the writer checks the
+original backend before publishing or compensating. It never repeats
+an ambiguous payload PUT, multipart creation, completion or manifest
+update. It leaves the multipart upload intact while completion is uncertain.
+
+* For a fresh UUID key, a signed GET after an uncertain PUT or multipart
+  completion must yield exactly the preflight length and SHA-256. Hashing runs
+  outside the object lock, with a 300 s request budget and 60 s read idle
+  limit. A pre-existing key or thumbnail could already contain matching bytes
+  and cannot use this recovery path.
+* Manifest writes compare the complete serialized bytes on the captured
+  backend, including the timestamp and claim. The check uses a shared 5 s
+  request budget and a 1 MiB limit per GET. A prior generation with the same
+  checksum fails.
+* A confirmation GET can arrive before the original operation finishes.
+  For multipart completion and manifest writes, a 404, HTTP 500, 502, 503
+  or 504, or a transport failure before receiving a usable response allows
+  one more GET within the original budget. The delay is 1 s for multipart
+  completion and 200 ms for manifests. Single-part payload PUTs use one
+  probe. A different manifest, a conflicting digest or a failed payload
+  stream ends the check without another GET.
+* A fresh ordinary upload creates its processing manifest with
+  `If-None-Match: *`. Only a 503 followed by two signed GETs that both
+  return 404 with `NoSuchKey` permits one more conditional creation of
+  exactly the same bytes. Both attempts require a backend that enforces
+  the condition atomically. Neither can overwrite a later activation.
+  A failed second creation, including a 412, requires a final exact
+  readback. The conditional recovery and its reads share the original
+  5 s confirmation budget. This exception excludes browser claims,
+  updates and missing buckets.
+* Publication still requires the matching live intent under lock. If evidence
+  is missing or disagrees, ordinary uploads return an indeterminate result
+  and leave any processing record for expiry recovery. Definite failures only
+  compensate the matching processing record. A replacement or already active
+  record is preserved.
+
+The event `[:gsmlg, :storage, :write_confirmation]` reports the operation
+and whether it was confirmed. `[:gsmlg, :storage, :confirmation_read_retry]`
+reports the operation, HTTP status if available, and delay before another
+read. `[:gsmlg, :storage, :manifest_create_retry]` counts conditional
+creation retries. `[:gsmlg, :storage, :multipart_create_error]` reports
+the category and HTTP status of a failed multipart initiation. These
+events omit keys, payloads and authorization data.
 
 Gao Knowledge retains its 32 MiB limit. Its disk-backed reader feeds the
 existing create-only ESS operation with a pinned bucket generation. Browser

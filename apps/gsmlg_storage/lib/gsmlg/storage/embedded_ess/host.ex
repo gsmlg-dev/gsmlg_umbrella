@@ -22,13 +22,14 @@ defmodule GSMLG.Storage.EmbeddedESS.Host do
   def init({context, address, port, buckets}) do
     [{Gaoxy.HTTP, options}] = ExStorageServiceS3.Application.children(enabled: true, port: port)
 
-    # Gaoxy also uses max_buffer_bytes for the HTTP/1 receive socket. Leave
-    # room for multiple 64 KiB SDK writes while ESS processes each body window.
+    # H1 funds four receive buffers per active request. At 512 KiB this
+    # covers ESS's 1 MiB logical read and its final copy. SDK source blocks
+    # and Gaoxy reads stay at most 64 KiB, independent of the object size.
     options =
       Keyword.update!(options, :http_limits, fn limits ->
         # HTTP/1 also caps response chunks at max_read_chunk. Align with
         # the SDK block to reduce admission calls during parallel reads.
-        limits = Map.put_new(limits, :max_buffer_bytes, 256 * 1024)
+        limits = Map.put_new(limits, :max_buffer_bytes, 512 * 1024)
         Map.put_new(limits, :max_read_chunk, min(limits.max_buffer_bytes, 64 * 1024))
       end)
 

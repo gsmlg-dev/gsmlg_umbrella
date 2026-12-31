@@ -217,7 +217,7 @@ defmodule GSMLG.Storage do
         {:error, :upload_integrity_failed}
 
       client == S3Client ->
-        S3Client.put_source(backend, file.s3_key, source, file.content_type)
+        S3Client.put_source(backend, file.s3_key, source, file.content_type, new_object: true)
 
       true ->
         client.put_file(backend.bucket, file.s3_key, path, file.content_type)
@@ -347,7 +347,9 @@ defmodule GSMLG.Storage do
            uploaded_by: opts[:uploaded_by]
          },
          {:ok, file} <-
-           %StorageFile{} |> StorageFile.changeset(attrs) |> Catalog.update(backend: backend) do
+           %StorageFile{}
+           |> StorageFile.changeset(attrs)
+           |> Catalog.update(backend: backend, create_only: true) do
       case commit_upload(file, source, backend) do
         {:ok, active} ->
           if opts[:variants] != [], do: maybe_generate_variants(active)
@@ -364,12 +366,26 @@ defmodule GSMLG.Storage do
   # intent under the object lock before making the payload visible.
   defp commit_upload(file, source, backend) do
     result =
-      with :ok <- S3Client.put_source(backend, file.s3_key, source, file.content_type) do
+      with :ok <-
+             S3Client.put_source(backend, file.s3_key, source, file.content_type,
+               new_object: true
+             ) do
         with_locked_file(file.id, &activate_upload(&1, &2, file), backend: backend)
       end
 
-    if match?({:error, _}, result), do: rollback_upload(file, backend)
-    result
+    case result do
+      # The write or its activation may yet become visible. Leave a pending
+      # intent to expiry recovery, which rechecks its status under the lock.
+      {:error, %ExStorageServiceSdk.Error{code: :outcome_indeterminate}} ->
+        result
+
+      {:error, _} ->
+        rollback_upload(file, backend)
+        result
+
+      {:ok, _} ->
+        result
+    end
   catch
     kind, reason ->
       stacktrace = __STACKTRACE__
@@ -393,8 +409,14 @@ defmodule GSMLG.Storage do
   defp rollback_upload(file, backend) do
     with_locked_file(
       file.id,
-      fn current, backend ->
-        if current.s3_key == file.s3_key, do: compensate_upload(current, backend)
+      fn
+        %StorageFile{status: "processing"} = current, backend
+        when current.s3_key == file.s3_key and current.size == file.size and
+               current.checksum == file.checksum and current.updated_at == file.updated_at ->
+          compensate_upload(current, backend)
+
+        _, _ ->
+          :ok
       end,
       backend: backend
     )

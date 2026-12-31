@@ -41,6 +41,168 @@ run published at 31.44 MiB/s with p50 of 3,971 ms and p95 of 4,070 ms.
 All four reads matched, the six excess writers were rejected, and teardown
 left the test mount empty. Peak sampled RSS was 166.4 MiB for this run.
 
+## HTTP/1 transfer budgets and timeouts
+
+The embedded host now defaults to a 512 KiB HTTP buffer and a maximum
+64 KiB native read. Explicit ESS limits still take precedence. Gaoxy
+reserves four receive buffers per active H1 request, so the larger default
+charges an additional 1 MiB per active request against the existing limit.
+The upload source still yields up to 64 KiB at a time.
+
+Gaoxy 0.16.11 lets a request reuse settled credit for
+successive 1 MiB fixed-length Plug reads, including the final copy. A local
+gate check verifies the owner, active request and allocation before reuse.
+Underfunded reads use normal admission. Funded file responses keep their
+write deadline across the gate and socket. New budget requests still have
+a 50 ms deadline. The umbrella locks `gaoxy`, `gaoxy_http` and the
+`gaoxy_websock_adapter` package at 0.16.11. The storage host and both
+Phoenix apps require at least that version of `gaoxy_http`.
+
+A control using a signed 12 MiB part paused the receiving socket after
+4 MiB, then accepted a retry of the same part. With a 60 s write idle
+limit the request timed out at 60.002 s and the part finished at 61.022 s.
+With a 5 s limit the blocked write timed out at 5.361 s and the retry
+finished at 5.966 s. A continuously progressing transfer (6.942 s) and a
+delayed response (6.788 s) both succeeded on their first attempt. This
+experiment separates a stalled send from time spent waiting for a response.
+
+In a separate loopback run, Gaoxy reported budget timeouts and expired
+admission deadlines alongside ten HTTP 503 responses and two closed
+part requests. All 40 parts were eventually accepted, but ESS was still
+assembling the object at the former 60 s completion deadline. Two
+subsequent 5 GiB sparse runs with the larger reserve and companion Gaoxy
+changes completed assembly in 87.915 s and 91.013 s. Each used 40 signed
+requests for 40 parts and passed streamed SHA-256 readback. The sparse
+source permits CAS reuse and skips staging. Use the full disk-backed
+workflow below for a comparison on a hosted runner.
+
+An earlier paired run used Gaoxy `d32c6dde`, three BEAM schedulers and
+a 2 GiB capacity model with PostgreSQL 16.2, ESS and SDK 0.10.11 and
+Concord 3.3.1. A 5 GiB stream went through disk staging, upload, assembly
+and full signed readback in 405.545 s. The local generator repeated two
+interior part patterns while keeping the first and last distinct so CAS
+could reuse blocks on a limited disk. All 40 parts of 128 MiB succeeded
+on their first attempt. Part p50, p95 and maximum were 3.158 s, 4.676 s
+and 5.759 s. Assembly took 91.261 s. The SHA-256 matched, cleanup left
+no test roots and sampled BEAM RSS peaked at 141.8 MiB. The checked-in
+workflow still uses unique data. Its timing is not directly comparable.
+
+## Gaoxy 0.16.11 disk-backed acceptance
+
+The 2026-12-31 loopback run loaded the published Hex packages, with
+Elixir 1.18.4, OTP 28, three BEAM schedulers, PostgreSQL 16.2, ESS and SDK
+0.10.11 and Concord 3.3.1. The isolated runner used precompiled modules
+and a 2 GiB Gaoxy capacity model because it had no cgroup mount. Both
+staging and ESS used a private ext4 directory. The 5 GiB source used the
+checked-in 64 KiB generator with distinct offsets and no sparse file.
+
+| Measurement | Result |
+| --- | ---: |
+| Signed parts | 40 × 128 MiB |
+| HTTP attempts / failed attempts | 42 / 2 |
+| Part p50 / p95 / maximum, including retries | 5.103 / 8.900 / 12.334 s |
+| CompleteMultipartUpload | 132.947 s |
+| Generation through signed SHA-256 readback | 600.528 s |
+| Peak sampled BEAM RSS / binary allocation | 152.0 / 12.9 MiB |
+| Peak sampled test root | 15.0 GiB |
+
+Parts 9 and 13 each saw a closed connection on the first attempt and a
+200 on the second. Gaoxy logged an admission budget timeout and an expired
+deadline near those attempts. All parts completed in order. Completion
+needed one request, and readback matched the expected length and digest
+without a conditional resume. The test covers successful recovery while
+admission deadlines remain observable. The earlier hosted run and this
+local run use different machines and cannot isolate the version's effect
+on latency. This run preceded the extra confirmation GET, conditional
+manifest creation and part socket error changes.
+
+A final 512 MiB non-sparse run exercised the revised creation path
+with 40 parts and 40 requests for those parts. Assembly took 13.795 s.
+The full round trip including staging and signed readback took 59.087 s.
+The length and SHA-256 matched. Peak sampled RSS was 154.1 MiB and peak
+binary allocation was 9.0 MiB. This smaller run did not repeat the 5 GiB
+assembly timing.
+
+## Concurrent publication latency
+
+Use the same disposable database and private disk setup as above. Allow
+at least 8 GiB free for this mode. It retains the signed objects and their
+multipart data until the test root is removed at teardown.
+
+```sh
+STORAGE_LOAD=tail mix run --no-start scripts/test/storage_uploads.exs
+```
+
+Each of 25 rounds starts four 32 MiB streams with distinct content.
+The writers hold all four transfer slots while the test checks that six
+additional uploads are rejected before the first byte. After releasing
+the writers together, the test measures each publication until
+`Storage.upload/4` returns. This includes staging, verification, any part
+retries, assembly and catalog updates. Initial test data hashing and
+subsequent GETs are outside the publication timer.
+
+Each round then reads the four objects concurrently by default. Use
+`STORAGE_READERS` to select one to four readers. The test checks the
+catalog record, length and streamed SHA-256 for every object. It checks
+that slots and disk reservations return to zero and that a subsequent
+1 MiB transfer succeeds.
+
+The summary ranks all 100 publication times together in microseconds
+before reporting nearest-rank p50, p95, p99 and maximum in milliseconds.
+P99 is the second slowest observation in this run. HTTP attempt counts,
+failed attempts, read resumes, write confirmations and Gaoxy rejection
+events cover the 25 rounds. A request can emit more than one rejection
+event. The 150 expected local slot rejections are separate. The test
+reports failed SDK publications per round and withholds latency
+percentiles if any publication fails.
+The client, server and disk share one host, so these samples describe this
+workload and cannot predict production percentiles.
+
+### Gaoxy 0.16.11 results on 2026-12-31
+
+The final loopback trial used three BEAM schedulers without CPU pinning
+and the same 2 GiB capacity model as the disk-backed run. The eight
+regular checks passed. In the separate 25-round run the four readers
+verified all 100 objects and all 150 excess writers were rejected before
+enumerating the stream. The follow-up 1 MiB transfer passed.
+
+| Measurement | Result |
+| --- | ---: |
+| Publication p50 / p95 | 8.118 / 10.296 s |
+| Publication p99 / maximum | 11.475 / 11.752 s |
+| Signed parts / HTTP attempts | 700 / 706 |
+| Failed first attempts | 3 HTTP 503, 1 HTTP 500, 2 closed connections |
+| Read resumes / write confirmations | 0 / 0 |
+| Peak sampled BEAM RSS / binary allocation | 319.6 / 27.3 MiB |
+| Peak sampled test root | 6.39 GiB |
+
+All six affected parts recovered on their second attempt. There were
+16 Gaoxy rejection events, including 10 expired deadlines, five budget
+timeouts and one pending decision. The 50 ms admission limit remained
+in effect. This trial exercised part recovery. The conditional manifest
+recovery and socket `:einval` paths were checked separately with injected
+failures. The run does not establish a production failure rate or an
+improvement over the earlier incomplete trials.
+
+### Gaoxy 0.16.11 diagnostic runs
+
+The first two trials stopped on an error in rounds 2 and 6. The test now
+counts SDK publication errors across all 25 rounds before failing. Two
+subsequent trials ran with three BEAM schedulers on four pinned vCPUs in
+the shared VM. The first verified 99 of 100 uploads. Multipart completion
+was unconfirmed in round 22. After adding the second confirmation GET,
+97 of 100 verified. One manifest creation returned 503 and could not be
+confirmed. The other failures were a transport `:einval` and an unknown
+transport outcome. Two separate manifest writes recovered by readback.
+Neither trial qualified for publication percentiles.
+
+In the eight-check suite the pinned runs each failed one check. Three
+unrestricted runs of that suite with three BEAM schedulers then passed
+all 24 checks, including a recovered manifest. Those runs preceded
+conditional manifest creation and part socket error handling. Scheduling
+and host contention vary between trials. The differences cannot be
+attributed to any one change.
+
 ## Earlier loopback results
 
 The isolated Linux run used precompiled project modules, PostgreSQL 16.2
@@ -48,8 +210,8 @@ with a two-connection pool, ESS and SDK 0.10.11, Concord 3.3.1 and Gaoxy
 0.16.10. The BEAM ran one scheduler. The VM had no cgroup mount, so the
 Gaoxy capacity probe used a 2 GiB model. The temporary test root was
 memory-backed. File pages therefore consumed host memory in addition to
-the reported BEAM RSS. The current ESS host uses a 256 KiB HTTP buffer
-and a 64 KiB default read chunk.
+the reported BEAM RSS. That run used a 256 KiB HTTP buffer and a 64 KiB
+default read chunk.
 
 | Scenario | Result | Peak RSS | Peak binaries | Peak test root |
 | --- | --- | ---: | ---: | ---: |
@@ -121,8 +283,21 @@ The [Storage acceptance workflow](../../.github/workflows/storage-acceptance.yml
 runs the 5 GiB non-sparse case on a disk-backed GitHub runner. Start it
 from Actions using **Run workflow**. It also runs when its workflow file
 changes on main. The job checks disk space, the test result, transfer size,
-part size and cleanup. The `storage` log lines report elapsed time and
-sampled resource peaks.
+part size and cleanup. The job reports total and failed HTTP attempts,
+nearest-rank p50 and p95 over all 40 completed parts, maximum part latency
+and sampled resource peaks. Part latency includes retries and SDK backoff.
+
+The default transport emits `[:gsmlg, :storage, :upload_part, :attempt]`
+for each numbered part attempt, including transient failures followed by
+success. The script prints the part number, attempt, HTTP status or transport
+error, and duration. Match these lines to Gaoxy rejections, conditional GETs
+and write confirmations. A write idle timeout identifies a stalled socket
+write. A request timeout alone does not identify the stalled phase.
+
+The [earlier 5 GiB run](https://github.com/gsmlg-dev/gsmlg_umbrella/actions/runs/52802634496)
+at `3fece0f` finished in 869.725 s. Of the 40 parts, 28 took 1.213–1.482 s
+and 12 took 61.503–62.410 s. That job recorded only the final result of each
+part, so the specific cause of each retry is unknown.
 
 Use a fresh VM and a dedicated disk with room for the staged input, all
 parts, the assembled object, other test data and the free-space floor.
@@ -172,8 +347,7 @@ Concord 3.3.1 limits a transaction to 128 success operations. A 42-part
 cleanup already needs 129. The application therefore targets at most
 40 parts while keeping reads at 64 KiB.
 
-A completion error can arrive after object publication. Check the object
-key and processing manifest during incident recovery. The normal storage
-upload path attempts to delete its own payload and marks the manifest
-deleted for cleanup. Aborting a completed multipart upload cannot remove
-the published object.
+A completion error can arrive after object publication. For managed uploads
+the writer [checks the object's bytes](streaming-uploads.md#ambiguous-writes)
+before deciding whether the new object can be published in the catalog.
+Aborting a completed multipart upload cannot remove the published object.

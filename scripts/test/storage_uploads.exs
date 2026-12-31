@@ -4,11 +4,16 @@
 # Use a dedicated, quota-controlled TMPDIR and PLUG_TMPDIR, with at least 512 MiB
 # free. Set STORAGE_LARGE_MIB=128, 512 or 5120 only with extra space for staging,
 # multipart objects and ESS metadata. STORAGE_LOAD=1 enables four simultaneous
-# 32 MiB uploads and Linux resource sampling. See docs/storage/upload-load.md.
+# 32 MiB uploads and Linux resource sampling. STORAGE_LOAD=tail repeats only
+# the saturation test for 25 rounds, retaining 100 distinct 32 MiB objects
+# until teardown. Allow extra disk for multipart data and ESS metadata.
+# See docs/storage/upload-load.md.
 ExUnit.start(seed: 0)
 
-if System.get_env("STORAGE_LOAD") == "single" do
-  ExUnit.configure(exclude: [:test], include: [:single])
+case System.get_env("STORAGE_LOAD") do
+  "single" -> ExUnit.configure(exclude: [:test], include: [:single])
+  "tail" -> ExUnit.configure(exclude: [:test], include: [:tail])
+  _ -> :ok
 end
 
 defmodule GSMLG.Storage.UploadAcceptance do
@@ -25,6 +30,8 @@ defmodule GSMLG.Storage.UploadAcceptance do
   @mib 1_048_576
   @part 5 * @mib
   @slots 4
+  @excess 10 - @slots
+  @tail_rounds 25
   @load System.get_env("STORAGE_LOAD")
 
   setup_all do
@@ -94,7 +101,19 @@ defmodule GSMLG.Storage.UploadAcceptance do
   test "signed uploads survive stream readback at the multipart boundary", ctx do
     if @load == "single" do
       event = [:gsmlg, :storage, :upload_part]
-      :ok = :telemetry.attach(__MODULE__, event, &__MODULE__.report_part/4, nil)
+
+      events = [
+        event,
+        event ++ [:attempt],
+        [:gsmlg, :storage, :complete_multipart],
+        [:gaoxy, :admission_rejected],
+        [:gaoxy, :resource_budget_rejected],
+        [:gsmlg, :storage, :read_resume],
+        [:gsmlg, :storage, :confirmation_read_retry],
+        [:gsmlg, :storage, :write_confirmation]
+      ]
+
+      :ok = :telemetry.attach_many(__MODULE__, events, &__MODULE__.report_part/4, nil)
       on_exit(fn -> :telemetry.detach(__MODULE__) end)
     end
 
@@ -234,14 +253,119 @@ defmodule GSMLG.Storage.UploadAcceptance do
     roundtrip(ctx.backend, @mib, 14)
   end
 
-  @tag timeout: 300_000
+  @tag :tail
+  @tag timeout: if(@load == "tail", do: 3_600_000, else: 300_000)
   test "saturation rejects before staging and the next upload succeeds", ctx do
-    size = if @load == "1", do: 32 * @mib, else: @mib
-    measure(ctx.root, fn -> saturate(ctx.backend, size) end)
+    size = if @load in ["1", "tail"], do: 32 * @mib, else: @mib
+    rounds = if @load == "tail", do: @tail_rounds, else: 1
+    default_readers = if @load == "tail", do: Integer.to_string(@slots), else: "1"
+    readers = String.to_integer(System.get_env("STORAGE_READERS", default_readers))
+    assert readers in 1..@slots
+    counters = if @load == "tail", do: track_transfers()
+
+    samples =
+      measure(ctx.root, fn ->
+        for round <- 1..rounds do
+          # Distinct seeds keep LocalCAS from reusing an earlier round's parts.
+          sample = saturate(ctx.backend, size, readers, 20 + (round - 1) * @slots)
+
+          if counters do
+            IO.puts(
+              "storage round=#{round} verified=#{length(sample.times)} failed=#{sample.failed}"
+            )
+          end
+
+          sample
+        end
+      end)
+
+    if counters do
+      failed = Enum.sum_by(samples, & &1.failed)
+      report_transfers(counters, size, failed)
+      assert failed == 0, "#{failed} publications failed. See per-round results"
+    end
+
     roundtrip(ctx.backend, @mib, 11)
+    report(samples, readers)
   end
 
-  defp saturate(backend, size) do
+  # A successful readback alone cannot distinguish an uninterrupted transfer
+  # from one that recovered. Collect counts without logging signed requests.
+  defp track_transfers do
+    counters = :counters.new(5, [])
+
+    events = [
+      [:gsmlg, :storage, :upload_part, :attempt],
+      [:gsmlg, :storage, :manifest_create_retry],
+      [:gsmlg, :storage, :multipart_create_error],
+      [:gsmlg, :storage, :read_resume],
+      [:gsmlg, :storage, :confirmation_read_retry],
+      [:gsmlg, :storage, :write_confirmation],
+      [:gaoxy, :admission_rejected],
+      [:gaoxy, :resource_budget_rejected]
+    ]
+
+    :ok = :telemetry.attach_many(__MODULE__, events, &__MODULE__.count_transfer/4, counters)
+    on_exit(fn -> :telemetry.detach(__MODULE__) end)
+    counters
+  end
+
+  def count_transfer(
+        [:gsmlg, :storage, :upload_part, :attempt] = event,
+        measurements,
+        metadata,
+        counters
+      ) do
+    :counters.add(counters, 1, 1)
+
+    unless metadata.result in 200..299 do
+      :counters.add(counters, 2, 1)
+      report_part(event, measurements, metadata, nil)
+    end
+  end
+
+  def count_transfer([:gsmlg, :storage, :manifest_create_retry], _, _, _) do
+    IO.puts("storage manifest_create_retry=1")
+  end
+
+  def count_transfer([:gsmlg, :storage, :multipart_create_error], _, meta, _) do
+    IO.puts("storage multipart_create_error=#{meta.category} status=#{meta.status}")
+  end
+
+  def count_transfer([:gsmlg, :storage, :read_resume], _, _, counters),
+    do: :counters.add(counters, 3, 1)
+
+  def count_transfer([:gsmlg, :storage, :confirmation_read_retry] = event, measurements, meta, _) do
+    report_part(event, measurements, meta, nil)
+  end
+
+  def count_transfer(
+        [:gsmlg, :storage, :write_confirmation] = event,
+        measurements,
+        meta,
+        counters
+      ) do
+    :counters.add(counters, 4, 1)
+    report_part(event, measurements, meta, nil)
+  end
+
+  def count_transfer([:gaoxy, _], _, _, counters), do: :counters.add(counters, 5, 1)
+
+  defp report_transfers(counters, size, failed_uploads) do
+    [attempts, failed, resumes, confirmations, rejections] =
+      for i <- 1..5, do: :counters.get(counters, i)
+
+    part_size = UploadSource.part_size(size)
+    parts = (@slots * @tail_rounds - failed_uploads) * div(size + part_size - 1, part_size)
+    assert attempts >= parts
+
+    IO.puts(
+      "storage verified_parts=#{parts} attempts=#{attempts} failed_attempts=#{failed} " <>
+        "read_resumes=#{resumes} confirmations=#{confirmations} gaoxy_rejections=#{rejections}"
+    )
+  end
+
+  defp saturate(backend, size, readers, seed) do
     owner = self()
 
     holders =
@@ -257,7 +381,7 @@ defmodule GSMLG.Storage.UploadAcceptance do
             end
           end
 
-          file = publish(size, id + 20, wait)
+          file = publish(size, id + seed, wait)
           {System.monotonic_time(:microsecond), file}
         end)
       end
@@ -270,26 +394,28 @@ defmodule GSMLG.Storage.UploadAcceptance do
 
     assert reserved == @slots * size
     assert transfers() == @slots
-    denied = for _ <- 1..(10 - @slots), do: Task.async(fn -> upload(size, reject) end)
-    assert Task.await_many(denied) == List.duplicate({:error, :upload_busy}, 10 - @slots)
+    denied = for _ <- 1..@excess, do: Task.async(fn -> upload(size, reject) end)
+    assert Task.await_many(denied) == List.duplicate({:error, :upload_busy}, @excess)
     start = System.monotonic_time(:microsecond)
     for %{pid: pid} <- holders, do: send(pid, :resume)
     results = Task.await_many(holders, 180_000)
     assert transfers() == 0
     assert UploadDisk.stats().devices == %{}
 
-    readers = String.to_integer(System.get_env("STORAGE_READERS", "1"))
-    assert readers in 1..@slots
-    times = Enum.sort(for {done, _} <- results, do: done - start)
-    report(times, reserved, length(denied), readers)
+    # Record errors without replaying them. Finish all rounds to count the
+    # failures, then fail the run before emitting any latency percentiles.
+    successful = for {done, {:ok, file}} <- results, do: {done, file}
+    times = Enum.sort(for {done, _} <- successful, do: done - start)
     check = fn {_, file} -> verify(backend, file.id, size, file.checksum) end
 
-    results
+    successful
     |> Task.async_stream(check, max_concurrency: readers, timeout: 90_000)
     |> Enum.each(fn result -> assert result == {:ok, :ok} end)
+
+    %{times: times, reserved: reserved, rejected: length(denied), failed: @slots - length(times)}
   end
 
-  defp report(times, reserved, rejected, readers) do
+  defp report([%{times: times, reserved: reserved, rejected: rejected}], readers) do
     rate = Float.round(reserved * 1_000_000 / (@mib * List.last(times)), 2)
 
     IO.puts(
@@ -297,6 +423,48 @@ defmodule GSMLG.Storage.UploadAcceptance do
         "publish_p50_ms=#{percentile(times, 50)} publish_p95_ms=#{percentile(times, 95)} " <>
         "aggregate_mib_s=#{rate} readers=#{readers}"
     )
+  end
+
+  defp report(samples, readers) do
+    # Pool all publication times at microsecond resolution before ranking.
+    times = samples |> Enum.flat_map(& &1.times) |> Enum.sort()
+    rejected = Enum.sum_by(samples, & &1.rejected)
+    assert length(times) == @tail_rounds * @slots
+    assert rejected == @tail_rounds * @excess
+
+    IO.puts(
+      "storage rounds=#{length(samples)} slots=#{@slots} readers=#{readers} " <>
+        "verified=#{length(times)} rejected=#{rejected} expected_rejected=#{@tail_rounds * @excess} " <>
+        "publish_p50_ms=#{percentile(times, 50)} publish_p95_ms=#{percentile(times, 95)} " <>
+        "publish_p99_ms=#{percentile(times, 99)} publish_max_ms=#{percentile(times, 100)}"
+    )
+  end
+
+  def report_part([:gsmlg, :storage, :complete_multipart], measurements, metadata, _) do
+    IO.puts("storage complete_ms=#{measurements.duration_ms} result=#{metadata.result}")
+  end
+
+  def report_part([:gaoxy, event], _, metadata, _) do
+    reason = metadata[:reason]
+    IO.puts("storage gaoxy=#{event} reason=#{if is_atom(reason), do: reason, else: :other}")
+  end
+
+  def report_part([:gsmlg, :storage, :read_resume], %{delay_ms: delay}, _, _) do
+    IO.puts("storage read_resume_ms=#{delay}")
+  end
+
+  def report_part([:gsmlg, :storage, :confirmation_read_retry], %{delay_ms: delay}, metadata, _) do
+    IO.puts(
+      "storage confirmation_read_retry=#{metadata.operation} status=#{metadata.status || :transport} delay_ms=#{delay}"
+    )
+  end
+
+  def report_part([:gsmlg, :storage, :write_confirmation], _, metadata, _) do
+    IO.puts("storage confirmation=#{metadata.operation} confirmed=#{metadata.confirmed}")
+  end
+
+  def report_part(_, %{duration_ms: elapsed}, %{number: n, attempt: attempt, result: result}, _) do
+    IO.puts("storage attempt=#{attempt} part=#{n} result=#{result} elapsed_ms=#{elapsed}")
   end
 
   def report_part(_, %{duration_ms: elapsed, bytes: bytes}, %{number: n, result: result}, _) do
@@ -355,7 +523,7 @@ defmodule GSMLG.Storage.UploadAcceptance do
   end
 
   defp roundtrip(backend, size, id, wait \\ fn -> :ok end) do
-    file = publish(size, id, wait)
+    assert {:ok, file} = publish(size, id, wait)
     verify(backend, file.id, size, file.checksum)
   end
 
@@ -387,7 +555,7 @@ defmodule GSMLG.Storage.UploadAcceptance do
     verify(ctx.backend, file.id, size, digest)
   end
 
-  defp publish(size, id, wait) do
+  defp publish(size, id, wait, mode \\ @load) do
     chunks =
       Stream.map(0..(size - 1)//@chunk, fn offset ->
         block = :crypto.hash(:sha256, <<id, offset::64>>)
@@ -403,9 +571,20 @@ defmodule GSMLG.Storage.UploadAcceptance do
         {[chunk], true}
       end)
 
-    assert {:ok, %{status: "active", checksum: ^digest, size: ^size} = file} = upload(size, input)
+    case upload(size, input) do
+      {:error, %ExStorageServiceSdk.Error{} = error} when mode == "tail" ->
+        code = if is_atom(error.code), do: error.code, else: :other
 
-    file
+        IO.puts(
+          "storage publish_error=#{error.category} status=#{error.http_status} code=#{code}"
+        )
+
+        {:error, error}
+
+      result ->
+        assert {:ok, %{status: "active", checksum: ^digest, size: ^size}} = result
+        result
+    end
   end
 
   defp verify(backend, id, size, digest) do
@@ -431,7 +610,7 @@ defmodule GSMLG.Storage.UploadAcceptance do
     do: Storage.upload({:stream, "check.bin", size, chunks}, "test", "attachment")
 
   defp measure(root, fun) do
-    if @load in ["1", "single"] do
+    if @load in ["1", "single", "tail"] do
       sampler = Task.async(fn -> sample(root, 0, 0, 0) end)
 
       try do

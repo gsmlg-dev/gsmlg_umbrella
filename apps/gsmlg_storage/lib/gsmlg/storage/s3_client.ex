@@ -14,6 +14,59 @@ defmodule GSMLG.Storage.S3Client do
 
   alias GSMLG.Storage.UploadSource
 
+  # The SDK handles retries internally. Observe each actual HTTP attempt,
+  # including a timeout hidden by a later success, without logging signed URLs.
+  defmodule PartTransport do
+    @moduledoc false
+    @behaviour ExStorageServiceSdk.Transport
+    alias ExStorageServiceSdk.Transport.HTTPFetch
+
+    @impl true
+    def request(url, request, opts) do
+      {number, opts} = Keyword.pop!(opts, :storage_part_number)
+      {elapsed, result} = :timer.tc(fn -> HTTPFetch.request(url, request, opts) end)
+
+      :telemetry.execute(
+        [:gsmlg, :storage, :upload_part, :attempt],
+        %{duration_ms: div(elapsed, 1_000)},
+        %{number: number, attempt: opts[:attempt], result: outcome(result)}
+      )
+
+      retry_result(result, request.operation, opts)
+    end
+
+    # Activating a closed HTTP socket can return :einval. Only a pinned,
+    # repeatable UploadPart may use the SDK's existing retry allowance.
+    # Record the original reason above and preserve it on exhaustion.
+    @doc false
+    def retry_result(
+          {:error, %Error{category: :transport, code: :einval} = error} = result,
+          "UploadPart",
+          opts
+        ) do
+      case {opts[:replayable], opts[:attempt], opts[:max_attempts]} do
+        {true, attempt, maximum}
+        when is_integer(attempt) and is_integer(maximum) and attempt < maximum ->
+          {:error, %{error | code: :transport_failure}}
+
+        _ ->
+          result
+      end
+    end
+
+    def retry_result(result, _, _), do: result
+
+    defp outcome({:ok, %{status: status}}), do: status
+    defp outcome({:error, %Error{code: code}}) when is_atom(code) and not is_nil(code), do: code
+    defp outcome(_), do: :transport_error
+
+    @impl true
+    defdelegate consume(response, acc, reducer, opts), to: HTTPFetch
+
+    @impl true
+    defdelegate close(response), to: HTTPFetch
+  end
+
   @doc "Builds a storage SDK client with bounded HTTP/1 socket writes."
   def new(opts) do
     # A write idle deadline makes HTTPFetch split large sends into 16 KiB
@@ -61,12 +114,98 @@ defmodule GSMLG.Storage.S3Client do
   end
 
   @doc false
-  def get_manifest(%{client: client, bucket: bucket}, key) do
-    case ExStorageServiceSdk.get_object(client, bucket, key, %{}, max_body_bytes: 1_048_576) do
+  def get_manifest(%{client: client, bucket: bucket}, key, opts \\ []) do
+    opts = Keyword.merge(opts, max_body_bytes: 1_048_576, max_control_bytes: 1_048_576)
+
+    case ExStorageServiceSdk.get_object(client, bucket, key, %{}, opts) do
       {:ok, %{status: 200, body: body}} -> {:ok, body}
       {:ok, _} -> {:error, :invalid_storage_manifest}
       {:error, _} = error -> error
     end
+  end
+
+  @doc false
+  def confirm_manifest(backend, key) do
+    {_, result} = manifest_reads(backend, key)
+    result
+  end
+
+  defp manifest_reads(backend, key) do
+    # The caller may hold an advisory lock. Both reads share five seconds.
+    confirmation_reads(:manifest, 5_000, fn timeout ->
+      get_manifest(backend, key, timeout: timeout, max_attempts: 1, skip_region_correction: true)
+    end)
+  end
+
+  # The very first write also needs the condition. A late first request
+  # must not overwrite a later activation of this processing intent.
+  @doc false
+  def create_manifest(backend, key, data) do
+    result = create_once(backend, key, data, backend.client.timeout)
+
+    confirm_write(result, :manifest, fn -> verify_creation(result, backend, key, data) end)
+  end
+
+  defguardp missing_key(error)
+            when error.category == :service and error.http_status == 404 and
+                   error.code == "NoSuchKey"
+
+  defp verify_creation(result, backend, key, data) do
+    deadline = System.monotonic_time(:millisecond) + 5_000
+
+    case manifest_reads(backend, key) do
+      {_, {:ok, ^data}} ->
+        true
+
+      {{:error, first}, {:error, last}} when missing_key(first) and missing_key(last) ->
+        recover_create(result, backend, key, data, deadline)
+
+      _ ->
+        false
+    end
+  catch
+    _, _ -> false
+  end
+
+  defp create_once(%{client: client, bucket: bucket}, key, data, timeout) do
+    input = %{"ContentType" => "application/json", "IfNoneMatch" => "*"}
+
+    case ExStorageServiceSdk.put_object(client, bucket, key, data, input,
+           timeout: timeout,
+           max_attempts: 1,
+           skip_region_correction: true
+         ) do
+      {:ok, _} -> :ok
+      {:error, _} = error -> error
+    end
+  end
+
+  defp recover_create(
+         {:error, %Error{category: :service, http_status: 503}},
+         backend,
+         key,
+         data,
+         deadline
+       ) do
+    left = deadline - System.monotonic_time(:millisecond)
+
+    if left > 0 do
+      :telemetry.execute([:gsmlg, :storage, :manifest_create_retry], %{count: 1}, %{})
+
+      create_once(backend, key, data, left) == :ok or
+        created_by_original?(backend, key, data, deadline)
+    else
+      false
+    end
+  end
+
+  defp recover_create(_, _, _, _, _), do: false
+
+  # A late original request can win the race and cause a 412.
+  defp created_by_original?(backend, key, data, deadline) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+    opts = [timeout: remaining, max_attempts: 1, skip_region_correction: true]
+    remaining > 0 and get_manifest(backend, key, opts) == {:ok, data}
   end
 
   @doc "Lists every object, preserving exact keys and failing the whole scan on page errors."
@@ -261,21 +400,27 @@ defmodule GSMLG.Storage.S3Client do
   end
 
   @doc false
-  def put_source(%{client: client, bucket: bucket}, key, source, type) do
+  def put_source(backend, key, source, type, opts \\ [])
+
+  def put_source(%{client: client, bucket: bucket} = backend, key, source, type, opts) do
     input = %{"Bucket" => bucket, "Key" => key, "ContentType" => type}
+    # Only freshly allocated, private keys can be confirmed by their bytes.
+    # Existing variants and arbitrary put_file keys may have prior versions.
+    confirmation = if opts[:new_object], do: {backend, key, source}
 
     case source.parts do
       [part] ->
-        with {:ok, _} <- send_part(client, "PutObject", input, source, part), do: :ok
+        result = send_part(client, "PutObject", input, source, part)
+        confirm_payload(result, confirmation, :put_object)
 
       _ ->
-        multipart_file(client, bucket, key, source, type)
+        multipart_file(backend, key, source, type, confirmation)
     end
   end
 
-  def put_source(bucket, key, source, type) do
+  def put_source(bucket, key, source, type, opts) do
     with {:ok, client} <- get_client(),
-         do: put_source(%{client: client, bucket: bucket}, key, source, type)
+         do: put_source(%{client: client, bucket: bucket}, key, source, type, opts)
   end
 
   defp send_part(client, operation, input, source, part) do
@@ -293,6 +438,10 @@ defmodule GSMLG.Storage.S3Client do
       if operation == "UploadPart" do
         Keyword.merge(opts,
           replayable: true,
+          # Bound only a socket write that makes no progress. Preserve the
+          # request deadline for slow readers and post-upload persistence.
+          write_idle_timeout: min(client.write_idle_timeout || :infinity, 5_000),
+          storage_part_number: input["PartNumber"],
           max_attempts: 3,
           overall_timeout: part_budget(client.timeout)
         )
@@ -322,25 +471,48 @@ defmodule GSMLG.Storage.S3Client do
   defp part_budget(:infinity), do: :infinity
   defp part_budget(timeout), do: 3 * timeout + 3_000
 
-  defp multipart_file(client, bucket, key, source, type) do
+  defp multipart_file(
+         %{client: client, bucket: bucket} = backend,
+         key,
+         source,
+         type,
+         confirmation
+       ) do
     with {:ok, %{"UploadId" => id}} when is_binary(id) and id != "" <-
            ExStorageServiceSdk.create_multipart_upload(client, bucket, key, %{
              "ContentType" => type
            }) do
-      finish_multipart(client, bucket, key, id, source)
+      finish_multipart(backend, key, id, source, confirmation)
     else
-      {:ok, _} -> {:error, :invalid_s3_multipart_upload_id}
-      {:error, _} = error -> error
+      {:ok, _} ->
+        {:error, :invalid_s3_multipart_upload_id}
+
+      {:error, %Error{} = error} = result ->
+        :telemetry.execute([:gsmlg, :storage, :multipart_create_error], %{count: 1}, %{
+          category: error.category,
+          status: error.http_status
+        })
+
+        result
+
+      {:error, _} = error ->
+        error
     end
   end
 
-  defp finish_multipart(client, bucket, key, id, source) do
+  defp finish_multipart(%{client: client, bucket: bucket}, key, id, source, confirmation) do
     input = %{"Bucket" => bucket, "Key" => key, "UploadId" => id}
 
     with {:ok, parts} <- upload_parts(client, input, source),
-         {:ok, _} <- ExStorageServiceSdk.complete_multipart_upload(client, bucket, key, id, parts) do
+         result = complete_parts(client, bucket, key, id, parts, source.size),
+         :ok <- confirm_payload(result, confirmation, :complete_multipart_upload) do
       :ok
     else
+      # The server may still be publishing this object. An abort would race
+      # completion. Incomplete uploads need an S3 expiry rule after a crash.
+      {:error, %Error{code: :outcome_indeterminate}} = error ->
+        error
+
       {:error, _} = error ->
         abort_multipart(client, bucket, key, id)
         error
@@ -352,6 +524,127 @@ defmodule GSMLG.Storage.S3Client do
       :erlang.raise(kind, reason, stacktrace)
   end
 
+  # The embedded store reads, verifies and assembles every part before it
+  # can return the completion response. Keep this separate from upload idle
+  # limits and preserve any non-default caller deadline.
+  @doc false
+  def completion_timeout(60_000, bytes) do
+    gib = 1_073_741_824
+    min(300_000, max(60_000, div(bytes * 60_000 + gib - 1, gib)))
+  end
+
+  def completion_timeout(timeout, _bytes), do: timeout
+
+  defp complete_parts(client, bucket, key, id, parts, size) do
+    timeout = completion_timeout(client.timeout, size)
+
+    {elapsed, result} =
+      :timer.tc(fn ->
+        ExStorageServiceSdk.complete_multipart_upload(client, bucket, key, id, parts,
+          timeout: timeout,
+          max_attempts: 1
+        )
+      end)
+
+    :telemetry.execute(
+      [:gsmlg, :storage, :complete_multipart],
+      %{duration_ms: div(elapsed, 1_000), bytes: size},
+      %{result: elem(result, 0)}
+    )
+
+    result
+  end
+
+  # Only PUT and Complete can publish a payload. A lost CreateMultipartUpload
+  # or UploadPart response must never be treated as a published object.
+  defp confirm_payload({:ok, _}, _, _), do: :ok
+
+  defp confirm_payload({:error, _} = error, {backend, key, source}, operation) do
+    confirm_write(error, operation, fn -> payload_matches?(backend, key, source, operation) end)
+  end
+
+  defp confirm_payload({:error, _} = error, nil, _), do: error
+
+  # A reset can arrive after the last byte. ESS can also return 500 during
+  # multipart cleanup after publication, or a 2xx completion may have
+  # unreadable XML or no ETag. Only probe writes with a verifiable intent.
+  @unreadable_response [:invalid_xml, :xml_limit, :control_limit, :control_body_limit]
+
+  defguardp unconfirmed_response(error, operation)
+            when error.category == :protocol and
+                   ((operation == :complete_multipart_upload and
+                       error.code == :invalid_completion_result) or
+                      (operation in [:put_object, :manifest, :complete_multipart_upload] and
+                         error.code in @unreadable_response))
+
+  @doc false
+  def confirm_write({:error, %Error{} = error}, operation, probe)
+      when error.code == :outcome_indeterminate or
+             unconfirmed_response(error, operation) or
+             (error.category == :transport and
+                error.code in [:econnreset, :epipe, :enetreset, :einval]) or
+             error.http_status in [500, 502, 503, 504] do
+    confirmed = probe.()
+
+    :telemetry.execute([:gsmlg, :storage, :write_confirmation], %{count: 1}, %{
+      operation: operation,
+      confirmed: confirmed
+    })
+
+    if confirmed do
+      :ok
+    else
+      {:error, %{error | code: :outcome_indeterminate, retryable: false}}
+    end
+  end
+
+  def confirm_write(result, _, _), do: result
+
+  # A lost response can race publication. Retry only a transient failure
+  # opening the payload stream or reading a bounded manifest. Never retry
+  # after a conflicting value or after opening the payload sink.
+  # Keep both failures so a mixed pair cannot authorize another creation.
+  defp confirmation_reads(operation, timeout, read) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    delay = if operation == :manifest, do: 200, else: 1_000
+
+    case read.(timeout) do
+      {:error, %Error{http_status: status, category: category}} = error
+      when status in [404, 500, 502, 503, 504] or (category == :transport and is_nil(status)) ->
+        if deadline - System.monotonic_time(:millisecond) > delay do
+          :telemetry.execute([:gsmlg, :storage, :confirmation_read_retry], %{delay_ms: delay}, %{
+            operation: operation,
+            status: status
+          })
+
+          Process.sleep(delay)
+          left = deadline - System.monotonic_time(:millisecond)
+          if left > 0, do: {error, read.(left)}, else: {nil, error}
+        else
+          {nil, error}
+        end
+
+      result ->
+        {nil, result}
+    end
+  end
+
+  # Compare the actual bytes to the digest pinned before the write. Never
+  # trust length, client-supplied metadata or a multipart ETag alone.
+  defp payload_matches?(backend, key, source, operation) do
+    start = fn 200, _, nil -> :crypto.hash_init(:sha256) end
+    write = fn hash, chunk -> {:ok, :crypto.hash_update(hash, chunk)} end
+
+    case stream_object(backend, key, source.size, :full, start, write, confirm: operation) do
+      {:ok, hash} -> Base.encode16(:crypto.hash_final(hash), case: :lower) == source.checksum
+      _ -> false
+    end
+  catch
+    # A failed probe is not evidence of a failed write. Preserve the
+    # original SDK error so the caller does not compensate a late success.
+    _, _ -> false
+  end
+
   defp abort_multipart(client, bucket, key, id) do
     ExStorageServiceSdk.abort_multipart_upload(client, bucket, key, id)
   catch
@@ -359,6 +652,12 @@ defmodule GSMLG.Storage.S3Client do
   end
 
   defp upload_parts(client, input, source) do
+    client =
+      case client.transport do
+        ExStorageServiceSdk.Transport.HTTPFetch -> %{client | transport: PartTransport}
+        _ -> client
+      end
+
     source.parts
     |> Enum.with_index(1)
     |> Enum.reduce_while({:ok, []}, fn {part, number}, {:ok, parts} ->
@@ -415,6 +714,13 @@ defmodule GSMLG.Storage.S3Client do
   end
 
   @stream_options [timeout: :infinity, read_idle_timeout: 60_000]
+  @confirmation_options [
+    max_control_bytes: 1_048_576,
+    timeout: 300_000,
+    read_idle_timeout: 60_000,
+    max_attempts: 1,
+    skip_region_correction: true
+  ]
   @resume_delays [150, 500]
 
   @doc """
@@ -434,12 +740,31 @@ defmodule GSMLG.Storage.S3Client do
       request = stream_request(size, range)
       stream = %{backend: backend, key: key, size: size, checkpoint: checkpoint, write: write}
 
-      with {:ok, response, sink, etag} <- open_stream(stream, request, nil, start) do
+      with {:ok, response, sink, etag} <- open_initial(stream, request, start, opts[:confirm]) do
         consume_stream(stream, request, response, sink, etag, @resume_delays)
       end
     after
       if checkpoint, do: :ets.delete(checkpoint)
     end
+  end
+
+  defp open_initial(stream, request, start, :complete_multipart_upload) do
+    {_, result} =
+      confirmation_reads(
+        :complete_multipart_upload,
+        @confirmation_options[:timeout],
+        fn timeout ->
+          opts = Keyword.put(@confirmation_options, :timeout, timeout)
+          open_stream(stream, request, nil, start, opts)
+        end
+      )
+
+    result
+  end
+
+  defp open_initial(stream, request, start, confirm) do
+    options = if confirm, do: @confirmation_options, else: @stream_options
+    open_stream(stream, request, nil, start, options)
   end
 
   defp stream_request(size, :full),
@@ -455,13 +780,19 @@ defmodule GSMLG.Storage.S3Client do
     }
   end
 
-  defp open_stream(%{backend: %{client: client, bucket: bucket}, key: key}, request, etag, start) do
+  defp open_stream(
+         %{backend: %{client: client, bucket: bucket}, key: key},
+         request,
+         etag,
+         start,
+         options \\ @stream_options
+       ) do
     {input, opts} =
       if etag do
         {Map.put(request.input, "IfMatch", etag),
          [max_attempts: 1, skip_region_correction: true] ++ @stream_options}
       else
-        {request.input, @stream_options}
+        {request.input, options}
       end
 
     with {:ok, response} <-

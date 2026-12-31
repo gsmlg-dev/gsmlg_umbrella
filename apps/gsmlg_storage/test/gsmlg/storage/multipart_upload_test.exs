@@ -18,14 +18,33 @@ defmodule GSMLG.Storage.MultipartUploadTest do
     def request(url, %{operation: "UploadPart"} = request, opts) do
       second? = String.contains?(url, "partNumber=2")
 
-      if second?,
-        do: send(self(), {:budget, opts[:attempt], opts[:timeout], opts[:overall_timeout]})
+      if second? do
+        send(
+          self(),
+          {:budget, opts[:attempt], opts[:timeout], opts[:overall_timeout],
+           opts[:write_idle_timeout]}
+        )
+      end
 
       if opts[:attempt] == 1 and second? do
-        {:error, ExStorageServiceSdk.Error.new(:transport, "timed out", code: :request_timeout)}
+        code =
+          if opts[:write_idle_timeout] == 1_500 do
+            [prefix] = Enum.take(opts[:body_source], 1)
+            send(self(), {:partial, prefix})
+            :write_idle_timeout
+          else
+            :request_timeout
+          end
+
+        {:error, ExStorageServiceSdk.Error.new(:transport, "timed out", code: code)}
       else
         HTTPFetch.request(url, request, opts)
       end
+    end
+
+    def request(url, %{operation: "CompleteMultipartUpload"} = request, opts) do
+      send(self(), {:complete_budget, opts[:timeout], opts[:max_attempts]})
+      HTTPFetch.request(url, request, opts)
     end
 
     def request(url, request, opts), do: HTTPFetch.request(url, request, opts)
@@ -236,11 +255,16 @@ defmodule GSMLG.Storage.MultipartUploadTest do
 
   @tag unavailable: 1
   test "a transient 503 replays just the failed part from the stage", ctx do
+    event = [:gsmlg, :storage, :upload_part, :attempt]
+    :ok = :telemetry.attach(__MODULE__, event, &__MODULE__.record_attempt/4, self())
+    on_exit(fn -> :telemetry.detach(__MODULE__) end)
     stream = File.stream!(ctx.path, 65_536) |> Stream.each(fn _ -> send(self(), :chunk) end)
     source = {:stream, "check.pdf", byte_size(ctx.content), stream}
     assert {:ok, %{status: "active"}} = Storage.upload(source, "admin", "attachment")
     for _ <- 1..ceil(byte_size(ctx.content) / 65_536), do: assert_received(:chunk)
     refute_received :chunk
+    assert_received {:attempt, %{number: 2, attempt: 1, result: 503}}
+    assert_received {:attempt, %{number: 2, attempt: 2, result: 200}}
     assert_received {:s3_request, "PUT", %{"partNumber" => "1"}, _, _}
 
     for _ <- 1..2 do
@@ -255,14 +279,70 @@ defmodule GSMLG.Storage.MultipartUploadTest do
     refute_received {:s3_request, "DELETE", _, _, _}
   end
 
+  def record_attempt(_, _, metadata, pid), do: send(pid, {:attempt, metadata})
+
+  test "only a replayable numbered part retries a closed socket reported as einval" do
+    alias ExStorageServiceSdk.{Error, S3.Retry}
+    alias S3Client.PartTransport
+
+    error = {:error, Error.new(:transport, "socket closed", code: :einval)}
+    opts = [replayable: true, max_attempts: 3, base_delay: 0]
+
+    assert {:error, %Error{code: :einval, attempt: 3}} =
+             Retry.run("UploadPart", opts, fn attempt, _ ->
+               send(self(), {:retry, attempt})
+               PartTransport.retry_result(error, "UploadPart", [attempt: attempt] ++ opts)
+             end)
+
+    for i <- 1..3, do: assert_received({:retry, ^i})
+    refute_received {:retry, _}
+    first = [attempt: 1] ++ opts
+
+    assert ^error =
+             PartTransport.retry_result(
+               error,
+               "UploadPart",
+               Keyword.put(first, :replayable, false)
+             )
+
+    for operation <- ~w(PutObject CreateMultipartUpload CompleteMultipartUpload) do
+      assert ^error = PartTransport.retry_result(error, operation, first)
+    end
+  end
+
+  test "a shorter caller write idle limit survives a part retry", ctx do
+    client = %{ctx.backend.client | transport: TimeoutOnce, write_idle_timeout: 1_500}
+    backend = %{ctx.backend | client: client}
+    assert :ok = S3Client.put_file(backend, "attachment.pdf", ctx.path, "application/pdf")
+    assert_received {:budget, 1, 60_000, 183_000, 1_500}
+    assert_received {:budget, 2, 60_000, 183_000, 1_500}
+    assert_received {:partial, prefix}
+    assert prefix == binary_part(ctx.second, 0, 65_536)
+    assert_received {:s3_request, "PUT", %{"partNumber" => "2"}, replay, _}
+    assert replay == ctx.second
+    assert_received {:complete_budget, 60_000, 1}
+    refute_received {:complete_budget, _, _}
+  end
+
+  test "only the default completion budget scales for assembly of large objects" do
+    gib = 1_073_741_824
+    assert S3Client.completion_timeout(60_000, div(gib, 2)) == 60_000
+    assert S3Client.completion_timeout(60_000, gib) == 60_000
+    assert S3Client.completion_timeout(60_000, 2 * gib) == 120_000
+    assert S3Client.completion_timeout(60_000, 5 * gib) == 300_000
+    assert S3Client.completion_timeout(60_000, 6 * gib) == 300_000
+    assert S3Client.completion_timeout(15_000, 5 * gib) == 15_000
+    assert S3Client.completion_timeout(:infinity, 5 * gib) == :infinity
+  end
+
   test "a request timeout leaves a separate bounded budget for the same part", ctx do
     backend = put_in(ctx.backend, [:client, Access.key!(:transport)], TimeoutOnce)
 
     assert :ok =
              S3Client.put_file(backend, "attachment.pdf", ctx.path, "application/pdf")
 
-    assert_received {:budget, 1, 60_000, 183_000}
-    assert_received {:budget, 2, 60_000, 183_000}
+    assert_received {:budget, 1, 60_000, 183_000, 5_000}
+    assert_received {:budget, 2, 60_000, 183_000, 5_000}
     assert_received {:s3_request, "PUT", %{"partNumber" => "1"}, _, _}
     assert_received {:s3_request, "PUT", %{"partNumber" => "2"}, second, _}
     assert second == ctx.second

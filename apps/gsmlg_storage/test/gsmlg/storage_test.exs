@@ -96,11 +96,33 @@ defmodule GSMLG.StorageTest do
       status = JSON.decode!(data)["status"]
 
       case {Process.get({__MODULE__, :failure}), status} do
-        {:put, "active"} -> {:error, :manifest_write_failed}
-        {:intent, "processing"} -> {:error, :manifest_write_failed}
-        {:raise, "active"} -> raise "manifest write crashed"
-        _ -> TestCatalogClient.put_object(backend, key, data, content_type)
+        {:put, "active"} ->
+          {:error, :manifest_write_failed}
+
+        {:intent, "processing"} ->
+          {:error, :manifest_write_failed}
+
+        {:raise, "active"} ->
+          raise "manifest write crashed"
+
+        {:unknown, "active"} ->
+          lost_response()
+
+        {:lost, "active"} ->
+          :ok = TestCatalogClient.put_object(backend, key, data, content_type)
+          lost_response()
+
+        {:committed, "active"} ->
+          :ok = TestCatalogClient.put_object(backend, key, data, content_type)
+          raise "crash after publication"
+
+        _ ->
+          TestCatalogClient.put_object(backend, key, data, content_type)
       end
+    end
+
+    defp lost_response do
+      {:error, ExStorageServiceSdk.Error.new(:transport, "lost", code: :outcome_indeterminate)}
     end
 
     def delete_object(backend, key) do
@@ -391,6 +413,39 @@ defmodule GSMLG.StorageTest do
         assert_receive {:s3_delete, ^put_path}
         assert TestCatalogClient.count(status: "active") == 0
         assert TestCatalogClient.count(status: "deleted") == 1
+      end)
+    end
+
+    test "a lost publication reply only succeeds for the exact manifest just written" do
+      with_s3_stub(fn ->
+        Application.put_env(:gsmlg_storage, :catalog_s3_client, FailingCatalogClient)
+        Process.put({FailingCatalogClient, :failure}, :lost)
+
+        assert {:ok, active} = Storage.upload({"saved.txt", "safe data"}, "tenant", "attachment")
+        assert Storage.get_active(active.id) == active
+
+        Process.put({FailingCatalogClient, :failure}, :unknown)
+
+        assert {:error, %ExStorageServiceSdk.Error{code: :outcome_indeterminate}} =
+                 Storage.upload({"pending.txt", "safe data"}, "tenant", "attachment")
+
+        assert [%{filename: "pending.txt"}] = TestCatalogClient.files(status: "processing")
+        assert [^active] = TestCatalogClient.files(status: "active")
+        refute_received {:s3_delete, _}
+      end)
+    end
+
+    test "rollback after a publication crash cannot delete an already active payload" do
+      with_s3_stub(fn ->
+        Application.put_env(:gsmlg_storage, :catalog_s3_client, FailingCatalogClient)
+        Process.put({FailingCatalogClient, :failure}, :committed)
+
+        assert_raise RuntimeError, "crash after publication", fn ->
+          Storage.upload({"done.txt", "safe data"}, "tenant", "attachment")
+        end
+
+        assert [%{filename: "done.txt"}] = TestCatalogClient.files(status: "active")
+        refute_received {:s3_delete, _}
       end)
     end
 
